@@ -1354,9 +1354,8 @@ struct PromptView {
     summary: String,
     /// The run that it is about, which each option carries.
     run: String,
-    /// Why no option is offered whatever the person's roles say: the run is
-    /// not the loaded one, or the prompt names none.
-    past: Option<&'static str>,
+    /// Why no option is offered whatever the person's roles say.
+    no_choice: Option<&'static str>,
     options: Vec<(&'static str, &'static str)>,
 }
 
@@ -1446,12 +1445,16 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
     let loaded = seams.asker.run_loaded(&id);
     let prompt = stored
         .iter()
-        .find(|a| a.acknowledged_at.is_none() && a.kind == "save_point_missed")
+        .find(|a| {
+            a.acknowledged_at.is_none()
+                && a.kind == "save_point_missed"
+                && !super::alerts::is_over(a, loaded.as_deref(), row.load_state.as_deref())
+        })
         .map(|a| PromptView {
             alert_id: a.alert_id.clone(),
             summary: a.summary.clone(),
             run: a.run.clone().unwrap_or_default(),
-            past: super::alerts::past(a, loaded.as_deref()),
+            no_choice: super::alerts::no_choice(a, loaded.as_deref()),
             options: [
                 (
                     crate::link::listener::SAVE_POINT_THEN_UNLOAD,

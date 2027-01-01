@@ -9,7 +9,9 @@ use serde_json::json;
 use crate::admin_tests::{form, send_as};
 use crate::alerts_tests::{STOOD, a_prompt, alerts};
 use crate::link::frames::FromClient;
-use crate::verbs_tests::{Operated, answer, no_frame, operated, says_loaded, send_hx, take_verb};
+use crate::verbs_tests::{
+    Operated, answer, no_frame, operated, says, says_loaded, send_hx, take_verb,
+};
 
 /// The run that is loaded after [`STOOD`].
 const NEXT: &str = "2026-12-31T21:00:00.000Z-karl-00000000000000b2";
@@ -175,14 +177,17 @@ async fn each_form_carries_the_run_that_its_page_shows() {
 }
 
 /// **A prompt's choice goes to the run of the prompt alone** (Spec 2.14).
-/// Once another run is loaded the page offers no choice and says why, and a
-/// press of the page as it was sends no frame, whichever option it is. The
-/// prompt stays until it is acknowledged. A prompt without a run's name, as
-/// each one written before migration `0101`, offers none and takes none.
+/// Once that run is over, another being loaded or none, the prompt is not
+/// drawn, and a press of the page as it was sends no frame, whichever option it
+/// is, nor does one that carries the run that is loaded. The alert stays until
+/// it is acknowledged. While the loaded run is not known the prompt is drawn
+/// and offers no choice. One without a run's name, as each one written before
+/// migration `0101`, offers none and takes none.
 ///
-/// Perturbations: offer the options whatever run is loaded; ask the choice's
-/// verbs for whatever run is loaded; or take a choice on a prompt that names
-/// no run.
+/// Perturbations: draw the prompt whatever run is loaded, or once the agent is
+/// unloaded; offer the options while the loaded run is not known; ask the
+/// choice's verbs for whatever run is loaded; or take a choice on a prompt that
+/// names no run, or one that carries another run than its prompt's.
 #[tokio::test]
 async fn a_choice_goes_to_the_run_of_its_prompt_alone() {
     let Some(mut o) = operated(&CEILING).await else {
@@ -193,23 +198,39 @@ async fn a_choice_goes_to_the_run_of_its_prompt_alone() {
     let drawn = page(&o, "").await;
     assert_eq!(drawn.matches(&carries).count(), 2, "{drawn}");
 
-    says_loaded(&mut o, Some(NEXT)).await;
+    // A run stands whose name the agent does not give.
+    says_loaded(&mut o, None).await;
     let drawn = page(&o, "").await;
     assert!(drawn.contains("<dialog open>"), "{drawn}");
-    assert!(
-        drawn.contains("not the one that is loaded now, so no choice"),
-        "{drawn}"
-    );
+    assert!(drawn.contains("is loaded now is not known"), "{drawn}");
     assert!(!drawn.contains(r#"name="option""#), "{drawn}");
+
+    let acks = format!(r#"/alerts/{prompt}/ack""#);
+    for state in [
+        json!({"kind": "state", "state": "unloaded"}),
+        json!({"kind": "state", "state": "idle", "load": {"run": NEXT}}),
+    ] {
+        says(&mut o, state).await;
+        let drawn = page(&o, "").await;
+        assert!(!drawn.contains("A decision is yours"), "{drawn}");
+        assert!(!drawn.contains("<dialog open>"), "{drawn}");
+        assert!(drawn.contains(&acks), "{drawn}");
+    }
     let uri = format!("/agents/{}/alerts/{prompt}/choose", o.karl);
     let choose = async |option: &str, run: &str| {
         let body = Some(form(&[("option", option), ("run", run)]));
         send_hx(&o.rig.app, "POST", &uri, body, &o.bea_session).await
     };
     for option in ["force_unload", "save_point_then_unload"] {
-        let (status, _, shown) = choose(option, STOOD).await;
-        assert_eq!(status, StatusCode::CONFLICT, "{option}: {shown}");
-        assert!(shown.contains("another run of the agent"), "{shown}");
+        for (run, why) in [
+            (STOOD, "another run of the agent"),
+            (NEXT, "does not name the run that its prompt is about"),
+            ("", "does not name the run that its prompt is about"),
+        ] {
+            let (status, _, shown) = choose(option, run).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{option} {run}: {shown}");
+            assert!(shown.contains(why), "{option} {run}: {shown}");
+        }
     }
     let stands = alerts(&o.rig, &o.karl).await;
     let alert = stands.iter().find(|a| a.alert_id == prompt).unwrap();

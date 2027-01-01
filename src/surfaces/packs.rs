@@ -45,19 +45,30 @@ pub(super) struct Pane {
 }
 
 /// **The files that stand of packs that were not made**, each said with the
-/// room that it takes and the reason of its row.
+/// room that it takes and the reason of its row. One that cannot be looked at is
+/// said as such, and only one that is known to be gone is left out.
 async fn files_kept(store: &Store, id: &AgentId, dir: &Path) -> anyhow::Result<Vec<String>> {
     let mut kept = Vec::new();
     for row in store.packs_kept(id).await? {
         let file = pack_file(dir, id.as_str(), &row.pack_id);
-        let Ok(file) = tokio::fs::metadata(file).await else {
-            continue;
+        let takes = match tokio::fs::metadata(file).await {
+            Ok(file) => format!(
+                "its file {}.tar still takes {}",
+                row.pack_id,
+                bytes(file.len())
+            ),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                tracing::error!(agent = %id.as_str(), pack = %row.pack_id, "the file of a pack that was not made could not be looked at: {e}");
+                format!(
+                    "whether its file {}.tar still stands, and what it takes, could not be checked",
+                    row.pack_id
+                )
+            }
         };
         kept.push(format!(
-            "A pack could not be made at {}, and its file {}.tar still takes {}. Why: {}",
+            "A pack could not be made at {}, and {takes}. Why it was not made: {}",
             row.ended.map(when).unwrap_or_default(),
-            row.pack_id,
-            bytes(file.len()),
             row.why.unwrap_or_default()
         ));
     }

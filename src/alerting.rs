@@ -267,17 +267,24 @@ async fn work(
 ) {
     let mut agains = Agains::default();
     loop {
+        // **A failure in the queue goes before a raise that is tried again**, and
+        // waits for one such try at most, so that the queue does not fill behind
+        // a store that refuses slowly.
         let note = tokio::select! {
+            biased;
             note = rx.recv() => note,
             () = agains.due() => {
-                agains.try_due(&store, tokio::time::Instant::now()).await;
+                if let Some(next) = agains.next() {
+                    agains.try_again(&store, next).await;
+                }
                 continue;
             }
         };
         // At the stop what waits is tried once more, and waits for nothing.
         let Some(note) = note.filter(|note| !matches!(note, Note::Stop)) else {
-            let all = tokio::time::Instant::now() + RAISE_AGAIN[RAISE_AGAIN.len() - 1];
-            agains.try_due(&store, all).await;
+            for again in std::mem::take(&mut agains.0) {
+                agains.try_again(&store, again).await;
+            }
             return;
         };
         #[cfg(test)]
@@ -370,23 +377,22 @@ impl Agains {
         }
     }
 
-    /// Each that is due by `now`, tried once more.
-    async fn try_due(&mut self, store: &Store, now: tokio::time::Instant) {
-        let (due, later) = std::mem::take(&mut self.0)
-            .into_iter()
-            .partition(|a| a.at <= now);
-        self.0 = later;
-        let due: Vec<Again> = due;
-        for Again { failure, tried, .. } in due {
-            match raised(store, &failure.raise).await {
-                Tried::Refused => self.keep(failure, tried + 1),
-                Tried::Passed => {}
-                Tried::Raised(_) => tracing::info!(
-                    "{}: an alert that was refused stands now: {}",
-                    failure.raise.agent,
-                    failure.raise.summary
-                ),
-            }
+    /// The one that is due first, taken out.
+    fn next(&mut self) -> Option<Again> {
+        let first = (0..self.0.len()).min_by_key(|n| self.0[*n].at)?;
+        Some(self.0.remove(first))
+    }
+
+    /// One of them, tried once more.
+    async fn try_again(&mut self, store: &Store, Again { failure, tried, .. }: Again) {
+        match raised(store, &failure.raise).await {
+            Tried::Refused => self.keep(failure, tried + 1),
+            Tried::Passed => {}
+            Tried::Raised(_) => tracing::info!(
+                "{}: an alert that was refused stands now: {}",
+                failure.raise.agent,
+                failure.raise.summary
+            ),
         }
     }
 }

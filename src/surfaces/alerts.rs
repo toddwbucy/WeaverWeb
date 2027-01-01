@@ -60,15 +60,28 @@ pub(super) struct ChoiceForm {
 
 /// Why a prompt without its run's name offers no choice.
 const NAMES_NO_RUN: &str = "This prompt does not say which run of the agent it is about, so no choice is offered here. Read how the agent stands, and use the verbs below.";
-/// Why a prompt whose run is not the loaded one offers no choice.
-const RUN_IS_PAST: &str = "The run that this prompt is about is not the one that is loaded now, so no choice is offered here. Acknowledge the alert once you have read it.";
+/// Why a prompt offers no choice while the loaded run is not known.
+const RUN_NOT_KNOWN: &str = "Which run of the agent is loaded now is not known here, so no choice is offered. Read how the agent stands, and use the verbs below.";
+/// Why a choice that does not carry its prompt's own run is not taken.
+const ANOTHER_RUN: &str = "This choice does not name the run that its prompt is about, so nothing was asked. Load the page again.";
 
-/// **Why the prompt offers no choice** (Spec 2.14), `loaded` being the run
-/// that the agent has loaded: none where the prompt's own run is that one.
-pub(super) fn past(alert: &Alert, loaded: Option<&str>) -> Option<&'static str> {
+/// **Whether the prompt's run is over** (Spec 2.14): another run is `loaded`, or
+/// none is and the agent's last word, `state`, is that it is unloaded. Such a
+/// prompt is not drawn, and its alert stands until it is acknowledged.
+pub(super) fn is_over(alert: &Alert, loaded: Option<&str>, state: Option<&str>) -> bool {
+    match (alert.run.as_deref(), loaded) {
+        (None, _) => false,
+        (Some(run), Some(loaded)) => run != loaded,
+        (Some(_), None) => state == Some("unloaded"),
+    }
+}
+
+/// **Why a prompt that is drawn offers no choice** (Spec 2.14): it names no run,
+/// or which run is `loaded` is not known. None where its own run is that one.
+pub(super) fn no_choice(alert: &Alert, loaded: Option<&str>) -> Option<&'static str> {
     match alert.run.as_deref() {
         None => Some(NAMES_NO_RUN),
-        run if run != loaded => Some(RUN_IS_PAST),
+        run if run != loaded => Some(RUN_NOT_KNOWN),
         _ => None,
     }
 }
@@ -484,11 +497,15 @@ pub(super) async fn choose(
                 && found.acknowledged_at.is_none()
                 && found.options.iter().any(|o| o == &option) =>
         {
-            // **A prompt without a run's name offers no choice**, so none is
-            // taken for it. Whether the run that the press carries is the
-            // loaded one is judged as the ask goes out.
+            // **A choice goes to the run of its prompt alone**, so none is
+            // taken for a prompt that names no run, nor one that carries
+            // another. Whether that run is the loaded one is judged as the ask
+            // goes out.
             if found.run.is_none() {
                 return refused(StatusCode::CONFLICT, NAMES_NO_RUN);
+            }
+            if found.run != run {
+                return refused(StatusCode::CONFLICT, ANOTHER_RUN);
             }
         }
         Ok(_) => return refused(StatusCode::NOT_FOUND, NO_SUCH_AGENT),

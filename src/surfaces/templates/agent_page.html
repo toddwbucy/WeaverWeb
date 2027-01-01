@@ -47,8 +47,8 @@
     <div class="body">
     <dialog open>
       <p>{{ prompt.summary }}</p>
-      {% if let Some(past) = prompt.past %}
-      <p>{{ past }}</p>
+      {% if let Some(why) = prompt.no_choice %}
+      <p>{{ why }}</p>
       {% else if prompt.options.is_empty() %}
       <p>Your roles and the connection's ceiling carry no option here; a person holding them chooses.</p>
       {% else %}

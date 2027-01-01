@@ -237,6 +237,11 @@ pub(crate) async fn says_loaded(o: &mut Operated, run: Option<&str>) {
         Some(run) => json!({"kind": "state", "state": "idle", "load": {"run": run}}),
         None => json!({"kind": "state", "state": "idle"}),
     };
+    says(o, state).await;
+}
+
+/// bea's `show` is answered with `state`.
+pub(crate) async fn says(o: &mut Operated, state: serde_json::Value) {
     let asked = ask(&o.rig, &o.bea_session, &o.karl, "show");
     let (id, verb, _) = take_verb(&mut o.admin_con).await;
     assert_eq!(verb, "show");

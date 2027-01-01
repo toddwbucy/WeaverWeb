@@ -249,7 +249,11 @@ async fn a_deletion_waits_while_the_folder_is_away() {
 }
 
 /// **The file of a pack that was not made is said for as long as it stands**
-/// (Spec 7.13), with the room that it takes, where no pack is listed too.
+/// (Spec 7.13), with the room that it takes, where no pack is listed too. Where
+/// it cannot be looked at, the page names it and says so.
+///
+/// Perturbation: in `surfaces::packs::files_kept`, leave out each file whose
+/// look fails.
 ///
 /// conforms: web-a-stop-while-a-pack-is-made-loses-no-line
 #[tokio::test]
@@ -265,12 +269,20 @@ async fn a_kept_file_of_a_pack_not_made_is_said() {
     let other = "tp-00000000000000aa";
     let row = row.bind(&p.pack_id).bind(why).bind(other);
     row.execute(&p.o.rig.store().pool).await.unwrap();
-    let said = format!("its file {other}.tar still takes 11 B. Why: {why}");
+    let said = format!("its file {other}.tar still takes 11 B. Why it was not made: {why}");
     assert!(!p.page(&p.o.bea_session).await.contains(other));
     let file = pack_file(&p.o.rig.trace_store(), &p.o.karl, other);
     std::fs::write(&file, "eleven byte").unwrap();
     let page = p.page(&p.o.bea_session).await;
     assert!(page.contains(&said), "{page}");
+
+    // Something that is no folder stands in the folder's place.
+    let folder = file.parent().unwrap();
+    std::fs::rename(folder, folder.with_extension("away")).unwrap();
+    std::fs::write(folder, "").unwrap();
+    let said = format!("whether its file {other}.tar still stands, and what it takes, could not");
+    let page = p.page(&p.o.bea_session).await;
+    assert!(page.contains(&said) && page.contains(why), "{page}");
 }
 
 /// **A pack is deleted by an `operator` holder, in the admin writes' order, and

@@ -243,6 +243,63 @@ async fn a_raise_that_the_store_refuses_is_tried_again() {
     tasks.abort();
 }
 
+/// **A failure waits for one raise that is tried again, and no more** (Spec
+/// 2.14): two refused raises are due at once, and the first is refused slowly. A
+/// failure that comes meanwhile is raised before the second is tried.
+///
+/// Perturbation: in `alerting::run`, try each raise that is due in one turn.
+#[tokio::test]
+async fn a_failure_waits_for_one_raise_that_is_tried_again() {
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let store = fresh.store.clone();
+    let karl = agent(&store).await;
+    // The first two are refused. The third lands once both of them are due, and
+    // the fourth, which tries the first again, is refused after a second.
+    for sql in [
+        "CREATE SEQUENCE raises",
+        "CREATE FUNCTION slowly() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ DECLARE n bigint := nextval('raises'); BEGIN \
+         IF n = 3 THEN PERFORM pg_sleep(1.5); END IF; \
+         IF n = 4 THEN PERFORM pg_sleep(1); END IF; \
+         IF n IN (1, 2, 4) THEN RAISE EXCEPTION 'refused'; END IF; \
+         RETURN NEW; END $$",
+        "CREATE TRIGGER slowly BEFORE INSERT ON alert FOR EACH ROW EXECUTE FUNCTION slowly()",
+    ] {
+        sqlx::query(sql).execute(&store.pool).await.unwrap();
+    }
+    let (alerts, tasks) = Alerts::start(store.clone(), None);
+    for act in ["load", "unload", "stop"] {
+        alerts.raise(failure(raise(&karl, AlertKind::Failed, act)));
+    }
+    let by = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let last: i64 = sqlx::query_scalar("SELECT last_value FROM raises")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+        if last == 4 {
+            break;
+        }
+        assert!(last < 4 && tokio::time::Instant::now() < by, "{last}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    alerts.raise(failure(raise(&karl, AlertKind::Failed, "save-point")));
+    let stands = loop {
+        let stands = store.alerts_on(&karl, 10).await.unwrap();
+        if stands.len() == 4 {
+            break stands;
+        }
+        assert!(tokio::time::Instant::now() < by, "{stands:#?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let at = |act: &str| stands.iter().find(|a| a.subject == act).unwrap().raised_at;
+    assert!(at("save-point") < at("unload"), "{stands:#?}");
+    assert!(at("unload") < at("load"), "{stands:#?}");
+    tasks.abort();
+}
+
 /// **The stop tries a refused raise once more, and a loss that is over is not
 /// raised** (Spec 2.14): of a failure and a loss of contact, both refused, the
 /// failure stands once the stop is over, and the loss, restored meanwhile, does

@@ -165,7 +165,7 @@ pub(crate) async fn commit_with_outcome(
 /// ended**: the act's own lock taken on a fresh connection, within the
 /// bound, then the outcome read. `None` where the bound passed first.
 async fn outcome_after_its_transaction(store: &Store, first: &str) -> anyhow::Result<Option<bool>> {
-    let mut tx = store.pool.begin().await?;
+    let mut tx = store.begin().await?;
     sqlx::query("SELECT set_config('lock_timeout', $1, true)")
         .bind(format!("{}ms", read_back_bound().as_millis()))
         .execute(&mut *tx)
@@ -327,7 +327,7 @@ mod tests {
         let landed = first(&s).await;
         lose_the_commits_answer(KIND);
         FAIL_THE_READ_BACK.with(|f| f.set(Some(KIND)));
-        let tx = s.pool.begin().await.unwrap();
+        let tx = s.begin().await.unwrap();
         let committed = commit_with_outcome(tx, KIND, &s, &landed).await;
         assert!(the_answer_was_lost());
         assert!(
@@ -343,7 +343,7 @@ mod tests {
         assert_eq!(outcomes(&s, &landed).await, ["ok"], "the commit landed");
 
         let refused = first(&s).await;
-        let mut tx = s.pool.begin().await.unwrap();
+        let mut tx = s.begin().await.unwrap();
         for sql in [
             "CREATE TEMP TABLE wwt_commit_refused \
              (n int UNIQUE DEFERRABLE INITIALLY DEFERRED) ON COMMIT DROP",

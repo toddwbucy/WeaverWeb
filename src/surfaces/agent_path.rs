@@ -284,7 +284,7 @@ where
     let policy = seams.policy.clone();
     let (after_store, after_client, after_agent) = (store, client, agent);
     let step = step(kept);
-    let task = tokio::spawn(async move {
+    let task = seams.policy.steps.spawn(async move {
         let answer = step_four(&policy, step).await;
         let (guard, acted, closing, waiting, first) = {
             let mut s = switching.lock().unwrap_or_else(|e| e.into_inner());

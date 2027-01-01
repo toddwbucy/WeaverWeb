@@ -459,7 +459,7 @@ impl Store {
     /// **A transaction holding the identity exclusion**, exclusively, until
     /// it commits or rolls back.
     pub async fn identity_transaction(&self) -> anyhow::Result<Transaction<'static, Postgres>> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(IDENTITY_LOCK_KEY)
             .execute(&mut *tx)

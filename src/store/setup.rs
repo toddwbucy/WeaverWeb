@@ -762,7 +762,7 @@ impl Store {
     /// closure that ended while the entry waited would read as standing. An
     /// unknown setup reads as out of its pairing step.
     pub async fn code_field(&self, setup_id: &str) -> anyhow::Result<(FieldLock, Field)> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         sqlx::query("SELECT 1 FROM agent_setup WHERE setup_id = $1 FOR UPDATE")
             .bind(setup_id)
             .execute(&mut *tx)

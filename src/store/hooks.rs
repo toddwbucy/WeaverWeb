@@ -436,7 +436,7 @@ impl Store {
     ) -> anyhow::Result<Option<i64>> {
         // **One listing at a time per agent**, so two asks at once never
         // both compare with the same last row and record one change twice.
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock(hashtext('hooks_turn'), hashtext($1))")
             .bind(agent.as_str())
             .execute(&mut *tx)

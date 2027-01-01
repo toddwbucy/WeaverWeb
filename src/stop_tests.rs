@@ -81,6 +81,7 @@ async fn an_open_live_view_does_not_hold_the_stop() {
             let _ = signalled.await;
         },
         o.rig.listener.windows().clone(),
+        Default::default(),
         Duration::from_secs(60),
     ));
 
@@ -127,7 +128,14 @@ async fn an_act_in_flight_at_the_stop_is_an_alert_before_the_stop_ends() {
     let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let app = o.rig.app.clone();
     let link = o.rig.listener.clone();
-    let stop = serve_then_stop(tcp, app, async {}, link, Duration::from_secs(60));
+    let stop = serve_then_stop(
+        tcp,
+        app,
+        async {},
+        link,
+        Default::default(),
+        Duration::from_secs(60),
+    );
     let ended = tokio::time::timeout(ENDS_WITHIN * 2, stop).await;
     ended
         .expect("the stop ended inside the test's wait")
@@ -172,6 +180,7 @@ async fn a_connection_that_never_ends_is_abandoned_at_the_bound() {
             let _ = signalled.await;
         },
         TraceViews::new(),
+        Default::default(),
         bound,
     ));
     let (_held, head) = opened(addr, "/held", None).await;

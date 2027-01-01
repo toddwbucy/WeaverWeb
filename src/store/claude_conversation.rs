@@ -507,7 +507,7 @@ impl Store {
         ordinal: i32,
         mode: Mode,
     ) -> anyhow::Result<Option<Conversation>> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         let latest = lock_conversation(&mut tx, conversation).await?;
         if latest == ordinal {
             open_session_in(&mut tx, conversation, &draw_session(), mode).await?;
@@ -601,7 +601,7 @@ impl Store {
         since: u64,
         events: &[serde_json::Value],
     ) -> anyhow::Result<()> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         for (at, event) in events.iter().enumerate() {
             let sequence = i64::try_from(since + at as u64)?;
             let event = without_nul(event);
@@ -664,7 +664,7 @@ impl Store {
                 .iter()
                 .any(|f| f.path == crate::store::loop_proposal::DRAWING_FILE);
         let files = serde_json::to_value(end_files(files))?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         let events: i64 =
             sqlx::query_scalar("SELECT count(*) FROM claude_event WHERE turn_id = $1")
                 .bind(&open.turn_id)
@@ -965,7 +965,7 @@ impl Store {
         first: &str,
         test: &TestRow,
     ) -> anyhow::Result<bool> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         let landed = sqlx::query(
             "INSERT INTO claude_turn_test (turn_id, draft, record, state, exit, millis, output, \
              output_bytes, said) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \

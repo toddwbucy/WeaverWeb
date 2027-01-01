@@ -24,10 +24,29 @@ use crate::link::register::Agent;
 use crate::store::identity::IDENTITY_LOCK_KEY;
 use crate::store::{AgentId, Store};
 
-/// A transaction holding the identity exclusion shared: a check's alone,
-/// or an ask's from its check to its enqueue.
+/// A transaction holding the identity exclusion shared, for a check alone.
 pub(crate) async fn shared_hold(store: &Store) -> anyhow::Result<Transaction<'static, Postgres>> {
-    let mut tx = store.pool.begin().await?;
+    shared_in(store.begin().await?).await
+}
+
+/// **An ask's hold, from its check to its enqueue, waited for until `end`**
+/// (#162): every wait for a lock in it ends with the ask, so an ask that is
+/// cut gives its connection back at its bound.
+pub(crate) async fn shared_hold_by(
+    store: &Store,
+    end: tokio::time::Instant,
+) -> anyhow::Result<Transaction<'static, Postgres>> {
+    let mut tx = store.begin().await?;
+    sqlx::query("SELECT set_config('lock_timeout', $1, true)")
+        .bind(crate::deadline::lock_limit_by(end))
+        .execute(&mut *tx)
+        .await?;
+    shared_in(tx).await
+}
+
+async fn shared_in(
+    mut tx: Transaction<'static, Postgres>,
+) -> anyhow::Result<Transaction<'static, Postgres>> {
     sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
         .bind(IDENTITY_LOCK_KEY)
         .execute(&mut *tx)

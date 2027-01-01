@@ -140,6 +140,24 @@ impl Store {
             unkept_checks: Default::default(),
         }
     }
+
+    /// **A transaction of the store, the one way to begin one** (#162).
+    /// Inside a bounded step its waits for a lock end when the step does, so
+    /// a step that is cut gives its connection back at its bound, whoever
+    /// still holds the lock.
+    pub async fn begin(&self) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        if let Some(limit) = crate::deadline::lock_limit() {
+            // **A `SET`, never a `SELECT`**: the store takes no snapshot for
+            // it, so the act may still choose its isolation level. The limit
+            // is digits and `ms`, this crate's own.
+            let set = format!("SET LOCAL lock_timeout = '{limit}'");
+            sqlx::query(sqlx::AssertSqlSafe(set))
+                .execute(&mut *tx)
+                .await?;
+        }
+        Ok(tx)
+    }
 }
 
 /// **The right to make the trace's schema, asked before any migration** (Spec

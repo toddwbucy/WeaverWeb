@@ -34,6 +34,7 @@ pub(crate) fn policy() -> gate::Policy {
         absolute: Duration::from_secs(12 * 3600),
         write_bound: Duration::from_secs(60),
         standing: None,
+        steps: Default::default(),
     }
 }
 
@@ -1207,6 +1208,7 @@ async fn with_sign_in_off_no_sign_out_is_offered() {
     config.no_sign_in_as = Some("ada".into());
     let policy = gate::Policy {
         standing: gate::Policy::from_config(&config).standing,
+        steps: Default::default(),
         ..policy()
     };
     let app = gate::guard(

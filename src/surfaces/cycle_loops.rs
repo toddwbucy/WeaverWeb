@@ -1272,26 +1272,29 @@ async fn dismiss(
         id.clone(),
     );
     let session_id = session.session_id;
-    let written = tokio::spawn(async move {
-        let written = task_store
-            .dismiss_loop_request(
-                session_id,
-                &task_person,
-                &task_id,
-                &task_request,
-                &task_first,
-            )
-            .await;
-        let unknown = crate::store::commit::outcome_unknown(&written);
-        if !unknown
-            && !matches!(written, Ok(Ok(())))
-            && let Err(e) = task_store.audit_outcome(&task_first, false).await
-        {
-            tracing::error!("the outcome record of {task_first} was not written: {e:#}");
-        }
-        written
-    })
-    .await;
+    let written = seams
+        .policy
+        .steps
+        .spawn(async move {
+            let written = task_store
+                .dismiss_loop_request(
+                    session_id,
+                    &task_person,
+                    &task_id,
+                    &task_request,
+                    &task_first,
+                )
+                .await;
+            let unknown = crate::store::commit::outcome_unknown(&written);
+            if !unknown
+                && !matches!(written, Ok(Ok(())))
+                && let Err(e) = task_store.audit_outcome(&task_first, false).await
+            {
+                tracing::error!("the outcome record of {task_first} was not written: {e:#}");
+            }
+            written
+        })
+        .await;
     match written {
         Ok(Ok(Ok(()))) => (
             StatusCode::SEE_OTHER,

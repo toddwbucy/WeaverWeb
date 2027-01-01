@@ -65,6 +65,7 @@ pub(crate) fn seams_of(
         absolute: std::time::Duration::from_secs(12 * 3600),
         write_bound: std::time::Duration::from_secs(60),
         standing: None,
+        steps: Default::default(),
     };
     crate::surfaces::analysis::Seams::new(
         policy,

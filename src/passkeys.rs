@@ -260,7 +260,7 @@ pub async fn count(
     assertion: &impl Assertion,
 ) -> anyhow::Result<Counted> {
     let passkey_id = passkey_id.to_owned();
-    let mut tx = store.pool.begin().await?;
+    let mut tx = store.begin().await?;
     let stored: Option<serde_json::Value> = sqlx::query_scalar(
         "SELECT credential FROM passkey WHERE passkey_id = $1 AND person_id = $2 FOR UPDATE",
     )

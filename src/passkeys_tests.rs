@@ -48,6 +48,7 @@ pub(crate) fn app(s: &Store, passkeys: Option<Passkeys>) -> axum::Router {
         absolute: Duration::from_secs(12 * 3600),
         write_bound: Duration::from_secs(60),
         standing: None,
+        steps: Default::default(),
     };
     gate::guard(
         crate::surfaces::routes(policy.clone())

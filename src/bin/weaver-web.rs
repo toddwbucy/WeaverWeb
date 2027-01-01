@@ -733,6 +733,7 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
     use weaver_web::surfaces::program_door;
     let programs = program_door::Door::new(link.clone(), cfg.trace_store.clone());
     tokio::spawn(program_door::tell_lost(store.clone(), programs.clone()));
+    let steps = policy.steps.clone();
     let app = program_door::beside(
         program_door::routes(programs).with_state(store.clone()),
         weaver_web::surfaces::gate::guard(instrument, policy),
@@ -749,11 +750,27 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
         Some((tls, _)) => {
             tracing::info!("listening on {} with TLS", cfg.listen);
             let listener = weaver_web::listen::TlsListener::new(listener, tls)?;
-            weaver_web::listen::serve_then_stop(listener, app, shutdown_signal(), link, bound).await
+            weaver_web::listen::serve_then_stop(
+                listener,
+                app,
+                shutdown_signal(),
+                link,
+                steps,
+                bound,
+            )
+            .await
         }
         None => {
             tracing::info!("listening on {}", cfg.listen);
-            weaver_web::listen::serve_then_stop(listener, app, shutdown_signal(), link, bound).await
+            weaver_web::listen::serve_then_stop(
+                listener,
+                app,
+                shutdown_signal(),
+                link,
+                steps,
+                bound,
+            )
+            .await
         }
     }
 }

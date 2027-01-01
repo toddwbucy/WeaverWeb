@@ -375,7 +375,7 @@ impl Store {
                 refusal = Some(w.as_str());
             }
         }
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
             .bind(CHECK_LOCK_CLASS)
             .bind(agent_id)

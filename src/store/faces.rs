@@ -86,7 +86,7 @@ impl Store {
             tokio::sync::oneshot::Receiver<()>,
         )>,
     ) -> anyhow::Result<KeptAndEmptying> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             .execute(&mut *tx)
             .await?;
@@ -164,7 +164,7 @@ impl Store {
         laid: &str,
         entries: &[TablesEntry],
     ) -> anyhow::Result<()> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         sqlx::query(
             "INSERT INTO tables_install (first_record, agent_id, person_id, laid_version_id, \
              tables) VALUES ($1, $2, $3, $4, $5)",

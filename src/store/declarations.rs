@@ -238,7 +238,7 @@ impl Store {
         from: Option<&str>,
         document: &Document,
     ) -> anyhow::Result<Result<(), Refusal>> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
             .bind(IDENTITY_LOCK_KEY)
             .execute(&mut *tx)

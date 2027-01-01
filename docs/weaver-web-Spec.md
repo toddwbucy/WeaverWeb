@@ -3863,7 +3863,8 @@ since it may have landed, and where it had not, the puller takes the pull again 
 partial. Where it then lands, the puller reads its pull's row before each file and each
 retry and stops once the row no longer waits or runs; a file's record and its progress are
 written only under a pull that does, and a progress write the row refuses stops a body that
-is still flowing (#132). A queued pull is cancelled the same way and never runs. **An ask is queued and
+is still flowing (#132). A queued pull is cancelled the same way and never runs.
+**An ask is queued and
 never waits for the work that runs** (migration `0035`; the operator's words of
 2026-11-29: a pick made while work runs is "an acknowledgement and that task is put in a
 queue for the background process to take care of while the operator continues"): every
@@ -14145,7 +14146,11 @@ the agent, audited as the other operator writes are:
   no `on_full` set is asked again at once as a read**, so the row takes the new ceiling and
   the next opening asks it, never the same refusal at each opening. The
   ask at an opening runs in a task of its own, never in the connection's read, which lands
-  its answer. **The server's asks of one agent go one at a time from the row to the
+  its answer. That task, a person's setting ask, a transfer's bound and landing and the
+  grants read again belong to the listener: its stop waits for them within the connections'
+  grace and ends them after, and starts none. At most 16 of a person's setting asks stand at
+  once, and one past that is asked at the next opening (#498).
+  **The server's asks of one agent go one at a time from the row to the
   channel**: each is written on the agent's row, by its first record, before its frame is
   sent, and the next of that agent is not written until that frame is in the channel, so
   the frames go in the order the row names them and no landing of an ask, a fault at once
@@ -17571,7 +17576,8 @@ the appliance's console.
   tells the waiting Confirm. An end that admin-con reports takes the transfer out of that
   bound, so its landing carries one of its own, 30 seconds, until its COMMIT is sent:
   past it the landing is dropped and never commits, the waiting Confirm hears the end
-  lost, and the row is ended `ended` after (#296). No transfer is asked of a connection whose teardown has
+  lost, and the row is ended `ended` after (#296).
+  No transfer is asked of a connection whose teardown has
   begun: the teardown marks its live entry under the live map's lock before it takes
   the transfer's loss, and an ask refuses a marked entry as not connected, so no
   transfer is bound to a connection whose loss was already taken. A ticketed pull still meets the credential's check, so a

@@ -424,13 +424,14 @@ fn judged(
 }
 
 /// **How long the page waits for the service's answer**: the silence
-/// bound, the verbs' own page wait. The ask runs in a task the request
-/// cannot cut, and the row takes its answer whatever the page does.
+/// bound, the verbs' own page wait. The ask runs in a task of the listener's
+/// that the request cannot cut, and the row takes its answer whatever the
+/// page does.
 async fn landed_within(listener: &Listener, id: &AgentId, wait: Duration) -> String {
-    let asking = listener.clone();
-    let agent = id.clone();
-    let task = tokio::spawn(async move { asking.ask_trace_full(&agent).await });
-    match tokio::time::timeout(wait, task).await {
+    let Some(told) = listener.ask_trace_full_apart(id) else {
+        return "Stored. Too many asks are waiting now, so the setting is asked at the next opening of the trace connection.".to_owned();
+    };
+    match tokio::time::timeout(wait, told).await {
         Ok(Ok(Ok(TraceFullLanded::Answered(answer)))) => format!(
             "The agent's service answered: when the buffer fills, {}; the buffer {} for the next run, of a ceiling of {}.",
             answer.on_full.as_str(),
@@ -446,7 +447,7 @@ async fn landed_within(listener: &Listener, id: &AgentId, wait: Duration) -> Str
         }
         Ok(Ok(Err(VerbError::NotConnected))) => "Stored. No admin-con of the agent states the feed now, so the setting waits for the next opening of the trace connection, where it is asked.".to_owned(),
         Ok(Ok(Err(e))) => format!("Stored, and the ask failed: {e}. The next opening of the trace connection asks it again."),
-        Ok(Err(e)) => format!("Stored, and the ask failed: {e}. The next opening of the trace connection asks it again."),
+        Ok(Err(_)) => "Stored. The server is stopping, so the setting is asked at the next opening of the trace connection.".to_owned(),
         Err(_) => format!(
             "Stored and asked, and not answered within the page's wait of {} s: the agent's row takes the answer when it comes.",
             wait.as_secs()

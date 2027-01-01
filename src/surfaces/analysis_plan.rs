@@ -36,6 +36,9 @@ struct Plan {
     #[serde(default)]
     runs_not_held: Vec<String>,
     last_turn: Option<String>,
+    /// What the program adds to a `ready` line: the turn's state was short
+    /// (`weaver-analysis-web-contract`, `state_lost`).
+    note: Option<String>,
 }
 
 /// What the tab says of a replay of the open turn, and whether the way to it is
@@ -241,7 +244,10 @@ impl Plan {
     /// program's sentence as it stands.
     fn said(&self, last: Option<String>) -> String {
         if self.state == "ready" {
-            return "This turn can be replayed.".to_owned();
+            return match &self.note {
+                Some(note) => format!("This turn can be replayed. {note}"),
+                None => "This turn can be replayed.".to_owned(),
+            };
         }
         let why = match self.reason.as_deref() {
             Some("prompt_run_not_held") => "its standing instructions were given in an earlier conversation, and the trace of that one is not kept.".to_owned(),
@@ -269,6 +275,28 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A turn whose state was short says so beside its plan**, in the
+    /// program's own words, and a plan with no `note` says nothing more.
+    ///
+    /// Perturbation: leave the `note` out of the sentence.
+    #[test]
+    fn a_ready_plan_says_what_the_program_notes() {
+        let note = "The agent's state was short from turn t-2 on. The replay gives again what \
+                    the model was shown, and that is not all the record holds.";
+        let line = serde_json::json!({
+            "line": "replay", "run": "r", "turn": "t-2", "marks": [1], "state": "ready",
+            "state_lost": {"sequence": "40", "first_missing": "31", "from_turn": "t-2"},
+            "note": note,
+        });
+        let said = |line: serde_json::Value| {
+            let plan: Plan = serde_json::from_value(line).unwrap();
+            plan.said(None)
+        };
+        assert_eq!(said(line), format!("This turn can be replayed. {note}"));
+        let bare = serde_json::json!({"line": "replay", "state": "ready"});
+        assert_eq!(said(bare), "This turn can be replayed.");
+    }
 
     /// **Each word of the contract's list has a sentence of its own**, and a
     /// word that is not on it, or none, shows the program's sentence.

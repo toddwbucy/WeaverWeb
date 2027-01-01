@@ -11246,6 +11246,8 @@ words, what each takes the place of and what may be written with it are the prog
   program names earlier conversations that hold the standing instructions (`runs_not_held`), it is
   asked once more with them, and where the trace of those is not kept, that is why. Each word of
   the contract's list has a sentence here, and a later word shows the program's.
+  Where a turn can be replayed and its line carries a `note`, as it does where the agent's state
+  was short, the page says the note after the sentence.
 - **Under the open conversation's turns stand its replays**, newest first and three at most
   (`src/surfaces/analysis_replayed.rs`): when each was made, up to which turn, and what the program
   says that it came to (`replay-result`). It is asked with the replay's trace first and the

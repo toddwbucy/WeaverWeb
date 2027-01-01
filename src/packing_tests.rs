@@ -287,9 +287,12 @@ impl Rig {
 
     async fn free(&self, row: &PackRow) -> bool {
         let (store, dir) = (&self.fresh.store, self.dir.path());
-        free(store, dir, row, FULL, &self.going.subscribe())
-            .await
-            .unwrap()
+        let freed = free(store, dir, row, FULL, &self.going.subscribe()).await;
+        match freed.unwrap() {
+            Freed::Gone => true,
+            Freed::NotSealed => false,
+            Freed::NotRemoved { why, .. } => panic!("a loose file was not removed: {why}"),
+        }
     }
 }
 
@@ -1038,6 +1041,7 @@ fn job_of(rig: &Rig, agent: Agent, alerts: &Alerts) -> Job {
         stopping: rig.going.subscribe(),
         silent: Default::default(),
         vain: Default::default(),
+        stuck: Default::default(),
     }
 }
 
@@ -1266,7 +1270,8 @@ async fn one_whole_pack_is_read_each_hour() {
     there.turn(at + hours(1), FULL).await;
     assert_eq!(rig.row(&second.pack_id).await.state, PackState::Sealed);
 
-    // A step 7 that cannot be done takes its turn, so it holds up no other.
+    // A step 7 that cannot be done reads no pack, so the hour's one reading
+    // stays the one that was noted (#682).
     for n in [2, 7] {
         std::fs::rename(rig.loose(n).with_extension("away"), rig.loose(n)).unwrap();
     }
@@ -1281,15 +1286,17 @@ async fn one_whole_pack_is_read_each_hour() {
     mode(0o700);
     assert!(rig.loose(2).exists());
     let after = read(first).await;
-    assert!(after.is_some_and(|after| after != moment), "{after:?}");
+    let moved = after.unwrap() - moment;
+    assert!(moved.abs() < TimeDelta::seconds(1), "{after:?}");
     assert_eq!(rig.read().await, rig.files);
 }
 
 /// **A pack that was changed or cannot be read before its loose files went**
 /// gives its runs back to them, in the turn that finds it, and none is removed.
 ///
-/// Perturbations: remove them by the seal's age alone; or take a file that
-/// cannot be read for a fault of the look, and nothing is given back.
+/// Perturbations: remove them by the seal's age alone; take a file that cannot
+/// be read for a fault of the look, and nothing is given back; or leave a pack
+/// found changed at its removal to the hour's reading, and it stands as sealed.
 ///
 /// conforms: web-the-packs-are-looked-after-behind-the-catch
 #[tokio::test]
@@ -1313,4 +1320,78 @@ async fn no_loose_file_goes_for_a_pack_that_was_changed() {
         assert_eq!(rig.run(2).await.packed, None);
         assert_eq!(rig.read().await, rig.files);
     }
+
+    // The same where the hour's one reading is another pack's.
+    let Some(rig) = rig().await else { return };
+    let (alerts, _tasks) = Alerts::start(rig.fresh.store.clone(), None);
+    let mut packs = Vec::new();
+    for n in [2, 7] {
+        let (pack_id, begun) = rig.begin(&[key(n)]).await;
+        assert!(begun.is_ok(), "{begun:?}");
+        rig.go_on(&pack_id, &Agent::that(Kept::Stands), FULL).await;
+        packs.push(rig.row(&pack_id).await);
+    }
+    let late = packs[1].sealed_at.unwrap() + TimeDelta::days(8);
+    checked(&rig, &packs[0], Some(late - TimeDelta::hours(3))).await;
+    checked(&rig, &packs[1], Some(late - TimeDelta::hours(2))).await;
+    change(&rig, &packs[1]);
+    job(&rig, Kept::Stands, &alerts).turn(late, FULL).await;
+    let state = async |pack: &PackRow| rig.row(&pack.pack_id).await.state;
+    assert_eq!(state(&packs[0]).await, PackState::Sealed);
+    assert_eq!(state(&packs[1]).await, PackState::NotMade);
+    assert_eq!(
+        [rig.loose(2).exists(), rig.loose(7).exists()],
+        [false, true]
+    );
+}
+
+/// **A step 7 that cannot be done is no doubt of the pack** (#682): with two
+/// packs whose loose files cannot be removed a turn notes the hour's one
+/// reading, no later turn of the hour tries again, and the files go an hour
+/// later, once they can.
+///
+/// Perturbations: look at a pack whose files cannot be removed; read it before
+/// that is known; or forget when it was tried, and the next turn removes them.
+///
+/// conforms: web-the-packs-are-looked-after-behind-the-catch
+#[tokio::test]
+async fn a_removal_that_fails_reads_no_pack_again_and_waits_an_hour() {
+    let Some(rig) = rig().await else { return };
+    let (alerts, _tasks) = Alerts::start(rig.fresh.store.clone(), None);
+    let there = job(&rig, Kept::Stands, &alerts);
+    let mut packs = Vec::new();
+    for n in [2, 7] {
+        let (pack_id, begun) = rig.begin(&[key(n)]).await;
+        assert!(begun.is_ok(), "{begun:?}");
+        rig.go_on(&pack_id, &Agent::that(Kept::Stands), FULL).await;
+        packs.push(rig.row(&pack_id).await);
+    }
+    let late = packs[1].sealed_at.unwrap() + TimeDelta::days(8);
+    let moment = late - TimeDelta::hours(2);
+    for pack in &packs {
+        checked(&rig, pack, Some(moment)).await;
+    }
+    let noted = async || {
+        let mut noted = 0;
+        for pack in &packs {
+            let read = rig.row(&pack.pack_id).await.checked_at;
+            noted +=
+                usize::from(read.is_some_and(|at| (at - moment).abs() > TimeDelta::seconds(1)));
+        }
+        noted
+    };
+    let loose = || [rig.loose(2).exists(), rig.loose(7).exists()];
+    let runs = rig.loose(2).parent().unwrap().to_owned();
+    let mode = |mode| std::fs::set_permissions(&runs, PermissionsExt::from_mode(mode)).unwrap();
+    mode(0o500);
+    there.turn(late, FULL).await;
+    mode(0o700);
+    assert_eq!((noted().await, loose()), (1, [true; 2]));
+    there.turn(late + TimeDelta::minutes(5), FULL).await;
+    assert_eq!(loose(), [true; 2], "tried again within the hour");
+    for pack in &packs {
+        checked(&rig, pack, Some(moment)).await;
+    }
+    there.turn(late + TimeDelta::hours(1), FULL).await;
+    assert_eq!(loose(), [false; 2]);
 }

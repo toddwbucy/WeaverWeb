@@ -820,4 +820,16 @@ mod tests {
         };
         assert_eq!((run.as_deref(), turns), (Some("r-replay"), 3));
     }
+    /// **An agent with a further model is told so** (#686).
+    #[test]
+    fn audit_686_a_further_model_is_told_as_one() {
+        let refused = outcome(
+            1,
+            json!({"kind": "config_invalid", "field": "spu-instruction.consults"}),
+        );
+        let Read::Came(Came::Refused(said)) = read(refused) else {
+            panic!("no refusal");
+        };
+        assert!(said.contains("further model"), "{said}");
+    }
 }

@@ -1314,3 +1314,37 @@ async fn no_loose_file_goes_for_a_pack_that_was_changed() {
         assert_eq!(rig.read().await, rig.files);
     }
 }
+
+/// **A step 7 that cannot be done reads no whole pack** beyond the hour's one
+/// (#682).
+#[tokio::test]
+async fn audit_682_a_removal_that_fails_reads_one_whole_pack_at_most() {
+    let Some(rig) = rig().await else { return };
+    let (alerts, _tasks) = Alerts::start(rig.fresh.store.clone(), None);
+    let there = job(&rig, Kept::Stands, &alerts);
+    let mut packs = Vec::new();
+    for n in [2, 7] {
+        let (pack_id, begun) = rig.begin(&[key(n)]).await;
+        assert!(begun.is_ok(), "{begun:?}");
+        rig.go_on(&pack_id, &Agent::that(Kept::Stands), FULL).await;
+        packs.push(rig.row(&pack_id).await);
+    }
+    let late = packs[1].sealed_at.unwrap() + TimeDelta::days(8);
+    for pack in &packs {
+        checked(&rig, pack, Some(late - TimeDelta::hours(2))).await;
+    }
+    let before = [
+        rig.row(&packs[0].pack_id).await,
+        rig.row(&packs[1].pack_id).await,
+    ];
+    let runs = rig.loose(2).parent().unwrap().to_owned();
+    let mode = |mode| std::fs::set_permissions(&runs, PermissionsExt::from_mode(mode)).unwrap();
+    mode(0o500);
+    there.turn(late, FULL).await;
+    mode(0o700);
+    let mut read = 0;
+    for row in &before {
+        read += usize::from(rig.row(&row.pack_id).await.checked_at != row.checked_at);
+    }
+    assert!(read <= 1, "{read} whole packs were read in one turn");
+}

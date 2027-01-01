@@ -1168,3 +1168,15 @@ fn what_the_server_asks_and_reads_is_judged_when_it_is_made() {
     let listed = spoil(&["lines", "0", "loadable"], json!(long)).unwrap();
     assert_eq!(listed.lines[0].loadable.as_ref().err(), Some(&long));
 }
+
+/// **A list with older lines left out is read with its count** (#684).
+#[test]
+fn audit_684_a_list_with_older_lines_left_out_is_read() {
+    let mut listed = listing(&"d".repeat(64));
+    listed["cut"] = json!(3);
+    assert!(
+        SavePoints::of(&listed).is_ok(),
+        "{:?}",
+        SavePoints::of(&listed)
+    );
+}

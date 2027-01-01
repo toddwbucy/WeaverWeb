@@ -1773,3 +1773,19 @@ async fn a_loss_is_ordered_before_the_restoration_after_it() {
     );
     drop(again);
 }
+
+/// **An `unload` refused for the agent's files asks the person** (#683).
+#[tokio::test]
+async fn audit_683_an_unload_refused_for_the_files_asks_the_person() {
+    let Some(mut o) = operated(&["show", "unload", "save-point", "force-unload"]).await else {
+        return;
+    };
+    says_loaded(&mut o, Some(STOOD)).await;
+    let refusal = refused(
+        "unload",
+        json!({"kind": "save_point_not_taken", "missed": {"files": {"word": "store_full"}}}),
+        None,
+    );
+    let (_, shown) = asked_and_shown(&mut o, "unload", refusal).await;
+    assert!(shown.contains("<dialog open>"), "{shown}");
+}

@@ -5597,3 +5597,46 @@ async fn breaks_past_the_bound_are_counted_and_said_as_one() {
         1
     );
 }
+
+/// **An instance that comes back stops no later one** (#702): the third
+/// instance's lines are stored over a new connection, and, as the control,
+/// they are where the first never came back.
+async fn audit_702(comes_back: bool) -> Option<bool> {
+    let mut rig = rig().await?;
+    for instance in [I01, I02] {
+        rig.instance(instance).await;
+        let lines = chain(1, ZEROS, &[feed(instance), RUN.into(), event(1)]);
+        for (i, bytes) in lines.iter().enumerate() {
+            rig.send(instance, i as u64 + 1, bytes).await;
+        }
+        rig.stored(instance, 3).await;
+    }
+    if comes_back {
+        rig.instance(I01).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        eprintln!("on the feed: {:?}", rig.feed().await);
+    }
+    rig.instance(I03).await;
+    let lines = chain(1, ZEROS, &[feed(I03), RUN.into(), event(1)]);
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I03, i as u64 + 1, bytes).await;
+    }
+    let until = tokio::time::Instant::now() + Duration::from_secs(15);
+    while tokio::time::Instant::now() < until {
+        if rig.feed().await.instance == I03 && rig.feed().await.last_n == 3 {
+            return Some(true);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Some(false)
+}
+
+#[tokio::test]
+async fn audit_702_an_instance_that_comes_back_stops_no_later_one() {
+    assert_ne!(audit_702(true).await, Some(false));
+}
+
+#[tokio::test]
+async fn audit_702_the_control() {
+    assert_ne!(audit_702(false).await, Some(false));
+}

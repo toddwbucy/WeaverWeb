@@ -265,15 +265,27 @@ async fn work(
     mut rx: mpsc::Receiver<Note>,
     #[cfg(test)] stall: Arc<tokio::sync::Mutex<()>>,
 ) {
-    while let Some(note) = rx.recv().await {
-        if matches!(note, Note::Stop) {
+    let mut agains = Agains::default();
+    loop {
+        let note = tokio::select! {
+            note = rx.recv() => note,
+            () = agains.due() => {
+                agains.try_due(&store, tokio::time::Instant::now()).await;
+                continue;
+            }
+        };
+        // At the stop what waits is tried once more, and waits for nothing.
+        let Some(note) = note.filter(|note| !matches!(note, Note::Stop)) else {
+            let all = tokio::time::Instant::now() + RAISE_AGAIN[RAISE_AGAIN.len() - 1];
+            agains.try_due(&store, all).await;
             return;
-        }
+        };
         #[cfg(test)]
         drop(stall.lock().await);
         match note {
             Note::Stop => return,
             Note::Restored { agent, plane } => {
+                agains.restored(&agent, plane);
                 // **Read before the write is polled** (Spec 2.14, 7.2): a
                 // restoration logged as not noted was not sent.
                 let until = tokio::time::Instant::now() + STORE_BOUND;
@@ -295,39 +307,119 @@ async fn work(
                 } else {
                     None
                 };
-                let alert = match quiet {
-                    Some(_) => None,
+                let tried = match quiet {
+                    Some(_) => Tried::Raised(None),
                     None => raised(&store, &failure.raise).await,
                 };
                 if let Some(path) = &log {
-                    write_line(path, &failure, alert.as_deref(), quiet).await;
+                    let alert = match &tried {
+                        Tried::Raised(alert) => alert.as_deref(),
+                        Tried::Refused | Tried::Passed => None,
+                    };
+                    write_line(path, &failure, alert, quiet).await;
+                }
+                if matches!(tried, Tried::Refused) {
+                    agains.keep(*failure, 0);
                 }
             }
         }
     }
 }
 
-/// **The alert raised, bounded; its identity, none where nothing was
-/// raised** (Spec 2.14). The deadline is read before the raise is polled
-/// (Spec 7.2), so a raise still waiting when the bound passes is never
-/// sent, and the operations log's line naming no alert agrees with the
-/// store, a statement in flight at the bound excepted (Spec 10).
-async fn raised(store: &Store, raise: &Raise) -> Option<String> {
+/// The pauses before a refused raise is tried again.
+const RAISE_AGAIN: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
+
+/// **A raise that the store refused, to be tried again** (Spec 2.14, #700):
+/// nothing else would bring the alert to the agent's page. It stands beside the
+/// queue and holds no failure behind it back, whose lines are written at once.
+struct Again {
+    failure: Failure,
+    at: tokio::time::Instant,
+    /// How many of [`RAISE_AGAIN`] are behind it.
+    tried: usize,
+}
+
+/// **The raises that are tried again**, as many as the queue holds at most.
+#[derive(Default)]
+struct Agains(Vec<Again>);
+
+impl Agains {
+    fn keep(&mut self, failure: Failure, tried: usize) {
+        let Some(pause) = RAISE_AGAIN.get(tried) else {
+            return;
+        };
+        if self.0.len() < QUEUE {
+            let at = tokio::time::Instant::now() + *pause;
+            self.0.push(Again { failure, at, tried });
+        }
+    }
+
+    /// Contact is back, so a loss that was not raised is over.
+    fn restored(&mut self, agent: &AgentId, plane: &str) {
+        self.0.retain(|again| {
+            let raise = &again.failure.raise;
+            raise.kind != AlertKind::LostContact || raise.agent != *agent || raise.subject != plane
+        });
+    }
+
+    /// The next that is due, once it is, or never where none waits.
+    async fn due(&self) {
+        match self.0.iter().map(|again| again.at).min() {
+            Some(at) => tokio::time::sleep_until(at).await,
+            None => std::future::pending().await,
+        }
+    }
+
+    /// Each that is due by `now`, tried once more.
+    async fn try_due(&mut self, store: &Store, now: tokio::time::Instant) {
+        let (due, later) = std::mem::take(&mut self.0)
+            .into_iter()
+            .partition(|a| a.at <= now);
+        self.0 = later;
+        let due: Vec<Again> = due;
+        for Again { failure, tried, .. } in due {
+            match raised(store, &failure.raise).await {
+                Tried::Refused => self.keep(failure, tried + 1),
+                Tried::Passed => {}
+                Tried::Raised(_) => tracing::info!(
+                    "{}: an alert that was refused stands now: {}",
+                    failure.raise.agent,
+                    failure.raise.summary
+                ),
+            }
+        }
+    }
+}
+
+/// How one raise went.
+enum Tried {
+    /// The alert's identity, none where nothing was raised.
+    Raised(Option<String>),
+    Refused,
+    Passed,
+}
+
+/// **The alert raised, bounded** (Spec 2.14). The deadline is read before the
+/// raise is polled (Spec 7.2), so a raise still waiting when the bound passes
+/// is never sent, and the operations log's line naming no alert agrees with the
+/// store, a statement in flight at the bound excepted (Spec 10). One whose bound
+/// passed is not tried again: the queue behind it has waited long enough.
+async fn raised(store: &Store, raise: &Raise) -> Tried {
     let until = tokio::time::Instant::now() + STORE_BOUND;
     #[cfg(test)]
     hold::bound(Point::Raise, until);
     match deadline::before(store.raise_alert(raise), until).await {
-        Ok(Ok(id)) => id,
+        Ok(Ok(id)) => Tried::Raised(id),
         Ok(Err(e)) => {
             tracing::error!("{}: an alert could not be raised: {e:#}", raise.agent);
-            None
+            Tried::Refused
         }
         Err(Passed) => {
             tracing::error!(
                 "{}: an alert was not raised within {STORE_BOUND:?}",
                 raise.agent
             );
-            None
+            Tried::Passed
         }
     }
 }

@@ -3508,8 +3508,13 @@ connection, a teardown or an ask. **The line and the store agree in each
 outcome of the raise** (this document's election of 2026-11-12):
 
 - **Raised**: the line names the alert, and the alert stands.
-- **Refused by the store**: the line names none (`"alert": null`), no
-  alert stands, and the worker logs the refusal at error.
+- **Refused by the store**: the line names none (`"alert": null`), and the
+  worker logs the refusal at error and tries twice more, one second and then
+  three seconds later, since nothing else brings the alert to the agent's
+  page. It waits beside the queue, so no failure behind it waits for it.
+  The server's stop tries it once more at once, and a loss of contact is not
+  raised once contact is back. Where the last try is refused too, no alert
+  stands.
 - **The bound passes first**: the raise is never sent, its deadline read
   before it is polled (section 7.2). The line names none, no alert stands,
   and the worker logs the bound at error, one statement's flight excepted
@@ -8184,15 +8189,18 @@ record and no ask (code needs a drawn step, above); then the asks, each through 
   `changed`, and the page answers 409 drawing both files as they stand now, the person's
   text beside the changed one, unsaved. **A save that wrote nothing keeps the person's
   text, whatever the file now is** (the Planner's round on #440, 2026-12-12): 409, 413
-  past 256 KiB, 422 for the service's other refusals and 502 for an answer with no write
+  past 256 KiB, 422 for the service's other refusals and 502 for an answer with no write, for
+  an ask without an answer and for a service that could not be reached
   each draw the page with the text, in a form that saves it over the file as it now
   stands where the file's editor stands, else read-only; where the files cannot be read
   again for a failure of the service's door, the text alone. Each says nothing was
   saved, but for `not_restored` (409), which says the text stands and where the file it
-  replaced is kept. A read refused meanwhile for the person's authority answers as it
-  stands, since no page is drawn for an authority that no longer stands. **`operator` on the
-  agent is asked for again as the page is drawn**, after a save or a test as on its opening, and
-  one who lost it meanwhile gets that refusal, with no file and no output of a test.
+  replaced is kept, and for an ask that was sent and had no answer, which says that the file may
+  have been written or not (`toddwbucy/WeaverWeb#701`). A read refused meanwhile for the
+  person's authority answers as it stands, since no page is drawn for an authority that no
+  longer stands. **`operator` on the agent is asked for again as the page is drawn**, after a save
+  or a test as on its opening, and one who lost it meanwhile gets that refusal, with no file and
+  no output of a test.
 - **`POST /agents/{agent}/loop/drafts/{name}/test`**, an empty form, asks
   `weaver-wire-test` to test the pair as it stands and draws the page with the result:
   the end, the exit, the time and the output's tail. **It is recorded only against the
@@ -13359,6 +13367,9 @@ listener owns and aborts at its halt, so the request leaving cuts nothing:
 - **the press waits** the page's wait, the silence bound, for the first answer that is not
   `busy`, and answers 202 past it. The panel says the server is asking, and then what the last
   answer said;
+- **an opening that reads the record again cuts no asking**: the hold keeps the answer asked and
+  what was last said of it, as it keeps its presses, where the run and the turn are the same
+  (`toddwbucy/WeaverWeb#697`);
 - **one press asks again for a hold at a time.** A second press answered `busy` while another
   asks again is told which answer is asked and asks no more, save **a refusal while a release
   is asked again**, which takes its place as the safer answer (the Planner's review of #459):
@@ -13543,6 +13554,11 @@ no `unload`, and without this the row would read as loaded until the next connec
 on 2026-12-28 with a stand-in for the service, `toddwbucy/WeaverWeb#550`). It asks too where the
 row reads `unloaded` and a `load` was sent that no `show` has answered for: the row may read so of
 the run before, and only the answer ends that doubt (section 2.14).
+
+**An event whose row could not be written asks `show` too**, where the connection takes a close's.
+The catch holds the line by then, so no replay brings the event again, and the row would say what
+stood before it until the trace door next opens (`toddwbucy/WeaverWeb#695`). It is asked one
+`CLOSE_REASK` after the first such event, once for all that came meanwhile.
 
 ```graph
 node: web-admin-con-sends-taken-only-for-what-the-server-stored
@@ -14924,7 +14940,9 @@ agent is not connected". Nothing is queued. It holds:
   one, and a list may show more. **Another number is set in two steps**: a person writes it, and the
   page says that nothing is removed now, and how many save points at most go at the end of the next
   clean unload. That unload's own is counted among the kept. Where the agent's list leaves older
-  ones out, the page says that the number is not known here. Then one button sets it.
+  ones out, the page says that the number is not known here. **It names the time of the list that
+  it counted**, and where the agent may have run since, by its row, it says that more may go: a save
+  point taken after the list is not counted (`toddwbucy/WeaverWeb#693`). Then one button sets it.
 - **Each save point** with who marked it: a person, a pack by its count, or Weaver Web. "Keep this
   one" puts the person's mark, and "Take the mark off" stands beside a person's mark alone. A pack's
   mark goes with the pack. **One that may go at the next clean unload says so**, by the number that

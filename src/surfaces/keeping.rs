@@ -12,6 +12,7 @@ use std::time::Duration;
 use askama::Template;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use chrono::{DateTime, Utc};
 
 use crate::link::admin_service::{KEEP_MAX, OWNER_PERSON};
 use crate::link::frames::{VerbFault, VerbOutcome};
@@ -127,6 +128,22 @@ fn going<'a>(points: &'a [Point], row: &KeptRow, keep: u64) -> HashSet<&'a str> 
         .filter(|sha256| seen.insert(*sha256));
     let kept = usize::try_from(keep).unwrap_or(usize::MAX);
     unmarked.skip(kept.saturating_sub(1)).collect()
+}
+
+/// **The list that a count is of, and whether the agent may have run since**
+/// (#693): a save point that it took after its list is not counted, so more may
+/// go than the count says.
+fn counted_from(agent: &Agent, listed: DateTime<Utc>) -> String {
+    let loaded = agent.load_state.as_deref().is_some_and(|s| s != "unloaded");
+    let changed = agent.load_state_at.is_some_and(|at| at > listed);
+    let since = match loaded || changed {
+        true => " It may have run since, so more may go.",
+        false => "",
+    };
+    format!(
+        " This is counted from the list that the agent gave at {}.{since}",
+        when(listed)
+    )
 }
 
 fn goes_said(row: Option<&KeptRow>, keep: u64) -> String {
@@ -252,7 +269,11 @@ impl Pane {
                 Some(None) => WRONG,
                 _ => "",
             },
-            goes: number.map_or_else(String::new, |n| goes_said(kept.as_ref(), n)),
+            goes: number.map_or_else(String::new, |n| {
+                let listed = kept.as_ref().and_then(|kept| kept.listed_at);
+                let from = listed.map_or_else(String::new, |at| counted_from(row, at));
+                goes_said(kept.as_ref(), n) + &from
+            }),
             asked: number,
             more: every - lines.len(),
             unlisted: points.is_none(),

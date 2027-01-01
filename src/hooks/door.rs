@@ -564,30 +564,38 @@ impl Asked {
     /// column's send holds from its lay to its run's answer, so no switch
     /// commits between the door's read of `hooks` and the act's landing, and
     /// a switch to `column` that committed first refuses the act
-    /// `not_this_path`. `brief` and `changes` answer under either path and
-    /// take none.
+    /// `not_this_path`. `brief` and `changes` answer under either path; a
+    /// `changes` takes it for its laying alone (#512).
     async fn held_act(&self, request: &Request) -> Answer {
         if !request.acts() {
             return self.act(request).await;
         }
+        match self.reserved_under_hooks().await {
+            Ok(_held) => self.act(request).await,
+            Err(answer) => answer,
+        }
+    }
+
+    /// **The agent's reservation, held with the path and the mark read
+    /// again under it**, or the refusal that stands instead.
+    async fn reserved_under_hooks(&self) -> Result<tokio::sync::OwnedMutexGuard<()>, Answer> {
         let reservation = crate::surfaces::claude_code::reserved(self.agent.as_str());
-        let held = reservation.lock().await;
+        let held = reservation.lock_owned().await;
         // **A waiting switch goes first** (the Planner's review of #509): an
         // act that gets the lock while a person's switch waits for it lets
         // it go at once, so at most the act already holding it is ahead of
         // the switch.
         if crate::surfaces::claude_code::a_switch_waits(self.agent.as_str()) {
             drop(held);
-            return Answer::refused("busy", notes::SWITCH_WAITS);
+            return Err(Answer::refused("busy", notes::SWITCH_WAITS));
         }
-        let _held = held;
         match self.door.store.agent_path(&self.agent).await {
-            Ok(held) if held.closed.is_some() => Answer::refused("closed", notes::FORCE_CLOSED),
-            Ok(held) if held.path == Path::Hooks => self.act(request).await,
-            Ok(_) => Answer::refused("not_this_path", notes::COLUMN_HOLDS),
+            Ok(now) if now.closed.is_some() => Err(Answer::refused("closed", notes::FORCE_CLOSED)),
+            Ok(now) if now.path == Path::Hooks => Ok(held),
+            Ok(_) => Err(Answer::refused("not_this_path", notes::COLUMN_HOLDS)),
             Err(e) => {
                 tracing::error!("a hooks ask's path could not be read again: {e:#}");
-                unavailable()
+                Err(unavailable())
             }
         }
     }
@@ -678,14 +686,13 @@ impl Asked {
     }
 
     /// **Whether an admin force-closed the folder, read again** (the
-    /// Planner's review of #519): `brief` and `changes` take no
-    /// reservation, so a force-close may commit after the ask's first read
-    /// of the mark. Each reads it again just before it lists the folder or
-    /// lays into it, and answers the closed line where it stands. A
-    /// force-close that commits after this read meets at most the one
-    /// listing or laying already asked, which the service's account makes
-    /// and which gives the operator's account nothing, the folder's own
-    /// entry being gone.
+    /// Planner's review of #519): `brief` takes no reservation, so a
+    /// force-close may commit after the ask's first read of the mark. It
+    /// reads it again just before it lists the folder, and answers the
+    /// closed line where it stands. A force-close that commits after this
+    /// read meets at most the one listing already asked, which the
+    /// service's account makes and which gives the operator's account
+    /// nothing, the folder's own entry being gone.
     async fn closed_by_now(&self) -> Result<bool, Answer> {
         match self.door.store.agent_path(&self.agent).await {
             Ok(held) => Ok(held.closed.is_some()),
@@ -767,8 +774,8 @@ impl Asked {
     /// hooks, nothing where nothing moved since this session's last ask,
     /// else `reference/facts.md` laid again and what moved named. A
     /// force-closed folder is given its one line and nothing is laid in
-    /// it, the mark read at the ask's first read and again just before
-    /// the laying.
+    /// it. The laying runs under the agent's reservation, the path and the
+    /// mark read again there (#512).
     async fn changes(&self) -> Answer {
         if self.closed {
             return Answer::Changes {
@@ -851,19 +858,28 @@ impl Asked {
                 },
             };
         }
-        match self.closed_by_now().await {
-            Ok(false) => {}
-            Ok(true) => {
+        // **The laying takes the agent's reservation, as `facts` does**
+        // (#512), so no switch or force-close commits between the path's
+        // read and the laying. A switch that waits for it leaves the note
+        // unlaid, and what moved is still named.
+        let laid = match self.reserved_under_hooks().await {
+            Ok(_held) => match self.facts().await {
+                Answer::Facts { .. } => None,
+                Answer::Refused { message, .. } => Some(message),
+                _ => Some("the facts were not laid".to_owned()),
+            },
+            Err(Answer::Refused { word, message }) if word == "busy" => Some(message),
+            Err(Answer::Refused { word, .. }) if word == "closed" => {
                 return Answer::Changes {
                     text: notes::closed_line(&self.name().await),
                 };
             }
+            Err(Answer::Refused { word, .. }) if word == "not_this_path" => {
+                return Answer::Changes {
+                    text: notes::column_line(&self.name().await),
+                };
+            }
             Err(answer) => return answer,
-        }
-        let laid = match self.facts().await {
-            Answer::Facts { .. } => None,
-            Answer::Refused { message, .. } => Some(message),
-            _ => Some("the facts were not laid".to_owned()),
         };
         if laid.is_some() {
             self.failed_in_part();

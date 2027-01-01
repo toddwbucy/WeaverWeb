@@ -4741,8 +4741,11 @@ its writer and time, and is `column` until switched.
   holds over its whole act and a column send from its lay to its run's answer, and judges
   the path again under it: a switch and an act never interleave, and a switch to `column`
   that committed after the door's first read refuses the act `not_this_path`, recorded
-  `failed` (CodeRabbit and the Planner's reviews of #507 and #509). `brief` and `changes`
-  take no reservation. **A waiting switch goes first**: a switch counts itself as waiting on the
+  `failed` (CodeRabbit and the Planner's reviews of #507 and #509). `brief` takes no
+  reservation. `changes` takes it for its laying alone (#512): where something moved, it reads
+  the path and the mark again under it, answers the column's line or the closed line where one
+  stands, and where a switch waits lays nothing and says so beside what moved. **A waiting
+  switch goes first**: a switch counts itself as waiting on the
   agent until it holds the reservation, and
   a hooks act that gets the reservation while a switch waits lets it go at once, answered
   `busy` and recorded `failed`, so at most the act already holding it is ahead of a switch.
@@ -4805,13 +4808,15 @@ its writer and time, and is `column` until switched.
   and outcome name the admin, the agent and the outcome, and the row names the reason. **The mark
   holds while that version is the agent's newest**: the door refuses every acting ask `closed`,
   one refusal record, and `brief` and `changes` answer one line, list nothing and lay nothing.
-  **`brief` and `changes` read the mark twice** (the Planner's review of #519). They take no
-  reservation, so a force-close may commit after an ask's first read. Each reads the mark again
-  just before it lists the folder or lays `reference/facts.md` and `state/`, and answers the one
-  line where the mark stands. A force-close that commits after the second read meets at most the
-  one listing or laying already asked, which `weaver-claude`'s account makes and which gives the
-  operator's account nothing, the folder's own entry being gone. The column sends nothing, as
-  under `hooks`. A switch's refusal sets nothing back under the mark, so the folder stays closed.
+  **`brief` and `changes` read the mark twice** (the Planner's review of #519). `brief` takes no
+  reservation, so a force-close may commit after its first read; it reads the mark again just
+  before it lists the folder, and answers the one line where the mark stands. `changes` reads it
+  again under the reservation it lays `reference/facts.md` and `state/` under (#512), so no
+  force-close commits inside the laying. A force-close that commits after `brief`'s second read
+  meets at most the one listing already asked, which `weaver-claude`'s account makes and which
+  gives the operator's account nothing, the folder's own entry being gone. The column sends
+  nothing, as under `hooks`. A switch's refusal sets nothing back under the mark, so the folder
+  stays closed.
   A switch that passes writes the next version and so ends the mark, no row changed. Agents stored
   before `0085` have no row, and read unmarked.
 - **A force-close never sets the folder back** (the Planner's review of #519). A switch the

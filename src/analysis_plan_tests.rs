@@ -93,6 +93,10 @@ async fn a_turn_marked_replay_says_whether_it_can_be() {
 /// **A plan passes over the line of a mark that no longer counts**, and a
 /// conversation that is too long names when the last turn began that is not.
 /// A stand-in gives the plan, and hands every other ask to the program.
+///
+/// **A word that the page does not know shows the sentence that came with it.**
+///
+/// Perturbation: for a word that is not on the list, say that the program does not say why.
 #[tokio::test]
 async fn a_plan_is_found_among_its_lines_and_names_its_last_turn() {
     let Some(mut o) = talked("a_plan_is_found_among_its_lines").await else {
@@ -123,6 +127,17 @@ fi"#;
         &[
             "This turn cannot be replayed: the conversation up to here is too long. The last turn that can be began on 28 December, 16:41 UTC.",
         ],
+    );
+
+    let body = r#"if [ "$1" = replay-plan ]; then
+echo '{"line":"replay","state":"refused","reason":"a_later_word","why":"A later cause."}'
+echo '{"line":"total"}'
+exit 1
+fi"#;
+    stood_in(&mut o, &program, body);
+    holds(
+        &page(&o, &turn(SECOND, "t-1")).await,
+        &["This turn cannot be replayed. The analysis program says: A later cause."],
     );
 }
 

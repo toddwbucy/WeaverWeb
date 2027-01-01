@@ -43,6 +43,7 @@ use super::{Client, RepoFile, RepoId, Token, is_commit, is_repo_path};
 use crate::store::Store;
 use crate::store::admin::Refusal;
 use crate::store::model_pull::{Pull, PullFile, Source};
+use crate::surfaces::hugging_face::bytes;
 
 /// The bound on a fetch's answer and on each read of its body: past it the
 /// read is a stall, retried by range.
@@ -601,11 +602,6 @@ fn still_owed(cache: &Cache, repo: &RepoId, files: &[PullFile]) -> u64 {
         .fold(0, u64::saturating_add)
 }
 
-/// Bytes as gigabytes, for a reason a person reads.
-fn gigabytes(bytes: u64) -> String {
-    format!("{:.1} GB", bytes as f64 / 1e9)
-}
-
 /// **Why `pull` waits for its download slot**, or none (Spec 2.15):
 ///
 /// - **a file another pull still downloads**, its row running or its task
@@ -674,9 +670,9 @@ async fn wants_space(inner: &Inner, pull: &Pull) -> anyhow::Result<Option<String
     Ok((free.saturating_sub(owed) < need).then(|| {
         format!(
             "waits for space: {} still owed to the downloads that run, and it needs {} of the {} free",
-            gigabytes(owed),
-            gigabytes(need),
-            gigabytes(free)
+            bytes(owed),
+            bytes(need),
+            bytes(free)
         )
     }))
 }
@@ -910,7 +906,9 @@ async fn run(inner: &Inner, pull: &Pull) -> Result<(), Ended> {
             .map_err(|e| failed(format!("the cache's free space could not be read: {e}")))?;
         if free < remaining {
             return Err(failed(format!(
-                "the cache needs {remaining} bytes free for what remains and has {free}"
+                "the cache needs {} free for what remains and has {}",
+                bytes(remaining),
+                bytes(free)
             )));
         }
         // Steps 4 to 6.

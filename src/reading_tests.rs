@@ -277,7 +277,7 @@ async fn a_verb_not_offered_is_disabled_with_why_and_never_absent() {
     );
     assert!(
         page.contains(
-            r#"<button type="button" class="verb" disabled>show</button><span class="note">admin-con not connected</span>"#
+            r#"<button type="button" class="verb" disabled>show</button><span class="note">admin-con is not connected</span>"#
         ),
         "{page}"
     );

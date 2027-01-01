@@ -747,7 +747,7 @@ async fn too_little_space_refuses_before_any_byte() {
     assert!(
         reason
             .unwrap()
-            .contains(&format!("needs {MODEL_LEN} bytes free"))
+            .contains("needs 3.00 MiB free for what remains")
     );
     assert_eq!(rig.fakes.fetched.load(Ordering::SeqCst), 0);
     assert!(

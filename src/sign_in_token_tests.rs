@@ -45,10 +45,10 @@ fn app(s: &Store, sign_in: &[SignInMethod]) -> axum::Router {
     gate::guard(
         crate::surfaces::routes(policy.clone())
             .merge(crate::surfaces::script_policy(
-                crate::surfaces::enroll::routes(passkeys.clone()),
+                crate::surfaces::enroll::routes(policy.clone(), passkeys.clone()),
             ))
             .merge(crate::surfaces::script_policy(
-                crate::surfaces::sign_in::routes(passkeys, sign_in),
+                crate::surfaces::sign_in::routes(policy.clone(), passkeys, sign_in),
             ))
             .merge(crate::surfaces::script_policy(
                 crate::surfaces::admin::routes(policy.clone(), 24),
@@ -1212,7 +1212,11 @@ async fn with_sign_in_off_no_sign_out_is_offered() {
     let app = gate::guard(
         crate::surfaces::routes(policy.clone())
             .merge(crate::surfaces::script_policy(
-                crate::surfaces::sign_in::routes(Some(passkeys()), &[SignInMethod::Token]),
+                crate::surfaces::sign_in::routes(
+                    policy.clone(),
+                    Some(passkeys()),
+                    &[SignInMethod::Token],
+                ),
             ))
             .with_state(s.clone()),
         policy,

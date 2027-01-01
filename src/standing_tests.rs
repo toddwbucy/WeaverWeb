@@ -36,10 +36,10 @@ fn app(s: &Store, policy: gate::Policy) -> axum::Router {
     gate::guard(
         crate::surfaces::routes(policy.clone())
             .merge(crate::surfaces::script_policy(
-                crate::surfaces::enroll::routes(passkeys.clone()),
+                crate::surfaces::enroll::routes(policy.clone(), passkeys.clone()),
             ))
             .merge(crate::surfaces::script_policy(
-                crate::surfaces::sign_in::routes(passkeys, TOKEN),
+                crate::surfaces::sign_in::routes(policy.clone(), passkeys, TOKEN),
             ))
             .merge(crate::surfaces::script_policy(
                 crate::surfaces::admin::routes(policy.clone(), 24),

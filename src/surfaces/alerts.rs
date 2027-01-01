@@ -151,55 +151,63 @@ pub(super) async fn acknowledge(
         Ok(_) => return not_found(),
         Err(e) => return fault(e),
     }
-    let first = match store
-        .audit_first(principal, Target::Alert(&alert), "acknowledge")
-        .await
-    {
-        Ok(first) => first,
-        Err(e) => return fault(e.context("the first record could not be written")),
-    };
-    let landed = acknowledged(
-        &store,
-        session.session_id,
-        &session.person_id,
-        &id,
-        &alert,
-        version,
-        &first,
-    )
-    .await;
-    // **A commit whose fate is unknown writes no outcome** (Spec 2.13), so
-    // a later read of the audit can still settle it.
-    let unknown = crate::store::commit::outcome_unknown(&landed);
-    match landed {
-        Ok(Landed::Done) => (
-            StatusCode::SEE_OTHER,
-            [(header::LOCATION, format!("/agents/{agent}"))],
+    // **First record to outcome in a task a dropped request cannot cut** (Spec 2.13).
+    crate::surfaces::admin::step_four(&seams.policy, async move {
+        let principal = Principal::Person {
+            person_id: &session.person_id,
+            method: PersonMethod::Session,
+        };
+        let first = match store
+            .audit_first(principal, Target::Alert(&alert), "acknowledge")
+            .await
+        {
+            Ok(first) => first,
+            Err(e) => return fault(e.context("the first record could not be written")),
+        };
+        let landed = acknowledged(
+            &store,
+            session.session_id,
+            &session.person_id,
+            &id,
+            &alert,
+            version,
+            &first,
         )
-            .into_response(),
-        Ok(Landed::AuthorityGone) => {
-            let _ = store.audit_outcome(&first, false).await;
-            (
-                StatusCode::FORBIDDEN,
-                "your session or your operator grant ended before the acknowledgement",
+        .await;
+        // **A commit whose fate is unknown writes no outcome** (Spec 2.13), so
+        // a later read of the audit can still settle it.
+        let unknown = crate::store::commit::outcome_unknown(&landed);
+        match landed {
+            Ok(Landed::Done) => (
+                StatusCode::SEE_OTHER,
+                [(header::LOCATION, format!("/agents/{agent}"))],
             )
-                .into_response()
-        }
-        Ok(Landed::Stale) => {
-            let _ = store.audit_outcome(&first, false).await;
-            (
-                StatusCode::CONFLICT,
-                "the alert changed or was acknowledged since you read it; read it again",
-            )
-                .into_response()
-        }
-        Err(e) => {
-            if !unknown {
+                .into_response(),
+            Ok(Landed::AuthorityGone) => {
                 let _ = store.audit_outcome(&first, false).await;
+                (
+                    StatusCode::FORBIDDEN,
+                    "your session or your operator grant ended before the acknowledgement",
+                )
+                    .into_response()
             }
-            fault(e)
+            Ok(Landed::Stale) => {
+                let _ = store.audit_outcome(&first, false).await;
+                (
+                    StatusCode::CONFLICT,
+                    "the alert changed or was acknowledged since you read it; read it again",
+                )
+                    .into_response()
+            }
+            Err(e) => {
+                if !unknown {
+                    let _ = store.audit_outcome(&first, false).await;
+                }
+                fault(e)
+            }
         }
-    }
+    })
+    .await
 }
 
 enum Landed {

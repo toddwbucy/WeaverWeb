@@ -2092,9 +2092,10 @@ it decides are stated here and in section 2.8, and the reasons are there.
   at most one refusal record and no act. What an answer carries past its
   commit, a token or a hand-over's handles, goes with a request dropped before
   it is read, and the admin's remedy stands: another token, which supersedes
-  the first, or a rotation. Of the writes that take this order, an alert's
-  acknowledgement (section 2.14) alone is not run so, filed with a person's
-  own writes to their passkeys and sessions as #159.
+  the first, or a rotation. An alert's acknowledgement (section 2.14) runs
+  so too, and so do a person's own writes to their passkeys and sessions
+  (#159): the add grant, a passkey's addition, removal and first enrollment,
+  and a session's opening by passkey or by sign-in token.
   **Step four is bounded from its place until its COMMIT is sent, by the
   silence bound** (section 8), as a person's ask is (below), and as section
   7.2 bounds a committing write: never polled at or past its deadline while

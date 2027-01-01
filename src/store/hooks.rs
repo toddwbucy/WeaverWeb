@@ -143,6 +143,47 @@ pub fn moved(before: &[ListedFile], now: &[ListedFile]) -> Moved {
     out
 }
 
+/// **How many rows may follow one that holds the whole listing** before the
+/// next holds it again (#510): what a reading of the last listing takes.
+pub(crate) const WHOLE_EVERY: usize = 64;
+
+/// **The agent's last listing, and how many rows were written since one held
+/// it whole**, none where no hooks turn was recorded. A row holds the whole
+/// listing or leaves it empty and holds what moved alone, so the listing is
+/// the last whole one with each later row's difference. Every row from before
+/// this rule holds its whole listing and is read as it stands.
+async fn last_listing(
+    conn: &mut sqlx::PgConnection,
+    agent: &AgentId,
+) -> anyhow::Result<Option<(Vec<ListedFile>, usize)>> {
+    use std::collections::BTreeMap;
+    let rows = sqlx::query(
+        "SELECT listing, added, changed, removed FROM hooks_turn WHERE agent_id = $1 \
+         AND turn_id >= (SELECT turn_id FROM hooks_turn WHERE agent_id = $1 \
+         AND listing <> '[]'::jsonb ORDER BY turn_id DESC LIMIT 1) ORDER BY turn_id",
+    )
+    .bind(agent.as_str())
+    .fetch_all(conn)
+    .await?;
+    let files = |row: &sqlx::postgres::PgRow, member: &str| -> anyhow::Result<Vec<ListedFile>> {
+        Ok(serde_json::from_value(row.try_get(member)?)?)
+    };
+    let Some((whole, since)) = rows.split_first() else {
+        return Ok(None);
+    };
+    let by_path = |file: ListedFile| (file.path.clone(), file);
+    let mut last: BTreeMap<String, ListedFile> =
+        files(whole, "listing")?.into_iter().map(by_path).collect();
+    for row in since {
+        for file in files(row, "removed")? {
+            last.remove(&file.path);
+        }
+        last.extend(files(row, "added")?.into_iter().map(by_path));
+        last.extend(files(row, "changed")?.into_iter().map(by_path));
+    }
+    Ok(Some((last.into_values().collect(), since.len())))
+}
+
 /// **One act on the agent since a session's last ask**, as the audit holds
 /// it: the act's action and when its outcome was written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -370,21 +411,18 @@ impl Store {
         &self,
         agent: &AgentId,
     ) -> anyhow::Result<Option<Vec<ListedFile>>> {
-        let row: Option<serde_json::Value> = sqlx::query_scalar(
-            "SELECT listing FROM hooks_turn WHERE agent_id = $1 ORDER BY turn_id DESC LIMIT 1",
-        )
-        .bind(agent.as_str())
-        .fetch_optional(&self.pool)
-        .await?;
-        row.map(serde_json::from_value)
-            .transpose()
-            .map_err(Into::into)
+        let mut conn = self.pool.acquire().await?;
+        let last = last_listing(&mut conn, agent).await?;
+        Ok(last.map(|(listing, _)| listing))
     }
 
     /// **A hooks turn's row**, written where the listing moved anything
-    /// since the agent's last: the files added, changed and removed, the
-    /// whole listing, and whether it was cut. Answers the row's identity,
-    /// none where nothing moved and no row was written.
+    /// since the agent's last: the files added, changed and removed, and
+    /// whether the listing was cut. **The whole listing is kept in the
+    /// agent's first row and then once in [`WHOLE_EVERY`]** (#510), and left
+    /// empty in the others, so a row does not grow with the files that did
+    /// not move. Answers the row's identity, none where nothing moved and no
+    /// row was written.
     #[allow(clippy::too_many_arguments)]
     pub async fn hooks_turn_record(
         &self,
@@ -403,16 +441,9 @@ impl Store {
             .bind(agent.as_str())
             .execute(&mut *tx)
             .await?;
-        let last: Option<serde_json::Value> = sqlx::query_scalar(
-            "SELECT listing FROM hooks_turn WHERE agent_id = $1 ORDER BY turn_id DESC LIMIT 1",
-        )
-        .bind(agent.as_str())
-        .fetch_optional(&mut *tx)
-        .await?;
-        let last: Vec<ListedFile> = match last {
-            Some(value) => serde_json::from_value(value)?,
-            None => Vec::new(),
-        };
+        let last = last_listing(&mut tx, agent).await?;
+        let whole = last.as_ref().is_none_or(|(_, since)| *since >= WHOLE_EVERY);
+        let (last, _) = last.unwrap_or_default();
         let moved = moved(&last, listing);
         if moved.is_empty() {
             tx.commit().await?;
@@ -432,7 +463,7 @@ impl Store {
         .bind(serde_json::to_value(&moved.added)?)
         .bind(serde_json::to_value(&moved.changed)?)
         .bind(serde_json::to_value(&moved.removed)?)
-        .bind(serde_json::to_value(listing)?)
+        .bind(serde_json::to_value(if whole { listing } else { &[] })?)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;

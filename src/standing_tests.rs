@@ -411,7 +411,7 @@ async fn a_server_that_names_no_one_again_serves_no_one() {
     let (status, headers, page) = send(&before, "GET", "/record", None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(headers.get(header::SET_COOKIE).is_none());
-    assert!(page.contains("Sign out"), "ada is served: {page}");
+    assert!(page.contains("sign-in is off"), "ada is served: {page}");
     let open = "SELECT count(*) FROM session WHERE closed_at IS NULL";
     assert_eq!(rows(s, open).await, 1);
 

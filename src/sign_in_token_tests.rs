@@ -1191,3 +1191,46 @@ async fn a_standing_person_is_served_with_no_sign_in() {
     assert_eq!(nobody.session(s, &policy(), true).await.unwrap(), None);
     assert_eq!(rows(s, "SELECT count(*) FROM session").await, 2);
 }
+
+/// **While `no_sign_in_as` stands, the bar and the sign-in page say that sign-in is
+/// off**, and no Sign out is offered (#669).
+/// Perturbation: drop `guard`'s mark of the standing person, and the bar offers Sign out
+/// and neither page says that sign-in is off.
+#[tokio::test]
+async fn with_sign_in_off_no_sign_out_is_offered() {
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    person(s, "ada").await;
+    let mut config = cfg(&[SignInMethod::Token]);
+    config.no_sign_in_as = Some("ada".into());
+    let policy = gate::Policy {
+        standing: gate::Policy::from_config(&config).standing,
+        ..policy()
+    };
+    let app = gate::guard(
+        crate::surfaces::routes(policy.clone())
+            .merge(crate::surfaces::script_policy(
+                crate::surfaces::sign_in::routes(Some(passkeys()), &[SignInMethod::Token]),
+            ))
+            .with_state(s.clone()),
+        policy,
+    );
+
+    let (status, _, page) = send(&app, "GET", "/record", None, None).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(
+        page.contains(r#"<span class="who">ada</span>"#),
+        "the standing person is served: {page}"
+    );
+    let (status, _, sign_in) = send(&app, "GET", "/sign-in", None, None).await;
+    assert_eq!(status, StatusCode::OK, "{sign_in}");
+    let offered = page.contains(r#"action="/sign-out""#);
+    let bar = page.to_lowercase().contains("sign-in is off");
+    let said = sign_in.to_lowercase().contains("sign-in is off");
+    assert!(
+        !offered && bar && said,
+        "Sign out offered: {offered}; the bar says sign-in is off: {bar}; the page: {said}"
+    );
+}

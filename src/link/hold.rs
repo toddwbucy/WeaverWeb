@@ -334,10 +334,13 @@ impl Holds {
         match seen {
             // **The same hold read again**, from an opening's replay, keeps
             // its presses, so a refusal sent before it still stands before
-            // an earlier release.
+            // an earlier release, and the answer that is asked again now,
+            // whose asking goes on through the new opening.
             Seen::Held(mut hold) => {
                 if let Some(h) = held.get(agent).filter(|h| h.is(&hold.run, &hold.turn)) {
                     (hold.presses, hold.refused) = (h.presses, h.refused);
+                    (hold.asking, hold.asking_ticket) = (h.asking, h.asking_ticket);
+                    hold.said = h.said.clone();
                 }
                 held.insert(agent.clone(), hold);
                 true

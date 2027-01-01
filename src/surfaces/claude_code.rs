@@ -394,6 +394,19 @@ pub(crate) struct AskedFrom {
 pub const NOT_AN_ENTRY: &str =
     "The entry the send is tied to is not one of this agent's live state entries.";
 
+/// **The mark of an ask that the service did not answer**, and whether it was
+/// sent, so a page that took a person's text draws it again.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NoAnswer {
+    pub(crate) sent: bool,
+}
+
+fn no_answer(sent: bool, said: String) -> Response {
+    let mut answer = (StatusCode::BAD_GATEWAY, said).into_response();
+    answer.extensions_mut().insert(NoAnswer { sent });
+    answer
+}
+
 /// **[`asked`], its answer handed on**: the same order and records, and
 /// then `then` with the session, the ask's identity and the service's
 /// answer, so a write that follows the ask, a draft saved as a loop
@@ -628,16 +641,13 @@ pub(crate) async fn asked_then_from(
                     %action,
                     "an ask to Claude Code's services was sent and had no answer, its outcome unknown and {first} left with none: {unanswered}"
                 );
-                return (
-                    StatusCode::BAD_GATEWAY,
-                    format!("{unanswered}; whether the service acted on the ask is unknown"),
-                )
-                    .into_response();
+                let said = format!("{unanswered}; whether the service acted on the ask is unknown");
+                return no_answer(true, said);
             }
             Err(unanswered) => {
                 tracing::warn!(%action, "an ask to Claude Code's services was not sent: {unanswered}");
                 failed(&store, &first).await;
-                return (StatusCode::BAD_GATEWAY, unanswered.to_string()).into_response();
+                return no_answer(false, unanswered.to_string());
             }
         };
         let run = match &answer {

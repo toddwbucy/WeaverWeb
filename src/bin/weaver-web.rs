@@ -693,6 +693,15 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
             instrument
         }
     };
+    // **Each agent's folder set from the path the store holds** (Spec 2.17,
+    // #511), since a stop in the middle of a switch leaves it otherwise. What
+    // cannot be set is said on the page and asked again, and never keeps the
+    // server from starting.
+    if let Some((claude, wire_test)) = cfg.drafts_sockets()? {
+        use weaver_web::surfaces::agent_path;
+        let client = weaver_web::claude::client::Client::new(claude, wire_test);
+        drop(agent_path::folders_at_start(store.clone(), client).await);
+    }
     // **The hooks' door** (Spec 2.17): where the config names its socket, one
     // AF_UNIX socket in a folder of the server's own account alone, its
     // listener a task of its own that ends with the server. The services'

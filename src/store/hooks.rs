@@ -383,6 +383,50 @@ impl Store {
         Ok(Ok(()))
     }
 
+    /// **The standing agents whose folder a switch may have left otherwise
+    /// than the path says** (#511): each whose latest switch, by its first
+    /// record, has no `ok` outcome, since a stop cut it or it was refused. One
+    /// that ended `ok` set the folder before its path was written.
+    pub async fn agents_switched(&self) -> anyhow::Result<Vec<AgentId>> {
+        let found: Vec<String> = sqlx::query_scalar(
+            "SELECT target_id FROM (SELECT DISTINCT ON (r.target_id) r.target_id, r.audit_id \
+             FROM audit r JOIN agent a ON a.agent_id = r.target_id \
+             AND (a.gate_state = 'live' OR a.admin_state = 'live') \
+             WHERE r.target_kind = 'agent' AND r.action = $1 \
+             AND r.answers IS NULL AND r.refusal IS NULL \
+             ORDER BY r.target_id, r.at DESC, r.audit_id DESC) latest \
+             WHERE NOT EXISTS (SELECT 1 FROM audit o WHERE o.answers = latest.audit_id \
+             AND o.outcome = 'ok') ORDER BY target_id",
+        )
+        .bind(PATH_ACTION)
+        .fetch_all(&self.pool)
+        .await?;
+        found
+            .iter()
+            .map(|id| id.parse().map_err(anyhow::Error::msg))
+            .collect()
+    }
+
+    /// **Whether a force-close came after the path that holds the agent and
+    /// stands with no mark** (#511, Spec 2.17), whatever came of it: the
+    /// service may have closed the folder before a stop or a fault took the
+    /// mark.
+    pub async fn force_close_unmarked(&self, agent: &AgentId) -> anyhow::Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM (SELECT agent_id, version, set_at FROM agent_path \
+             WHERE agent_id = $1 ORDER BY version DESC LIMIT 1) p \
+             JOIN audit r ON r.target_kind = 'agent' AND r.target_id = p.agent_id \
+             AND r.action = $2 AND r.answers IS NULL AND r.refusal IS NULL \
+             AND r.at >= p.set_at \
+             WHERE NOT EXISTS (SELECT 1 FROM agent_path_closed c \
+             WHERE c.agent_id = p.agent_id AND c.path_version = p.version))",
+        )
+        .bind(agent.as_str())
+        .bind(FORCE_CLOSE_ACTION)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
     /// **Whether an agent stands** for the door's pairing: in the register
     /// with a live credential on either plane, so never retired.
     pub async fn agent_stands(&self, agent: &AgentId) -> anyhow::Result<bool> {

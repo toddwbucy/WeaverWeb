@@ -2773,7 +2773,8 @@ async fn a_force_close_cut_at_its_failed_outcome_says_what_the_folder_is_left_as
 /// answers the closed line, the `brief` listing nothing and the `changes`
 /// laying no `reference/facts.md`. Perturbations: take the second read out
 /// of `brief`, and it lists the closed folder and answers its files; take
-/// it out of `changes`, and the note is laid in the closed folder.
+/// it out of the read `changes` makes under the reservation, and the note is
+/// laid in the closed folder.
 #[tokio::test]
 async fn a_brief_and_a_changes_read_the_mark_again_before_they_list_or_lay() {
     const KEY: i64 = 5_190_002;
@@ -3624,4 +3625,94 @@ async fn a_switch_to_the_column_drops_the_requests_and_a_force_close_none() {
     let end = row.end.expect("dropped");
     assert_eq!(end.word, "dropped");
     assert_eq!(end.by.as_deref(), Some("ada"), "the switch's person");
+}
+
+/// **A `changes` whose first read found `hooks` lays nothing once a switch
+/// to `column` has committed** (#512): its laying takes the agent's
+/// reservation and reads the path again under it, and it answers the
+/// column's line.
+/// Perturbation: lay the facts in `changes` without
+/// `reserved_under_hooks`, and the note stands in the column's folder.
+#[tokio::test]
+async fn a_changes_lays_nothing_once_the_column_holds_the_agent() {
+    const KEY: i64 = 5_120_002;
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let store = rig.o.rig.store().clone();
+    rig.hooks().await;
+    // The session's earlier ask, which `changes` counts from.
+    assert!(matches!(rig.ask("brief").await, Answer::Brief { .. }));
+    for sql in [
+        format!(
+            "CREATE FUNCTION wwt_wait_at_the_changes() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN PERFORM pg_advisory_xact_lock({KEY}); RETURN NEW; END $$"
+        ),
+        "CREATE TRIGGER wwt_wait_at_the_changes BEFORE INSERT ON audit FOR EACH ROW \
+         WHEN (NEW.action = 'hooks changes' AND NEW.answers IS NULL \
+         AND NEW.refusal IS NULL) EXECUTE FUNCTION wwt_wait_at_the_changes()"
+            .to_owned(),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&store.pool)
+            .await
+            .unwrap();
+    }
+    let mut holder = store.pool.acquire().await.unwrap();
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(KEY)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let changes = rig.spawn_ask("changes", serde_json::json!({}));
+    // **The ask waits at its first record**, past its first read of the path.
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database \
+             WHERE d.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted",
+        )
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+        if waiting == 1 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < until,
+            "the ask never reached its first record"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    // An act answered since the session's last ask, so `changes` has
+    // something to say and lays the note again.
+    let first = store
+        .audit_first(
+            crate::store::audit::Principal::Server,
+            crate::store::audit::Target::Agent(&rig.o.karl),
+            "lay-schema",
+        )
+        .await
+        .unwrap();
+    store.audit_outcome(&first, true).await.unwrap();
+    let (status, body) = rig.switch("column", 1).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let held = store.agent_path(&rig.karl()).await.unwrap();
+    assert_eq!((held.path, held.version), (HeldPath::Column, 2));
+    assert!(!rig.folder().join("reference/facts.md").exists());
+    sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(KEY)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    drop(holder);
+    let answer = changes.await.unwrap();
+    assert!(
+        !rig.folder().join("reference/facts.md").exists(),
+        "the changes laid its note in the column's folder, and answered {answer:?}"
+    );
+    match answer {
+        Answer::Changes { text } => assert_eq!(text, notes::column_line("karl")),
+        other => panic!("{other:?}"),
+    }
 }

@@ -3296,7 +3296,11 @@ written or at the teardown:
   reorders nothing;
 - `save_point_missed`: the prompt of ruling 2, read from admin's object by
   allow-list: an `unload` refused `save_point_not_taken` whose `missed` is
-  `answer`, `finished` or `member_dead`;
+  `answer`, `finished` or `member_dead`, or names the agent's files as
+  `{"files":{"word":...}}` (#683). The prompt says each of the four words
+  `store_full`, `store_failed`, `time_out` and `shell_con_lost` in a plain
+  sentence and shows any other as it stands, and a `save-point` refused for
+  the files says it in its failure;
 - `data_at_risk`: a refusal that could have lost data and leaves no web
   option, `save_point_not_taken` naming `published` and `boundary_unverified`,
   each explaining the problem and the status, cleared on the box;

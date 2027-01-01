@@ -1177,7 +1177,7 @@ async fn a_verb_still_waiting_at_shutdown_is_answered_not_started() {
     let person = operator(lab.listener.store(), &id).await;
     let waits = person.person_id.clone();
     invoker.script(Step {
-        delay: Duration::from_millis(1500),
+        delay: Duration::from_secs(3),
         ..Step::default()
     });
     let listener = lab.listener.clone();
@@ -1192,7 +1192,7 @@ async fn a_verb_still_waiting_at_shutdown_is_answered_not_started() {
     let asked = id.clone();
     let queued = tokio::spawn(async move { verb_by(&listener, &person, &asked, "show").await });
     sent(&lab.listener, &waits, &id, Plane::Admin).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    lab.listener.all_taken_by_admin_con(&id).await;
     con.stop().await;
 
     match queued.await.unwrap() {

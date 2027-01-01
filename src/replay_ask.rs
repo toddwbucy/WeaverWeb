@@ -109,6 +109,13 @@ impl Report {
         }
     }
 
+    /// Whether what it came to will be told shortly. One whose task is gone is
+    /// told no more.
+    fn is_not_told(&self) -> bool {
+        !matches!(*self.step.borrow(), Step::Came(..) | Step::Lost)
+            && self.step.has_changed().is_ok()
+    }
+
     /// **What its person wrote and nobody received**, for them alone.
     pub fn unsent(&self, person: &str) -> Option<&Words> {
         let on = self.on.as_ref().filter(|_| self.person_id == person)?;
@@ -198,6 +205,8 @@ pub enum Taken {
     By(Box<Report>),
     /// The agent is being loaded after its last one.
     Loads,
+    /// None may be begun on the agent now, and why.
+    Withheld(&'static str),
 }
 
 /// **The server's one place for a replay**, the last one of each agent, and
@@ -223,14 +232,29 @@ impl Drop for Place {
 }
 
 impl Replays {
-    /// **The place for the replay `report`**, or the one that has it.
-    pub fn take(&self, report: &Report) -> Result<Place, Taken> {
+    /// **The place for the replay `report`**, or the one that has it. What the
+    /// agent's last one came to is looked at as the place is given, since a
+    /// press may have looked before that could be read (#775): one whose answer
+    /// is there and not told yet has its agent still, and `withheld` judges one
+    /// that is told. One whose answer was lost has it no more.
+    pub fn take(
+        &self,
+        report: &Report,
+        withheld: impl FnOnce(Option<&Report>) -> Option<&'static str>,
+    ) -> Result<Place, Taken> {
         let mut held = self.0.lock().unwrap();
         if let Some(now) = held.now.as_ref().and_then(|agent| held.last.get(agent)) {
             return Err(Taken::By(Box::new(now.clone())));
         }
         if held.again.get(&report.agent).is_some_and(runs) {
             return Err(Taken::Loads);
+        }
+        let last = held.last.get(&report.agent);
+        if let Some(last) = last.filter(|last| last.is_not_told()) {
+            return Err(Taken::By(Box::new(last.clone())));
+        }
+        if let Some(why) = withheld(last) {
+            return Err(Taken::Withheld(why));
         }
         held.now = Some(report.agent.clone());
         held.last.insert(report.agent.clone(), report.clone());
@@ -319,7 +343,7 @@ impl Seen {
         let replay = match replay {
             Named::Stands(stands) => {
                 // What its lines said stays with the same replay.
-                let heard = match before.map(|before| &before.replay) {
+                let mut heard = match before.map(|before| &before.replay) {
                     Some(Named::Stands(was))
                         if was.session == stands.session && was.heard.run == run =>
                     {
@@ -327,10 +351,10 @@ impl Seen {
                     }
                     _ => Box::new(Heard {
                         run: run.clone(),
-                        closed: BTreeSet::new(),
-                        unheard: stands.done,
+                        ..Heard::default()
                     }),
                 };
+                heard.word = stands.done;
                 Named::Stands(Stands { heard, ..stands })
             }
             other => other,
@@ -399,11 +423,11 @@ pub struct Stands {
 pub struct Heard {
     /// The run that the agent named beside it.
     pub run: Option<String>,
-    /// The turns that its lines have said closed, by their numbers.
+    /// The turns that its lines have said closed, by their numbers, but for the
+    /// one at which it ended.
     pub closed: BTreeSet<u64>,
-    /// The turns that the agent had counted as this server first heard of it,
-    /// whose lines it did not hear.
-    pub unheard: u64,
+    /// The turns fed, as the agent itself last counted them.
+    pub word: u64,
 }
 
 impl Stands {
@@ -421,9 +445,27 @@ impl Stands {
         self.plays_on() && certified == Some(true)
     }
 
+    /// **How many turns are known to be fed**, once `turn` closed, itself among
+    /// them where it was fed `whole`. Counted, and not read off the turn's
+    /// number: `turns` and `done` are counts, and a turn that never reached the
+    /// model holds a number that neither counts. It is the greatest of three: the
+    /// agent's own word, the turns whose lines were heard, and **what the turn's
+    /// place before the cut leaves**. The turns are fed in their order, and those
+    /// still to come are at most the numbers after this one, up to the cut, so
+    /// the rest were fed. A line that lands late, of a turn that the agent had
+    /// counted, adds nothing to any of them (#769). Where turns without a model's
+    /// call stand after this one, fewer may be said than were fed.
+    fn fed(&self, turn: u64, whole: bool) -> u64 {
+        let after = self.source.through.saturating_sub(turn);
+        let open = after.saturating_add((!whole).into());
+        let by_place = self.turns.saturating_sub(open);
+        let heard = (self.heard.closed.len() as u64).min(self.turns);
+        self.heard.word.max(heard).max(by_place)
+    }
+
     /// **What a line of its own trace says of it**: a turn that closed was fed
-    /// whole, and `replay.closed` holds the outcome (`weaver-diagnostic-Spec`
-    /// section 3). None where the line changes nothing, or is another's.
+    /// whole unless it was stopped or the replay ended there, and `replay.closed`
+    /// holds the outcome (`weaver-diagnostic-Spec` section 3). None where the line changes nothing, or is another's.
     /// **A line of a talk that plays on is known by its run alone**, since two
     /// that go on from one conversation have its session both: where the agent
     /// named no run, only the agent itself says how that one comes out.
@@ -437,25 +479,33 @@ impl Stands {
         }
         let mut told = self.clone();
         match kind? {
-            // **Counted, and not read off the turn's number**: `turns` and `done`
-            // are counts, and a turn that never reached the model holds a number
-            // that neither counts. The greater of the two counts stands, since a
-            // line that lands late may be of a turn that `show` has counted.
             "turn.closed" => {
                 let turn = raw.get("turn")?.as_str()?.strip_prefix("t-")?;
-                if !told.heard.closed.insert(turn.parse().ok()?) {
+                let turn = turn.parse().ok()?;
+                let close = raw.pointer("/payload/close").and_then(Value::as_str);
+                let whole = close != Some("stopped");
+                if whole && !told.heard.closed.insert(turn) {
                     return None;
                 }
-                let lines = (told.heard.unheard).saturating_add(told.heard.closed.len() as u64);
-                told.done = told.done.max(lines.min(told.turns));
+                told.done = told.done.max(told.fed(turn, whole));
             }
             "replay.closed" => {
                 let outcome = raw.pointer("/payload/outcome")?;
-                told.outcome = Some(Outcome::deserialize(outcome).ok()?);
+                let outcome = Outcome::deserialize(outcome).ok()?;
+                // Every turn up to the cut came out again, so each was fed.
+                // Otherwise the last one that closed is where it ended (#777),
+                // which the agent does not count. An end between two turns reads
+                // the same here, and says one fewer until the agent's next word.
+                if outcome.kind == "certified" {
+                    told.done = told.turns;
+                } else if let Some(last) = told.heard.closed.pop_last() {
+                    told.done = told.fed(last, false);
+                }
+                told.outcome = Some(outcome);
             }
             _ => return None,
         }
-        Some(told)
+        (told != *self).then_some(told)
     }
 }
 
@@ -520,25 +570,60 @@ mod tests {
     fn one_replay_has_the_place() {
         let replays = Replays::default();
         let (first, second) = ("ag-0000000000000001", "ag-0000000000000002");
-        let place = replays.take(&report(first)).ok().unwrap();
+        let takes = |agent: &str| replays.take(&report(agent), |_| None);
+        let place = takes(first).ok().unwrap();
         for agent in [first, second] {
-            match replays.take(&report(agent)).err().unwrap() {
+            match takes(agent).err().unwrap() {
                 Taken::By(has) => assert_eq!(has.agent.as_str(), first),
-                Taken::Loads => panic!("no load runs"),
+                other => panic!("{other:?}"),
             }
         }
         assert!(replays.last(&second.parse().unwrap()).is_none());
         let agent: AgentId = first.parse().unwrap();
         assert!(replays.load_again(&agent, true, (None, None)).is_none());
         drop(place);
-        assert!(replays.take(&report(second)).is_ok());
+        assert!(takes(second).is_ok());
         assert!(replays.last(&agent).is_some());
         // An agent that is being loaded is not taken for a replay.
         let load = replays.load_again(&agent, true, (None, None)).unwrap();
         assert!(replays.load_again(&agent, true, (None, None)).is_none());
-        assert!(matches!(replays.take(&report(first)), Err(Taken::Loads)));
+        assert!(matches!(takes(first), Err(Taken::Loads)));
         load.send_replace((Again::Loaded, Instant::now()));
-        assert!(replays.take(&report(first)).is_ok());
+        assert!(takes(first).is_ok());
+    }
+
+    /// **An agent is given no new replay before its last one is told** (#775),
+    /// though the place is free for another agent's. What was told is judged as
+    /// the place is given. A lost answer holds nothing, and neither does a
+    /// replay whose task is gone.
+    ///
+    /// Perturbations: give the agent's place whatever its last one says; hold it
+    /// while a lost answer is looked for; or judge what was told only as a press
+    /// begins.
+    #[test]
+    fn an_agents_last_replay_is_looked_at_as_the_place_is_given() {
+        let replays = Replays::default();
+        let (agent, other) = ("ag-0000000000000001", "ag-0000000000000002");
+        let takes = |agent: &str| replays.take(&report(agent), |_| None).map(drop);
+        let (step, seen) = watch::channel(Step::Asked);
+        let mut last = report(agent);
+        last.step = seen;
+        drop(replays.take(&last, |_| None).ok().unwrap());
+        // The answer is there, and nobody can read it yet.
+        assert!(matches!(takes(agent), Err(Taken::By(_))));
+        assert!(takes(other).is_ok());
+
+        let came = Came::Refused("no".to_owned());
+        step.send_replace(Step::Came(Stage::Load, came));
+        let withheld = |last: Option<&Report>| last.map(|_| "not now");
+        let refused = replays.take(&report(agent), withheld);
+        assert!(matches!(refused, Err(Taken::Withheld("not now"))));
+        assert!(!replays.makes(&agent.parse().unwrap()));
+
+        step.send_replace(Step::Lost);
+        assert!(takes(agent).is_ok());
+        // That one's task is gone.
+        assert!(takes(agent).is_ok());
     }
 
     /// **A replay's lines are counted, as the agent counts the turns fed**: a
@@ -546,8 +631,9 @@ mod tests {
     /// them, and a line of a turn that `show` has counted adds nothing.
     ///
     /// Perturbations: take the turn's number for the count, count each closed
-    /// turn as one more, keep no line over the agent's next `show`, or count
-    /// from nothing a replay that was under way when it was first heard of.
+    /// turn as one more, keep no line over the agent's next `show`, count from
+    /// nothing a replay that was under way when it was first heard of, or add
+    /// each line to what the agent had counted by then.
     #[test]
     fn a_replays_lines_are_counted_and_not_read_off_their_numbers() {
         let stands = |done: u64| {
@@ -580,6 +666,126 @@ mod tests {
         // One turn was fed before this server heard of the replay.
         let shown = Seen::after(None, stands(1), run());
         assert_eq!(done(&closed(&shown, "t-3").unwrap()), 2);
+
+        // That turn's own line lands after the first word (#769), and the turn
+        // after it is still one more.
+        let late = closed(&shown, "t-2").unwrap();
+        assert_eq!(done(&late), 1);
+        assert_eq!(done(&closed(&late, "t-3").unwrap()), 2);
+    }
+
+    /// **No line of a turn that was fed makes the count greater than that** (#769),
+    /// whichever turns never reached the model, whatever the agent had counted
+    /// as it was first heard of, and however late the lines land. Once it is
+    /// certified, every turn is counted.
+    ///
+    /// Perturbations: add each line to what the agent had counted by then; take a
+    /// turn's number for the count; or leave the count at the certified end.
+    #[test]
+    fn no_late_line_counts_a_turn_that_the_agent_had_counted() {
+        const THROUGH: u64 = 5;
+        for reached in 1..1u64 << THROUGH {
+            let fed: Vec<u64> = (1..=THROUGH)
+                .filter(|n| reached & (1 << (n - 1)) != 0)
+                .collect();
+            for (known, landed) in
+                (0..=fed.len()).flat_map(|k| (0..=k).map(move |landed| (k, landed)))
+            {
+                let source = json!({"session": "s-a1", "run": "r", "through": THROUGH});
+                let stands = json!({"session": "s", "turns": fed.len(), "done": known,
+                    "outcome": null, "source": source});
+                let stands = Named::Stands(serde_json::from_value(stands).unwrap());
+                let mut seen = Seen::after(None, stands, Some("r-replay".to_owned()));
+                // The lines of the turns from `landed` on are heard after it.
+                for (before, turn) in fed.iter().enumerate().skip(landed) {
+                    let line = json!({"session": "s", "run": "r-replay",
+                        "turn": format!("t-{turn}")});
+                    seen = seen.told(Some("turn.closed"), &line).unwrap();
+                    let Named::Stands(told) = &seen.replay else {
+                        panic!("{seen:?}");
+                    };
+                    let truly = known.max(before + 1) as u64;
+                    let said = format!("{fed:?} {known} {landed} {turn}");
+                    assert!((known as u64..=truly).contains(&told.done), "{said}");
+                    // Exact where every later turn reached the model.
+                    if fed.len() - before - 1 == (THROUGH - turn) as usize {
+                        assert_eq!(told.done, truly, "{said}");
+                    }
+                }
+                let end = json!({"session": "s", "run": "r-replay",
+                    "payload": {"outcome": {"kind": "certified"}}});
+                let ended = seen.told(Some("replay.closed"), &end).unwrap();
+                let Named::Stands(told) = &ended.replay else {
+                    panic!("{ended:?}");
+                };
+                assert_eq!(told.done, told.turns, "{fed:?} {known} {landed}");
+            }
+        }
+    }
+
+    /// **The turn at which a replay ends is not counted** (#777), unless it is
+    /// certified: the agent closes it and counts the turns before it alone. So it
+    /// is with a turn that is stopped, whose replay has no end. That holds
+    /// whichever turns never reached the model and whatever the agent had counted
+    /// as it was first heard of. A lost line makes the count smaller and never
+    /// greater, and never smaller than the agent's own word.
+    ///
+    /// Perturbations: leave the count at such an end; leave out its turn and not
+    /// its place; forget the agent's own word there; or count a stopped turn.
+    #[test]
+    fn the_turn_at_which_a_replay_ends_is_not_counted() {
+        const THROUGH: u64 = 4;
+        let line = |turn: u64, close: &str| {
+            json!({"session": "s", "run": "r-replay", "turn": format!("t-{turn}"),
+                "payload": {"close": close}})
+        };
+        let done = |seen: &Seen| match &seen.replay {
+            Named::Stands(stands) => stands.done,
+            other => panic!("{other:?}"),
+        };
+        for reached in 1..1u64 << THROUGH {
+            let turns: Vec<u64> = (1..=THROUGH)
+                .filter(|n| reached & (1 << (n - 1)) != 0)
+                .collect();
+            for (at, known) in (0..turns.len()).flat_map(|at| (0..=at).map(move |k| (at, k))) {
+                let source = json!({"session": "s-a1", "run": "r", "through": THROUGH});
+                let stands = json!({"session": "s", "turns": turns.len(), "done": known,
+                    "outcome": null, "source": source});
+                let stands = Named::Stands(serde_json::from_value(stands).unwrap());
+                let first = Seen::after(None, stands, Some("r-replay".to_owned()));
+                let told =
+                    |seen: Seen, kind, raw: &Value| seen.told(Some(kind), raw).unwrap_or(seen);
+                // Each of the lines after the agent's word is heard, or lost.
+                let after = &turns[known..=at];
+                for heard in 0..1u64 << after.len() {
+                    let said = format!("{turns:?} {at} {known} {heard}");
+                    let mut seen = first.clone();
+                    for (n, turn) in after.iter().enumerate() {
+                        if heard & (1 << n) != 0 && *turn != turns[at] {
+                            seen = told(seen, "turn.closed", &line(*turn, "clean"));
+                        }
+                    }
+                    // Exact where every line was heard from the start, or every
+                    // later turn reached the model.
+                    let later = turns.len() - at - 1 == (THROUGH - turns[at]) as usize;
+                    let exact = heard + 1 == 1 << after.len() && (known == 0 || later);
+                    let (mut ended, mut stopped) = (seen.clone(), seen);
+                    if heard & (1 << (after.len() - 1)) != 0 {
+                        ended = told(ended, "turn.closed", &line(turns[at], "clean"));
+                        stopped = told(stopped, "turn.closed", &line(turns[at], "stopped"));
+                    }
+                    for kind in ["diverged", "abandoned"] {
+                        let end = json!({"session": "s", "run": "r-replay",
+                            "payload": {"outcome": {"kind": kind}}});
+                        let ended = told(ended.clone(), "replay.closed", &end);
+                        assert!((known..=at).contains(&(done(&ended) as usize)), "{said}");
+                        assert!(!exact || done(&ended) as usize == at, "{said}");
+                    }
+                    assert!((known..=at).contains(&(done(&stopped) as usize)), "{said}");
+                    assert!(!exact || done(&stopped) as usize == at, "{said}");
+                }
+            }
+        }
     }
 
     /// **An agent's answers say whether a replay stands**, by the contract's

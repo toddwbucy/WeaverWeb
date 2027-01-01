@@ -431,7 +431,9 @@ async fn declaring_revising_and_retiring_answer_in_the_box() {
         "{said}"
     );
 
-    // Retired by a plain post: the whole page, the entry gone.
+    // Retired by a plain post: the whole page, the entry gone. Its sentence
+    // stays until the entries are read again, and says nothing of the key, which
+    // a new entry may hold by then (#760).
     let (status, _, said) = plain(
         app,
         "POST",
@@ -443,7 +445,9 @@ async fn declaring_revising_and_retiring_answer_in_the_box() {
     assert_eq!(status, StatusCode::OK, "{said}");
     assert!(said.starts_with("<!doctype html>"), "the page: {said}");
     assert!(
-        said.contains("Retired greeting: it leaves the page and the seed, and its key is free for a new entry."),
+        said.contains(
+            "<p class=\"note\" role=\"status\">Retired greeting: this entry has left the page and the seed.</p>"
+        ),
         "{said}"
     );
     assert!(!said.contains(&format!("id=\"entry-{entry}\"")), "{said}");

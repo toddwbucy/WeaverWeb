@@ -202,14 +202,14 @@ async fn a_verb_still_waiting_at_a_stop_is_answered_not_started() {
     };
     let person = operator(a.lab.listener.store(), &a.id).await;
     let waits = person.person_id.clone();
-    a.feed.script(Duration::from_millis(1500), None, |_| {});
+    a.feed.script(Duration::from_secs(3), None, |_| {});
     let (listener, id) = (a.lab.listener.clone(), a.id.clone());
     let running = tokio::spawn(async move { verb(&listener, &id, "show").await });
     a.wait_ran(1).await;
     let (listener, id) = (a.lab.listener.clone(), a.id.clone());
     let queued = tokio::spawn(async move { verb_by(&listener, &person, &id, "show").await });
     sent(&a.lab.listener, &waits, &a.id, Plane::Admin).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    a.lab.listener.all_taken_by_admin_con(&a.id).await;
     let service = a.feed.service.clone();
     let before = service.ran().len();
     a.con.stop().await;

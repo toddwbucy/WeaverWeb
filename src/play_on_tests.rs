@@ -803,7 +803,7 @@ async fn a_talk_whose_save_point_is_gone_is_not_offered() {
     let began = sqlx::query(began).bind(THIRD).bind(&own);
     began.execute(&o.rig.store().pool).await.unwrap();
     let listed = |of: &str, loadable: Value, cut: bool| {
-        json!({"kind": "save_points", "cut": cut, "lines": [{
+        json!({"kind": "save_points", "cut": u64::from(cut), "lines": [{
             "name": "0001-20261201T100000Z.save-point", "sha256": of, "ordinal": 1,
             "taken": "2026-12-01T10:00:00Z", "how": "published", "prompt": null,
             "loadable": loadable}]})
@@ -943,7 +943,7 @@ async fn comes_late(o: &mut Operated, id: u64) {
     let (listener, agent) = (o.rig.listener.clone(), o.karl.parse().unwrap());
     let held = || listener.held_asks(&agent).unwrap();
     assert_eq!(held(), (0, 1));
-    let listed = json!({"kind": "save_points", "cut": false, "lines": []});
+    let listed = json!({"kind": "save_points", "lines": []});
     says(o, id, Ok(answer("list-save-points", listed, 0))).await;
     let within = tokio::time::Instant::now() + Duration::from_secs(10);
     while held().1 > 0 {

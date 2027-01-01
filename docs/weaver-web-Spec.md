@@ -12799,8 +12799,9 @@ section is checked again then.
   - `unknown`, naming `save_point`: the save point does not say.
 - **`save_points`** lists the agent's save points. It is a read by `list-save-points`, as
   `show` is. Its `ran` carries the root program's listing: each line names `name`,
-  `sha256`, `ordinal`, `taken`, `how`, `prompt` and `loadable`, and `cut` stands where
-  older lines were left out.
+  `sha256`, `ordinal`, `taken`, `how`, `prompt` and `loadable`, and `cut`
+  stands where older lines were left out to keep the answer within its bound: a number, how
+  many, which the prompt box says under its rows (#684).
 - **`restore_named`** names a save point for the next load, by its name or its 64-hex
   digest, at most 255 bytes. It is a verb ask by `restore` in everything. The
   declaration's `[restore]` retires.

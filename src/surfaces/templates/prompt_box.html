@@ -56,8 +56,8 @@
 {%- endfor %}
 </tbody>
 </table>
-{%- if b.cut %}
-<p class="note">{{ b.cut_said }}</p>
+{%- if let Some(cut) = b.cut %}
+<p class="note">{{ cut }}</p>
 {%- endif %}
 {%- if b.restore_offered %}
 <button type="submit" class="verb">Restore this save point</button>

@@ -15525,7 +15525,12 @@ every installed connector after the first restart, since each client
 config pins the authority's certificate and each credential is signed by that
 authority. Rotation of the authority is its own register verb and, because
 every client config pins the old certificate, it is by definition a
-re-registration of every agent, said plainly rather than hidden.
+re-registration of every agent, said plainly rather than hidden. Each file of
+the authority is read without following a symbolic link and without waiting,
+and anything but a regular file at its name is refused, so a FIFO there is an
+error at the start and never a wait; the directory the switch syncs is opened
+only as a directory. A set whose files were symbolic links, which loaded before
+this rule, is refused until regular files stand at the names (#131).
 
 ```graph
 node: web-servers-authority-is-loaded-and-never-minted-at-start

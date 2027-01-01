@@ -1257,7 +1257,10 @@ mod tests {
             turns: 1,
             done: 1,
             outcome: Some(serde_json::from_value(json!({"kind": "stopped"})).unwrap()),
-            run: Some("r-play-on".into()),
+            heard: Box::new(crate::replay_ask::Heard {
+                run: Some("r-play-on".to_owned()),
+                ..Default::default()
+            }),
         };
         let stands = Named::Stands(stands);
         for (sent, polls, unsent) in [

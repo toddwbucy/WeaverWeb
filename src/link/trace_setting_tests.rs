@@ -1544,3 +1544,56 @@ async fn an_answer_that_cannot_be_kept_is_not_confirmed() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
+
+/// #498: nothing the listener spawned for a connection writes after its
+/// stop has returned.
+#[tokio::test]
+async fn audit_498_no_record_is_written_after_the_listeners_stop() {
+    let Some(lab) = Lab::open().await else {
+        return;
+    };
+    let karl = lab.register("karl").await;
+    let mut fake = connected(&lab, &karl, true).await;
+    let held = lab.listener.trace_full_stall(&karl.id);
+    fake.send(FromClient::FeedInstance {
+        instance: I01.into(),
+    })
+    .await;
+    // The opening's ask is on its row, so its task waits at the send.
+    let until = tokio::time::Instant::now() + SOON;
+    while last_asked(&lab, &karl).await.is_none() {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "the opening's ask never reached its send"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let listener = lab.listener.clone();
+    let stopping = listener.stop();
+    tokio::pin!(stopping);
+    // A stop that ends the task returns here; one that waits for it
+    // returns only once the send is released.
+    let stopped = tokio::time::timeout(Duration::from_secs(8), &mut stopping).await;
+    let stopped_first = stopped.is_ok();
+    if stopped_first {
+        // An ended task's own last write is let land.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    } else {
+        held.notify_one();
+        tokio::time::timeout(SOON, &mut stopping)
+            .await
+            .expect("the stop ends once the send is released");
+    }
+    let at_stop = records(&lab, &karl).await;
+    assert_eq!(at_stop.len(), 1, "the opening's first record: {at_stop:?}");
+    if stopped_first {
+        held.notify_one();
+    }
+    let until = tokio::time::Instant::now() + Duration::from_secs(2);
+    let mut later = records(&lab, &karl).await;
+    while later == at_stop && tokio::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        later = records(&lab, &karl).await;
+    }
+    assert_eq!(later, at_stop, "written after the listener had stopped");
+}

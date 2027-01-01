@@ -1724,6 +1724,38 @@ mod tests {
             }
         }
     }
+
+    /// **#670**: the role form's checkboxes wrap inside their cell rather than running
+    /// past the pane.
+    #[test]
+    fn audit_670_the_role_forms_checkboxes_wrap() {
+        let css = css();
+        let page = include_str!("templates/admin_grants.html");
+        let at = page
+            .find(r#"action="/admin/roles/set""#)
+            .expect("the role form");
+        let open = page[..at].rfind("<form").unwrap();
+        let tag = &page[open..at + page[at..].find('>').unwrap()];
+        let mut selectors = vec!["td > form".to_owned()];
+        if let Some((_, rest)) = tag.split_once("class=\"") {
+            for class in rest.split('"').next().unwrap().split_whitespace() {
+                selectors.push(format!(".{class}"));
+                selectors.push(format!("form.{class}"));
+                selectors.push(format!("td > form.{class}"));
+            }
+        }
+        let found: Vec<(String, Option<String>)> = selectors
+            .into_iter()
+            .map(|s| {
+                let wrap = last_value(&css, &s, "flex-wrap");
+                (s, wrap)
+            })
+            .collect();
+        assert!(
+            found.iter().any(|(_, w)| w.as_deref() == Some("wrap")),
+            "no rule of the role form wraps it: {found:?}"
+        );
+    }
 }
 
 #[cfg(test)]

@@ -2611,3 +2611,61 @@ path = "/p"
         );
     }
 }
+
+/// **#508**: the walk holds no descriptor for each queued folder, so a run's
+/// files in many folders are all listed. The walk runs in a child of this
+/// test binary, whose descriptor limit alone is lowered.
+#[test]
+fn audit_508_every_file_is_listed_under_a_low_descriptor_limit() {
+    const CHILD: &str = "WWT_AUDIT_508_CHILD";
+    const FOLDERS: usize = 200;
+    if std::env::var_os(CHILD).is_none() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "claude_tests::audit_508_every_file_is_listed_under_a_low_descriptor_limit",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.status.success(), "the child failed:\n{said}");
+        assert!(said.contains("1 passed"), "the child ran no test:\n{said}");
+        return;
+    }
+    let dir = crate::test_dir::tempdir().unwrap();
+    for n in 0..FOLDERS {
+        let sub = dir.path().join(format!("d{n:03}"));
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::write(sub.join("f"), b"x").unwrap();
+    }
+    let before = crate::claude::drafts::Listing::new();
+    // The control: at the process's own limit every file is listed.
+    assert_eq!(
+        crate::claude::drafts::written(dir.path(), &before).len(),
+        FOLDERS
+    );
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `getrlimit` writes one `rlimit` into the buffer it is given.
+    assert_eq!(
+        unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) },
+        0
+    );
+    limit.rlim_cur = 64;
+    // SAFETY: `setrlimit` reads one `rlimit`; this process runs this test alone.
+    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) }, 0);
+    let listed = crate::claude::drafts::written(dir.path(), &before).len();
+    assert_eq!(
+        listed, FOLDERS,
+        "under 64 descriptors the walk listed {listed} of {FOLDERS} files"
+    );
+}

@@ -4282,3 +4282,25 @@ async fn a_chosen_appliance_whose_wait_ended_is_said_so_apart_from_one_gone() {
     );
     assert_eq!(setups_named(s, "karl").await, 0);
 }
+
+/// **#324**: a pairing is always a new agent, so an old open setup whose name a live row
+/// holds offers no replacement of that row's box.
+#[tokio::test]
+async fn audit_324_the_pair_page_offers_no_replacement() {
+    let Some(rig) = rig().await else { return };
+    let s = rig.store();
+    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    let karl = registered(s, "box-old", "karl", &rig.authority).await;
+    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
+    let setup = setup.unwrap();
+    let pairing = page(&rig.app, &format!("/pair/{setup}"), &ada).await;
+    assert!(
+        pairing.contains(&format!(r#"action="/pair/{setup}/code""#)),
+        "the code's form is on the page: {pairing}"
+    );
+    assert!(
+        !pairing.contains(r#"name="replace""#),
+        "the page offers to replace the box of {}: {pairing}",
+        karl.as_str()
+    );
+}

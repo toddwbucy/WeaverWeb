@@ -1842,3 +1842,79 @@ async fn seed_is_refused_while_a_change_is_held() {
     .unwrap();
     assert_eq!((seeds, held), (0, 1));
 }
+
+/// **Issue #428**: the answer to saving one entry's value does not redraw
+/// another entry's value form, which may hold unsaved text.
+#[tokio::test]
+async fn audit_428_saving_one_entry_leaves_the_others_forms_standing() {
+    let Some((o, _, _)) = prepared().await else {
+        return;
+    };
+    let app = &o.rig.app;
+    let karl: AgentId = o.karl.parse().unwrap();
+    let (a, _) = declare(o.rig.store(), &o.bea, &karl, "first", Shape::Object).await;
+    let (b, _) = declare(o.rig.store(), &o.bea, &karl, "second", Shape::Object).await;
+    let form_of_a = format!("/agents/{}/prepare/entries/{a}/drafts", o.karl);
+    let at_b = format!("/agents/{}/prepare/entries/{b}/drafts", o.karl);
+    let (_, _, page) = plain(app, "GET", &page_of(&o.karl), None, &o.bea_session).await;
+    assert!(page.contains(&form_of_a), "A's form is on the page: {page}");
+
+    let (status, _, said) = htmx(
+        app,
+        &at_b,
+        &value_form("{\"marked\":\"of-b\"}", "typed", 0),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert!(said.contains("of-b"), "B's new value is answered: {said}");
+    assert!(
+        !said.contains(&form_of_a),
+        "saving B redrew A's value form: {said}"
+    );
+}
+
+/// **Issue #426**: an item of the state file lands only where its `read` is
+/// the version laid for its turn; one naming a head saved during the turn
+/// is held.
+#[tokio::test]
+async fn audit_426_an_item_naming_a_head_the_turn_was_not_laid_is_held() {
+    use crate::claude_code_tests::ask;
+    use crate::claude_conversation_tests::{ended, turn};
+    let Some(st) = stating().await else {
+        return;
+    };
+    let s = st.o.rig.store().clone();
+    let karl = st.karl.clone();
+    let bea = st.o.bea.clone();
+    let (plan, _) = declare(&s, &bea, &karl, "plan", Shape::Object).await;
+    let (_, wrote) = save(&s, &bea, &karl, &plan, 0, "{\"x\":1}", PersonSource::Typed).await;
+    assert_eq!(wrote, crate::store::state::Wrote::Done(1));
+
+    // The turn is laid version 1 and its run held open.
+    let item = format!(r#"[{{"entry":"{plan}","read":2,"value":{{"x":9}}}}]"#);
+    *st.body.lock().unwrap() = (item.clone(), item);
+    *st.fake.hold.lock().unwrap() = true;
+    let (status, _, said) = ask(&st.surface, &turn(&karl, "write"), &st.o.ada_session).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert_eq!(st.fake.laid.lock().unwrap().len(), 1, "the turn was laid");
+    let (_, wrote) = save(&s, &bea, &karl, &plan, 1, "{\"x\":2}", PersonSource::Typed).await;
+    assert_eq!(wrote, crate::store::state::Wrote::Done(2));
+    let ends: i64 = sqlx::query_scalar("SELECT count(*) FROM claude_turn_end")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(ends, 0, "the save was made during the turn");
+    *st.fake.hold.lock().unwrap() = false;
+    ended(&s, 1).await;
+
+    let said = s.state_proposal_said(&karl).await.unwrap();
+    assert!(said.is_some(), "the file was read back");
+    let head = s.state_draft_head(&plan).await.unwrap().unwrap();
+    assert_eq!(
+        (head.version, head.value.as_str()),
+        (2, "{\"x\":2}"),
+        "the item landed over a value its turn was never laid: {said:?}"
+    );
+    assert_eq!(s.state_held_open(&karl).await.unwrap().len(), 1);
+}

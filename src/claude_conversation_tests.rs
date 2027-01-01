@@ -1143,3 +1143,116 @@ async fn the_admins_page_and_the_agents_page_link_the_talk_page() {
     assert!(admins.contains("id=\"change-agent\""), "{admins}");
     assert!(!admins.contains(&words), "{admins}");
 }
+
+/// **#366**: a send held before dispatch while a later send opens and fills
+/// a new session never makes the next turn say Claude Code lost its memory.
+#[tokio::test]
+async fn audit_366_a_delayed_send_leaves_no_false_lost_memory_notice() {
+    const KEY: i64 = 3_660_002;
+    let turns = Turns::new();
+    *turns.modes.lock().unwrap() = vec!["app", "development"];
+    let Some((rig, karl)) = rigged(&turns).await else {
+        return;
+    };
+    let (_, session) = rig.admin("ada").await;
+    let surface = rig.surface();
+    let (status, _, body) = ask(&surface, &turn(&karl, "one"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    ended(rig.store(), 1).await;
+    // The next send to write a first record waits there, and no later one.
+    for sql in [
+        "CREATE SEQUENCE wwt_sends".to_owned(),
+        format!(
+            "CREATE FUNCTION wwt_wait_at_one_send() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN IF nextval('wwt_sends') = 1 THEN PERFORM pg_advisory_xact_lock({KEY}); \
+             END IF; RETURN NEW; END $$"
+        ),
+        "CREATE TRIGGER wwt_wait_at_one_send BEFORE INSERT ON audit FOR EACH ROW \
+         WHEN (NEW.action = 'claude-code send' AND NEW.answers IS NULL \
+         AND NEW.refusal IS NULL) EXECUTE FUNCTION wwt_wait_at_one_send()"
+            .to_owned(),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&rig.store().pool)
+            .await
+            .unwrap();
+    }
+    let mut holder = rig.store().pool.acquire().await.unwrap();
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(KEY)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let delayed = tokio::spawn({
+        let (app, body, session) = (surface.clone(), turn(&karl, "delayed"), session.clone());
+        async move { ask(&app, &body, &session).await }
+    });
+    let until = tokio::time::Instant::now() + ENDED_WITHIN;
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database \
+             WHERE d.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted",
+        )
+        .fetch_one(&rig.store().pool)
+        .await
+        .unwrap();
+        if waiting == 1 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < until,
+            "the delayed send never reached its first record"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let switch = |mode: &'static str, read: &'static str| {
+        let (app, session) = (&surface, &session);
+        async move {
+            let (status, body) = crate::claude_code_tests::post_form(
+                app,
+                crate::surfaces::app_prompt::SWITCH,
+                &[("mode", mode), ("read", read)],
+                session,
+                false,
+            )
+            .await;
+            assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+        }
+    };
+    // A whole run of a later send, in a session of its own.
+    switch("development", "0").await;
+    let (status, _, body) = ask(&surface, &turn(&karl, "later"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    ended(rig.store(), 2).await;
+    sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(KEY)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    drop(holder);
+    let (status, _, body) = delayed.await.unwrap();
+    // A mend may refuse the delayed send; where it ran, its turn ends first.
+    let ran: i64 = sqlx::query_scalar("SELECT count(*) FROM claude_turn")
+        .fetch_one(&rig.store().pool)
+        .await
+        .unwrap();
+    ended(rig.store(), ran).await;
+    let delayed_said = format!("{status}: {body}");
+    // Back to the first mode: no session was ever lost.
+    switch("app", "1").await;
+    let (status, _, body) = ask(&surface, &turn(&karl, "next"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    ended(rig.store(), ran + 1).await;
+    let (status, page) = read(&surface, &talk_href(karl.as_str()), &session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let placed: Vec<(i32, i32, String)> =
+        sqlx::query_as("SELECT sequence, session_ordinal, mode FROM claude_turn ORDER BY sequence")
+            .fetch_all(&rig.store().pool)
+            .await
+            .unwrap();
+    assert!(
+        !page.contains(crate::surfaces::claude_conversation::SESSION_LOST),
+        "no session was lost, and the talk page says one was; the turns (sequence, session, \
+         mode): {placed:?}; the delayed send answered {delayed_said}"
+    );
+}

@@ -3625,3 +3625,124 @@ async fn a_switch_to_the_column_drops_the_requests_and_a_force_close_none() {
     assert_eq!(end.word, "dropped");
     assert_eq!(end.by.as_deref(), Some("ada"), "the switch's person");
 }
+
+/// **#510**: a hooks turn's append-only row holds what moved, not the whole
+/// listing, so a file that did not move is in no later row.
+#[tokio::test]
+async fn audit_510_a_later_turns_row_holds_no_unmoved_file() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store();
+    std::fs::write(rig.folder().join("kept.py"), b"x = 1\n").unwrap();
+    std::fs::write(rig.folder().join("loop.py"), b"print(1)\n").unwrap();
+    assert!(matches!(rig.ask("brief").await, Answer::Brief { .. }));
+    let last_row = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT to_jsonb(t)::text FROM hooks_turn t ORDER BY turn_id DESC LIMIT 1",
+        )
+        .fetch_one(&store.pool)
+        .await
+        .unwrap()
+    };
+    let first = last_row().await;
+    assert!(
+        first.contains("kept.py"),
+        "the first row names the file: {first}"
+    );
+    tokio::time::sleep(crate::hooks::LISTED_EVERY).await;
+    std::fs::write(rig.folder().join("loop.py"), b"print(2)\n").unwrap();
+    assert_eq!(
+        rig.ask("turn_ended").await,
+        Answer::TurnEnded { recorded: true }
+    );
+    let second = last_row().await;
+    assert!(second.contains("loop.py"), "{second}");
+    assert!(
+        !second.contains("kept.py"),
+        "the second row stores a file that did not move: {second}"
+    );
+}
+
+/// **#512**: a `changes` whose first read found `hooks` lays nothing once a
+/// switch to `column` has committed.
+#[tokio::test]
+async fn audit_512_a_changes_lays_nothing_once_the_column_holds_the_agent() {
+    const KEY: i64 = 5_120_002;
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let store = rig.o.rig.store().clone();
+    rig.hooks().await;
+    // The session's earlier ask, which `changes` counts from.
+    assert!(matches!(rig.ask("brief").await, Answer::Brief { .. }));
+    for sql in [
+        format!(
+            "CREATE FUNCTION wwt_wait_at_the_changes() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN PERFORM pg_advisory_xact_lock({KEY}); RETURN NEW; END $$"
+        ),
+        "CREATE TRIGGER wwt_wait_at_the_changes BEFORE INSERT ON audit FOR EACH ROW \
+         WHEN (NEW.action = 'hooks changes' AND NEW.answers IS NULL \
+         AND NEW.refusal IS NULL) EXECUTE FUNCTION wwt_wait_at_the_changes()"
+            .to_owned(),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&store.pool)
+            .await
+            .unwrap();
+    }
+    let mut holder = store.pool.acquire().await.unwrap();
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(KEY)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let changes = rig.spawn_ask("changes", serde_json::json!({}));
+    // **The ask waits at its first record**, past its first read of the path.
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database \
+             WHERE d.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted",
+        )
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+        if waiting == 1 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < until,
+            "the ask never reached its first record"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    // An act answered since the session's last ask, so `changes` has
+    // something to say and lays the note again.
+    let first = store
+        .audit_first(
+            crate::store::audit::Principal::Server,
+            crate::store::audit::Target::Agent(&rig.o.karl),
+            "lay-schema",
+        )
+        .await
+        .unwrap();
+    store.audit_outcome(&first, true).await.unwrap();
+    let (status, body) = rig.switch("column", 1).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let held = store.agent_path(&rig.karl()).await.unwrap();
+    assert_eq!((held.path, held.version), (HeldPath::Column, 2));
+    assert!(!rig.folder().join("reference/facts.md").exists());
+    sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(KEY)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    drop(holder);
+    let answer = changes.await.unwrap();
+    assert!(
+        !rig.folder().join("reference/facts.md").exists(),
+        "the changes laid its note in the column's folder, and answered {answer:?}"
+    );
+}

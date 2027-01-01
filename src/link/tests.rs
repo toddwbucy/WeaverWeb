@@ -4322,3 +4322,47 @@ async fn the_loop_that_rans_date_moves_with_a_load_event_or_a_change() {
     }
     loop_ran_reads(&lab, &karl.id, (Some(&two), true)).await;
 }
+
+/// #163: one deferred teardown's locked row does not hold back the next.
+#[tokio::test]
+async fn audit_163_a_locked_rows_teardown_does_not_hold_back_the_next() {
+    let Some(lab) = Lab::open().await else { return };
+    let karl = lab.register("karl").await;
+    let lena = lab.register("lena").await;
+    let karl_gate = lab.admit(&karl, Plane::Gate).await;
+    let lena_gate = lab.admit(&lena, Plane::Gate).await;
+    let mut held = lab.store.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM agent WHERE agent_id = $1 FOR UPDATE")
+        .bind(karl.id.as_str())
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    // Karl's teardown is deferred first, so it stands first in the list.
+    for (count, gate) in [(1, karl_gate), (2, lena_gate)] {
+        lab.listener.fail_next_teardown();
+        drop(gate);
+        let until = tokio::time::Instant::now() + SOON;
+        while lab.listener.failed_teardowns() < count {
+            assert!(
+                tokio::time::Instant::now() < until,
+                "teardown {count} was never deferred"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    assert!(
+        lab.agent(&karl.id).await.gate.connected,
+        "karl's is not yet written"
+    );
+    let until = tokio::time::Instant::now() + 3 * SOON;
+    let mut row = lab.agent(&lena.id).await;
+    while row.gate.connected && tokio::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        row = lab.agent(&lena.id).await;
+    }
+    assert!(
+        !row.gate.connected,
+        "lena's teardown waits behind karl's locked row: {row:?}"
+    );
+    held.rollback().await.unwrap();
+}

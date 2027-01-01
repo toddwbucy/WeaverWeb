@@ -1966,3 +1966,55 @@ async fn the_grant_of_seed_is_judged_before_the_saved_version() {
     }
     nothing_asked(&mut o.admin_con).await;
 }
+
+/// **Issue #397**: with the agent not read back, the box names the version
+/// the install sent, not a later one holding the same text.
+#[tokio::test]
+async fn audit_397_the_box_names_the_version_that_was_installed() {
+    let Some(mut o) = rigged().await else {
+        return;
+    };
+    const SENT: &str = "the first text";
+    const OTHER: &str = "the second text";
+    let session = o.bea_session.clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let path = format!("/agents/{}/prepare/prompt", o.karl);
+
+    let (status, page) = saved_reading(&mut o, &session, SENT, 0, Answer::None).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let page = asked(&o, "POST", "prompt", Some("version=1".into()), &session);
+    let id = match next(&mut o.admin_con).await {
+        ToClient::InstallPrompt { id, .. } => id,
+        other => panic!("expected the install, got {other:?}"),
+    };
+    o.admin_con
+        .send(FromClient::Verb {
+            id,
+            outcome: Some(outcome(
+                "seed",
+                0,
+                json!({"kind": "prompt_seeded", "sha256": sha256_hex(SENT.as_bytes()),
+                       "bytes": SENT.len(), "save_point": LATEST}),
+            )),
+            error: None,
+        })
+        .await;
+    answer_reads(&mut o, Answer::Kept(SENT), listing(None)).await;
+    let (status, _, page) = page.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{page}");
+    // The control: the install landed.
+    let rows = o.rig.store().prompt_installs(&karl).await.unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+
+    let (status, page) = saved_reading(&mut o, &session, OTHER, 1, Answer::Kept(SENT)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    // Version 3 holds version 1's text, and the read does not say what the
+    // agent holds.
+    let (status, page) = saved_reading(&mut o, &session, SENT, 2, Answer::Unknown).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Saved: version 3, "), "{path}: {page}");
+    assert!(
+        page.contains("Last installed from here: saved version 1; the agent is not read back."),
+        "version 1 was the one sent: {page}"
+    );
+}

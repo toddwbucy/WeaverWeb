@@ -1293,3 +1293,37 @@ async fn a_turn_before_the_last_is_no_summary() {
     assert!(read("t-3", 1_500).await.is_some());
     assert!(read("t-2", 1_500).await.is_none());
 }
+
+/// **#40**: a call the model attempted and the parse could not recover is shown in the
+/// turn, not left out as though the answer held nothing.
+#[test]
+fn audit_40_an_unrecovered_call_is_shown_in_the_turn() {
+    const FRAGMENT: &str = "<tool_call>{\"name\": \"clock\"";
+    let block = json!({ "type": "unrecovered_call", "fragment": FRAGMENT });
+    let lines = [
+        started("t", 5),
+        event("t", "message.assistant", 0, json!({ "content": [block] })),
+        decoded("t", 1),
+        event(
+            "t",
+            "turn.closed",
+            9,
+            json!({"close": "clean", "reply": {"decode": 1}}),
+        ),
+    ]
+    .concat();
+    let dir = crate::test_dir::tempdir().unwrap();
+    let path = dir.path().join("run.ndjson");
+    std::fs::write(&path, &lines).unwrap();
+    let mut read = crate::past_talk::read_run(path, 1, lines.len() as u64, 20, 1 << 20, 64).turns;
+    assert_eq!(read.len(), 1);
+    let shown = match read.remove(0).answer {
+        Answer::Said(said) | Answer::Closed(said) | Answer::Part(said) => said,
+        Answer::Cut { said, closed } => format!("{said} {closed}"),
+        Answer::Open => String::new(),
+    };
+    assert!(
+        shown.contains(FRAGMENT),
+        "the attempted call is not shown; the turn reads: {shown:?}"
+    );
+}

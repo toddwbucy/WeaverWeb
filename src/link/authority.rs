@@ -833,4 +833,42 @@ mod tests {
         assert!(minted.key_pem.contains("PRIVATE KEY"));
         assert!(!minted.certificate_pem.contains("PRIVATE KEY"));
     }
+
+    /// #131: a FIFO at a name the authority reads is refused, never waited on.
+    #[test]
+    fn audit_131_a_fifo_at_the_keys_name_is_refused_without_waiting() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::OpenOptionsExt;
+        let dir = crate::test_dir::tempdir().unwrap();
+        let path = dir.path().join("authority");
+        Authority::init(&path, "weaver-web", &[]).unwrap();
+        assert!(Authority::load(&path).is_ok(), "the authority loads whole");
+        let key = path.join(AUTHORITY_KEY);
+        std::fs::remove_file(&key).unwrap();
+        let name = std::ffi::CString::new(key.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `name` is a NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let loading = std::thread::spawn(move || {
+            let loaded = Authority::load(&path)
+                .map(|_| ())
+                .map_err(|e| e.to_string());
+            let _ = tx.send(loaded);
+        });
+        let loaded = rx.recv_timeout(std::time::Duration::from_secs(5));
+        if loaded.is_err() {
+            // An open that waits for a writer returns once one opens.
+            let _writer = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&key);
+        }
+        assert!(
+            loaded.is_ok(),
+            "the load still waited on the FIFO after 5 s"
+        );
+        loading.join().unwrap();
+        let loaded = loaded.unwrap();
+        assert!(loaded.is_err(), "a FIFO was loaded as the key: {loaded:?}");
+    }
 }

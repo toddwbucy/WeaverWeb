@@ -626,3 +626,86 @@ async fn the_panes_offer_test_assemble_and_the_hand_editor_by_grant() {
     assert!(!page.contains(&test), "drafts off: {page}");
     assert!(page.contains(&assemble), "drafts off: {page}");
 }
+
+/// **#332**: an object save whose request is dropped after its first record, while the
+/// save waits on the objects' table, still records an outcome.
+#[tokio::test]
+async fn audit_332_a_dropped_object_save_records_its_outcome() {
+    use std::time::Duration;
+    let Some(o) = rigged(true).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    step_drawn(&o, "put_turn", LEGS).await;
+    let fake = serving(Answers::of(PYTHON)).await;
+    let app = switched_on(&o, &fake);
+    let before: Vec<String> = sqlx::query_scalar(
+        "SELECT audit_id FROM audit WHERE target_id LIKE 'ob-%' AND answers IS NULL",
+    )
+    .fetch_all(&s.pool)
+    .await
+    .unwrap();
+
+    // Reads of the table go on; the save's insert waits.
+    let mut holder = s.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE loop_object IN EXCLUSIVE MODE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let request = tokio::spawn({
+        let (app, uri, session) = (app.clone(), objects(&o), o.ada_session.clone());
+        let body = form(LEGS, 0, "");
+        async move { send_as(&app, "POST", &uri, Some(body), &session).await }
+    });
+    let held = async {
+        loop {
+            let first: Option<String> = sqlx::query_scalar(
+                "SELECT audit_id FROM audit WHERE target_id LIKE 'ob-%' AND answers IS NULL \
+                 AND refusal IS NULL AND NOT (audit_id = ANY($1))",
+            )
+            .bind(&before)
+            .fetch_optional(&s.pool)
+            .await
+            .unwrap();
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_locks \
+                 WHERE relation = 'loop_object'::regclass AND NOT granted",
+            )
+            .fetch_one(&s.pool)
+            .await
+            .unwrap();
+            match first {
+                Some(first) if waiting >= 1 => return first,
+                _ => tokio::time::sleep(Duration::from_millis(20)).await,
+            }
+        }
+    };
+    let first = tokio::time::timeout(Duration::from_secs(10), held)
+        .await
+        .expect("the first record stands and the save waits on the table");
+    request.abort();
+    let dropped = request
+        .await
+        .expect_err("the request was held, not answered");
+    assert!(dropped.is_cancelled(), "{dropped}");
+    holder.rollback().await.unwrap();
+
+    let mut outcome: Option<String> = None;
+    for _ in 0..500 {
+        outcome = sqlx::query_scalar(
+            "SELECT outcome FROM audit WHERE answers = $1 AND outcome IS NOT NULL",
+        )
+        .bind(&first)
+        .fetch_optional(&s.pool)
+        .await
+        .unwrap();
+        if outcome.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        outcome.is_some(),
+        "the save's first record {first} has no outcome"
+    );
+}

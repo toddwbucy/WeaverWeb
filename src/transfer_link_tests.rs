@@ -864,3 +864,79 @@ async fn a_lost_revoke_ends_a_ticketed_pull_at_the_sweep() {
     }
     drop(serving);
 }
+
+/// #287: a transfer's end cuts its ticketed pull in flight.
+#[tokio::test]
+async fn audit_287_a_transfers_end_cuts_its_ticketed_pull() {
+    use crate::link::listener::TRANSFERS_IN_FLIGHT;
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let s = rig.store();
+    let size = 32u64 << 20;
+    let (_, blob) = replace_part(&rig, &setup, 0, size, zeros(size)).await;
+    let (agent, fingerprint, config) = the_box(s, on_box.path()).await;
+    let mut con = admin_con(&config, &[capability::TRANSFER], None).await;
+    rig.listener().set_transfer_bound(Duration::from_secs(3));
+    let (_transfer, end) = asked(&rig, &agent, &fingerprint, &setup).await;
+    let (_, ticket, _) = next_transfer(&mut con).await;
+    // The transfer keeps its short bound; a connection from here on has a
+    // long one, so the writer's silence does not free the permit.
+    rig.listener().set_transfer_bound(Duration::from_secs(300));
+    let Pulled::Serving(serving) = ticketed(on_box.path(), &ticket, &blob).await else {
+        panic!("the ticketed pull was not served");
+    };
+    assert_eq!(rig.listener().transfers_free(), TRANSFERS_IN_FLIGHT - 1);
+    let ended = tokio::time::timeout(Duration::from_secs(10), end).await;
+    assert!(matches!(ended, Ok(Ok(TransferEnd::Lost(_)))), "{ended:?}");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while rig.listener().transfers_free() < TRANSFERS_IN_FLIGHT && std::time::Instant::now() < until
+    {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        rig.listener().transfers_free(),
+        TRANSFERS_IN_FLIGHT,
+        "the ticketed pull still holds its permit after its transfer ended"
+    );
+    drop(serving);
+    drop(con);
+}
+
+/// #296: a transfer's end whose landing stalls still answers its waiter
+/// within a bound.
+#[tokio::test]
+async fn audit_296_a_stalled_landing_still_answers_the_waiter() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let s = rig.store();
+    let (agent, fingerprint, config) = the_box(s, on_box.path()).await;
+    let mut con = admin_con(&config, &[capability::TRANSFER], None).await;
+    rig.listener().set_transfer_bound(Duration::from_secs(3));
+    let (transfer, end) = asked(&rig, &agent, &fingerprint, &setup).await;
+    let (_, _, described) = next_transfer(&mut con).await;
+    let mut held = s.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM setup_transfer WHERE transfer_id = $1 FOR UPDATE")
+        .bind(&transfer)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    con.send(FromClient::TransferDone {
+        transfer: transfer.clone(),
+        outcome: "done".to_owned(),
+        reason: None,
+        files: reported(&described, "found"),
+    });
+    let heard = tokio::time::timeout(Duration::from_secs(40), end).await;
+    let row = s.transfer_of(&setup).await.unwrap().unwrap();
+    held.rollback().await.unwrap();
+    assert!(
+        matches!(heard, Ok(Ok(_))),
+        "the waiter heard nothing in 40 s, the row {}: {heard:?}",
+        row.state
+    );
+    drop(con);
+}

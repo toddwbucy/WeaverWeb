@@ -538,8 +538,7 @@ pub const FIXED_PIECE_WORDS: [&str; 7] =
 /// **A step's name as a save writes it**, a drawn card's or an object's: an
 /// object's name by [`check_name`], and never one of [`FIXED_PIECE_WORDS`].
 /// A step saved under one before this rule stays in the record: it may still
-/// be moved, removed and assembled, which check its name by [`check_name`]
-/// alone, and Claude Code's note leaves it out of the names it offers and
+/// be assembled, which checks its name by [`check_name`] alone, and Claude Code's note leaves it out of the names it offers and
 /// says why.
 pub fn check_step_name(name: &str) -> Result<(), Refused> {
     check_name(name)?;
@@ -1410,14 +1409,13 @@ mod tests {
     }
 
     /// **A step is never named for a fixed piece** (CodeRabbit on #384): a
-    /// save of a drawn card or an object named `state`, `tee`, `spu` or
-    /// `harness` is refused with its sentence, while the name by an object's
-    /// rule, which a move, a removal and an assembly check, still admits it,
-    /// so a step saved under one before stays in reach to move, remove and
-    /// rename.
+    /// save of an object named `state`, `tee`, `spu` or `harness` is refused
+    /// with its sentence, while the name by an object's rule, which an
+    /// assembly checks, still admits it, so a step saved under one before
+    /// can be read.
     ///
-    /// Perturbation: drop the fixed words from the step's rule, and a drawn
-    /// card named `state` is checked.
+    /// Perturbation: drop the fixed words from the step's rule, and `state`
+    /// is admitted.
     #[test]
     fn a_step_is_never_named_for_a_fixed_piece() {
         for word in FIXED_PIECE_WORDS {
@@ -1425,16 +1423,6 @@ mod tests {
             assert_eq!(
                 check_step_name(word),
                 Err(Refused(fixed_piece_name(word))),
-                "{word}"
-            );
-            let card = Card {
-                symbol: Symbol::Process,
-                from: "gate".to_owned(),
-                to: "gate".to_owned(),
-                legs: Vec::new(),
-            };
-            assert!(
-                crate::store::loop_sketch::checked(word, &card).is_err(),
                 "{word}"
             );
         }

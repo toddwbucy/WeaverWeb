@@ -112,7 +112,7 @@ async fn a_drawn_card_becomes_an_assembled_object() {
     };
     let s = o.rig.store().clone();
     let karl: AgentId = o.karl.parse().unwrap();
-    draw(&s, &o.bea, &karl, 0, "put_turn", &card()).await;
+    draw(&s, &o.bea, &karl, "put_turn", &card()).await;
     let fake = serving().await;
     let app = switched_on(&o, &fake);
     let panes = crate::surfaces::loop_page::PANES_PATH.replace("{agent}", &o.karl);
@@ -192,7 +192,7 @@ async fn a_step_with_no_ends_takes_its_draft_by_its_wires() {
     let fake = serving().await;
     let app = switched_on(&o, &fake);
     let objects = format!("/agents/{}/loop/objects", o.karl);
-    let (sketch, _, _) = draw(&s, &o.bea, &karl, 0, "put_turn", &endless(LEGS)).await;
+    let sketch = draw(&s, &o.bea, &karl, "put_turn", &endless(LEGS)).await;
 
     for (body, lacks) in [
         (
@@ -233,16 +233,21 @@ async fn a_step_with_no_ends_takes_its_draft_by_its_wires() {
         ("turn-in", "turn-ends")
     );
     // **The step's own card keeps its ends empty** (CodeRabbit on #384,
-    // round 4): read through `drawn_steps`, which keeps a name an object
-    // bears, where `sketch_heads` leaves it out and so checks nothing.
-    let drawn = s.drawn_steps(&karl).await.unwrap();
-    let step: Vec<_> = drawn.iter().filter(|k| k.name == "put_turn").collect();
-    assert_eq!(step.len(), 1, "the step put_turn is drawn once: {drawn:?}");
-    assert_eq!(step[0].sketch_id, sketch, "its latest drawn card");
+    // round 4): its row is read, since `sketch_heads` leaves out a name an
+    // object bears and so checks nothing.
+    let drawn: Vec<(String, String)> = sqlx::query_as(
+        "SELECT sketch_id, card FROM loop_sketch WHERE agent_id = $1 AND name = 'put_turn'",
+    )
+    .bind(karl.as_str())
+    .fetch_all(&s.pool)
+    .await
+    .unwrap();
+    assert_eq!(drawn.len(), 1, "the step put_turn is drawn once: {drawn:?}");
+    assert_eq!(drawn[0].0, sketch);
+    let card = crate::store::loop_object::Card::parse(&drawn[0].1).unwrap();
     assert!(
-        step[0].card.no_ends(),
-        "the step's card keeps its ends empty: {:?}",
-        step[0].card
+        card.no_ends(),
+        "the step's card keeps its ends empty: {card:?}"
     );
 }
 
@@ -266,7 +271,7 @@ async fn a_card_wired_from_a_step_named_for_a_fixed_piece_is_refused() {
     let fake = serving().await;
     let app = switched_on(&o, &fake);
     let objects = format!("/agents/{}/loop/objects", o.karl);
-    draw(&s, &o.bea, &karl, 0, "put_turn", &endless(LEGS)).await;
+    draw(&s, &o.bea, &karl, "put_turn", &endless(LEGS)).await;
     // **The step `gate`, kept from before the rule**: a row as the save
     // wrote one then, its card complete.
     sqlx::query(
@@ -321,13 +326,13 @@ async fn a_card_too_long_once_its_wires_fill_it_is_refused_as_input() {
         to: String::new(),
         legs: crate::surfaces::loop_object::legs_of(&legs).unwrap(),
     };
-    draw(&s, &o.bea, &karl, 0, "put_turn", &big).await;
+    draw(&s, &o.bea, &karl, "put_turn", &big).await;
     let (a, b) = (
         format!("a{}", "1".repeat(63)),
         format!("b{}", "2".repeat(63)),
     );
     for name in [&a, &b] {
-        draw(&s, &o.bea, &karl, 0, name, &endless("")).await;
+        draw(&s, &o.bea, &karl, name, &endless("")).await;
     }
     for (from, to) in [(a.as_str(), "put_turn"), ("put_turn", b.as_str())] {
         wire(&s, &o.bea, &karl, from, to, None).await;

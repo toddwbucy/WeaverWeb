@@ -265,14 +265,13 @@ async fn assembling_without_operator_is_refused_with_one_record() {
 /// **A removed step is never assembled** (CodeRabbit on #370): with two
 /// passed heads, one's step removed from the drawing, a post naming it is
 /// refused 422 with nothing saved, the refusal saying a whole loop can be
-/// saved as a wire file; restored by an undo at the store, it is assembled.
+/// saved as a wire file; its latest act a restore, it is assembled.
 ///
 /// Perturbations (measured 2026-12-30): drop the route's check, and the post
 /// saves; say the old sentence, and the refusal sends a person to restore.
 #[tokio::test]
 async fn a_removed_step_is_not_assembled() {
-    use crate::store::loop_diagram::{Acted, Kind, Undone};
-    use crate::store::loop_diagram_tests::{remove, undo};
+    use crate::store::test_rows::removal;
     let Some(o) = operated(&["show"]).await else {
         return;
     };
@@ -280,8 +279,7 @@ async fn a_removed_step_is_not_assembled() {
     let karl: AgentId = o.karl.parse().unwrap();
     object(&s, &o.bea, &karl, "check_room", "fullness", true).await;
     object(&s, &o.bea, &karl, "put_turn", "turn", true).await;
-    let removed = remove(&s, &o.bea, &karl, Kind::Step, "check_room").await;
-    assert_eq!(removed, Acted::Done);
+    removal(&s, &o.bea, &karl, "removed", "step", "check_room").await;
 
     let (status, body) = post_assemble(&o, &o.bea_session, 0, "check_room put_turn").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -291,7 +289,7 @@ async fn a_removed_step_is_not_assembled() {
     );
     assert!(s.loop_head(&karl).await.unwrap().is_none(), "nothing saved");
 
-    assert_eq!(undo(&s, &o.bea, &karl).await, Some(Undone::Done));
+    removal(&s, &o.bea, &karl, "restored", "step", "check_room").await;
     let (status, body) = post_assemble(&o, &o.bea_session, 0, "check_room put_turn").await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
 }

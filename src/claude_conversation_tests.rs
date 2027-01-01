@@ -19,7 +19,7 @@ use axum::http::StatusCode;
 use serde_json::json;
 
 use crate::claude::client::Client;
-use crate::claude_code_tests::{Fake, Rig, ask};
+use crate::claude_code_tests::{Fake, Rig, core_ask, say};
 use crate::host;
 use crate::passkeys_tests::{app, authenticator, passkeys};
 use crate::store::audit::{PersonMethod, Principal, Target};
@@ -247,7 +247,7 @@ pub(crate) async fn rigged(turns: &Turns) -> Option<(Rig, AgentId)> {
 }
 
 /// An agent in the register, its credentials' fingerprints made up.
-async fn agent(store: &Store, name: &str) -> AgentId {
+pub(crate) async fn agent(store: &Store, name: &str) -> AgentId {
     let fingerprint = |seed: &[u8]| crate::link::authority::fingerprint(seed);
     let id: String = sqlx::query_scalar(
         "INSERT INTO agent (name, box, author, gate_fingerprint, admin_fingerprint, \
@@ -346,11 +346,15 @@ async fn a_send_naming_an_agent_is_a_turn_and_its_events_are_copied() {
     };
     let (_, session) = rig.admin("ada").await;
     let surface = rig.surface();
-    let (status, _, body) = ask(&surface, &turn(&karl, "Draft the wire."), &session).await;
+    // A session and `continues` of the client's own are more than the form
+    // carries, so the first and the loose send are given to the core.
+    let (claude, tester) = (&rig.claude.socket, &rig.wire_test.socket);
+    let own = turn(&karl, "Draft the wire.");
+    let (status, _, body) = core_ask(rig.store(), claude, tester, &own, &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     ended(rig.store(), 1).await;
-    let (status, _, body) = ask(&surface, &turn(&karl, "Now its test."), &session).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _, body) = say(&surface, karl.as_str(), "Now its test.", &session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     ended(rig.store(), 2).await;
     // A send naming no agent is no turn, and the session it carries is
     // never sent.
@@ -358,7 +362,8 @@ async fn a_send_naming_an_agent_is_a_turn_and_its_events_are_copied() {
         "ask": "send", "message": "loose",
         "session": "00000000-0000-4000-8000-000000000000", "continues": true,
     });
-    let (status, _, body) = ask(&surface, &loose.to_string(), &session).await;
+    let loose = loose.to_string();
+    let (status, _, body) = core_ask(rig.store(), claude, tester, &loose, &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
     let sent = sends(&rig);
@@ -425,14 +430,15 @@ async fn a_lost_session_opens_the_next_and_the_next_turn_begins_it() {
     };
     let (_, session) = rig.admin("ada").await;
     let surface = rig.surface();
-    let (status, _, _) = ask(&surface, &turn(&karl, "one"), &session).await;
-    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = say(&surface, karl.as_str(), "one", &session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
     ended(rig.store(), 1).await;
     *turns.refuse_continued.lock().unwrap() = true;
-    let (_, _, body) = ask(&surface, &turn(&karl, "two"), &session).await;
-    assert!(body.contains("session_lost"), "{body}");
-    let (status, _, body) = ask(&surface, &turn(&karl, "three"), &session).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _, body) = say(&surface, karl.as_str(), "two", &session).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body, crate::surfaces::claude_conversation::SEND_AGAIN);
+    let (status, _, body) = say(&surface, karl.as_str(), "three", &session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     ended(rig.store(), 2).await;
 
     let sessions: Vec<(i32, String)> =
@@ -471,8 +477,9 @@ async fn a_run_weaver_claude_lost_ends_its_turn_lost() {
         return;
     };
     let (_, session) = rig.admin("ada").await;
-    let (status, _, _) = ask(&rig.surface(), &turn(&karl, "one"), &session).await;
-    assert_eq!(status, StatusCode::OK);
+    let app = rig.surface();
+    let (status, _, _) = say(&app, karl.as_str(), "one", &session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
     ended(rig.store(), 1).await;
     let (turn_id, state): (String, String) =
         sqlx::query_as("SELECT turn_id, state FROM claude_turn_end")
@@ -498,12 +505,14 @@ async fn a_turn_with_no_end_is_taken_up_and_ended_once() {
         return;
     };
     let (_, session) = rig.admin("ada").await;
-    let (status, _, _) = ask(&rig.surface(), &turn(&karl, "ended"), &session).await;
-    assert_eq!(status, StatusCode::OK);
+    let app = rig.surface();
+    let (status, _, _) = say(&app, karl.as_str(), "ended", &session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
     ended(rig.store(), 1).await;
     *turns.runs.lock().unwrap() = Runs::Other;
-    let (status, _, _) = ask(&rig.surface(), &turn(&karl, "open"), &session).await;
-    assert_eq!(status, StatusCode::OK);
+    let app = rig.surface();
+    let (status, _, _) = say(&app, karl.as_str(), "open", &session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
     let open = rig.store().claude_open_turns().await.unwrap();
     assert_eq!(open.len(), 1, "{open:?}");
     assert_eq!(open[0].events, 0);
@@ -583,8 +592,9 @@ async fn a_grant_holder_reads_the_conversation_and_nobody_else_learns_it_exists(
     };
     let jane = agent(rig.store(), "jane").await;
     let (_, session) = rig.admin("ada").await;
-    let (status, _, _) = ask(&rig.surface(), &turn(&karl, "Draft the wire."), &session).await;
-    assert_eq!(status, StatusCode::OK);
+    let app = rig.surface();
+    let (status, _, _) = say(&app, karl.as_str(), "Draft the wire.", &session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
     ended(rig.store(), 1).await;
     let mut key = authenticator();
     let (bea, _) = crate::admin_tests::signed_in(&rig.web, rig.store(), &mut key, "bea").await;
@@ -643,11 +653,15 @@ async fn a_send_naming_no_registered_agent_is_refused_before_any_record() {
     };
     let (_, session) = rig.admin("ada").await;
     let surface = rig.surface();
+    let (status, _, _) = say(&surface, "karl", "x", &session).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    // The core holds the shape too, for whatever gives it an ask.
     let malformed = json!({"ask": "send", "message": "x", "agent": "karl"}).to_string();
-    let (status, _, _) = ask(&surface, &malformed, &session).await;
+    let (claude, tester) = (&rig.claude.socket, &rig.wire_test.socket);
+    let (status, _, _) = core_ask(rig.store(), claude, tester, &malformed, &session).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let unknown: AgentId = "ag-0000000000000000".parse().unwrap();
-    let (status, _, _) = ask(&surface, &turn(&unknown, "x"), &session).await;
+    let (status, _, _) = say(&surface, unknown.as_str(), "x", &session).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let asks: i64 = sqlx::query_scalar("SELECT count(*) FROM audit WHERE target_kind = 'ask'")
         .fetch_one(&rig.store().pool)
@@ -670,8 +684,9 @@ async fn a_tests_result_written_again_after_it_landed_ends() {
         return;
     };
     let (_, session) = rig.admin("ada").await;
-    let (status, _, _) = ask(&rig.surface(), &turn(&karl, "one"), &session).await;
-    assert_eq!(status, StatusCode::OK);
+    let app = rig.surface();
+    let (status, _, _) = say(&app, karl.as_str(), "one", &session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
     ended(rig.store(), 1).await;
     let turn_id: String = sqlx::query_scalar("SELECT turn_id FROM claude_turn")
         .fetch_one(&rig.store().pool)
@@ -748,8 +763,9 @@ async fn the_conversations_tables_are_append_only() {
         return;
     };
     let (_, session) = rig.admin("ada").await;
-    let (status, _, _) = ask(&rig.surface(), &turn(&karl, "one"), &session).await;
-    assert_eq!(status, StatusCode::OK);
+    let app = rig.surface();
+    let (status, _, _) = say(&app, karl.as_str(), "one", &session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
     ended(rig.store(), 1).await;
     // A test after the turn, written as the follow writes one.
     let turn_id: String = sqlx::query_scalar("SELECT turn_id FROM claude_turn")
@@ -814,8 +830,9 @@ async fn the_store_holds_what_postgres_would_refuse() {
         return;
     };
     let (_, session) = rig.admin("ada").await;
-    let (status, _, _) = ask(&rig.surface(), &turn(&karl, "one"), &session).await;
-    assert_eq!(status, StatusCode::OK);
+    let app = rig.surface();
+    let (status, _, _) = say(&app, karl.as_str(), "one", &session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
     ended(rig.store(), 1).await;
     let turn_id: String = sqlx::query_scalar("SELECT turn_id FROM claude_turn")
         .fetch_one(&rig.store().pool)
@@ -1173,15 +1190,15 @@ async fn a_sends_row_holds_the_size_of_the_line_that_is_sent() {
     };
     let (_, session) = rig.admin("ada").await;
     let surface = rig.surface();
-    let (status, _, body) = ask(&surface, &turn(&karl, "one"), &session).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _, body) = say(&surface, karl.as_str(), "one", &session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     ended(rig.store(), 1).await;
 
     let reservation = crate::surfaces::claude_code::reserved(karl.as_str());
     let held = reservation.lock().await;
     let waiting = tokio::spawn({
-        let (app, body, session) = (surface.clone(), turn(&karl, "two"), session.clone());
-        async move { ask(&app, &body, &session).await }
+        let (app, karl, session) = (surface.clone(), karl.clone(), session.clone());
+        async move { say(&app, karl.as_str(), "two", &session).await }
     });
     waits_for(&reservation, 1).await;
     let firsts: i64 = sqlx::query_scalar(
@@ -1202,7 +1219,7 @@ async fn a_sends_row_holds_the_size_of_the_line_that_is_sent() {
         .unwrap();
     drop(held);
     let (status, _, body) = waiting.await.unwrap();
-    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
 
     let lines: Vec<String> = (rig.claude.seen().into_iter())
         .filter(|line| line.starts_with(r#"{"ask":"send""#))
@@ -1242,8 +1259,8 @@ async fn a_send_that_waits_past_the_writes_bound_still_goes() {
     let held = reservation.lock().await;
     WRITE_BOUND_FOR_TEST.with(|b| b.set(Some(BOUND)));
     let waiting = tokio::spawn({
-        let (app, body) = (surface.clone(), turn(&karl, "one"));
-        async move { ask(&app, &body, &session).await }
+        let (app, karl) = (surface.clone(), karl.clone());
+        async move { say(&app, karl.as_str(), "one", &session).await }
     });
     waits_for(&reservation, 1).await;
     let past = tokio::time::Instant::now() + BOUND;
@@ -1251,7 +1268,7 @@ async fn a_send_that_waits_past_the_writes_bound_still_goes() {
     tokio::time::sleep_until(past).await;
     drop(held);
     let (status, _, body) = waiting.await.unwrap();
-    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
 }
 
 /// **A send held before dispatch while a later send opens and fills a new
@@ -1268,8 +1285,8 @@ async fn a_delayed_send_leaves_no_false_lost_memory_notice() {
     };
     let (_, session) = rig.admin("ada").await;
     let surface = rig.surface();
-    let (status, _, body) = ask(&surface, &turn(&karl, "one"), &session).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _, body) = say(&surface, karl.as_str(), "one", &session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     ended(rig.store(), 1).await;
     let switch = |mode: &'static str, read: &'static str| {
         let (app, session) = (&surface, &session);
@@ -1290,9 +1307,9 @@ async fn a_delayed_send_leaves_no_false_lost_memory_notice() {
     // session of its own.
     let reservation = crate::surfaces::claude_code::reserved(karl.as_str());
     let first = reservation.lock().await;
-    let sent = |message: &str| {
-        let (app, body, session) = (surface.clone(), turn(&karl, message), session.clone());
-        tokio::spawn(async move { ask(&app, &body, &session).await })
+    let sent = |message: &'static str| {
+        let (app, karl, session) = (surface.clone(), karl.clone(), session.clone());
+        tokio::spawn(async move { say(&app, karl.as_str(), message, &session).await })
     };
     switch("development", "0").await;
     let later = sent("later");
@@ -1309,7 +1326,7 @@ async fn a_delayed_send_leaves_no_false_lost_memory_notice() {
     drop(first);
     let between = between.await;
     let (status, _, body) = later.await.unwrap();
-    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     ended(rig.store(), 2).await;
     drop(between);
     let (status, _, body) = delayed.await.unwrap();
@@ -1321,8 +1338,8 @@ async fn a_delayed_send_leaves_no_false_lost_memory_notice() {
     ended(rig.store(), ran).await;
     let delayed_said = format!("{status}: {body}");
     // No session was ever lost.
-    let (status, _, body) = ask(&surface, &turn(&karl, "next"), &session).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _, body) = say(&surface, karl.as_str(), "next", &session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     ended(rig.store(), ran + 1).await;
     let (status, page) = read(&surface, &talk_href(karl.as_str()), &session).await;
     assert_eq!(status, StatusCode::OK, "{page}");

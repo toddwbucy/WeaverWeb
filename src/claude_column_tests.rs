@@ -17,7 +17,9 @@ use axum::http::StatusCode;
 
 use crate::admin_tests::{admin, send_as, signed_in};
 use crate::claude::client::Client;
-use crate::claude_code_tests::{Fake, ask, panel_answers, post_form, tested_answers};
+use crate::claude_code_tests::{
+    Fake, core_ask, panel_answers, post_form, say_with, tested_answers,
+};
 use crate::claude_conversation_tests::{Turns, ended};
 use crate::host;
 use crate::page_words::decoded;
@@ -374,6 +376,7 @@ async fn an_ask_of_an_agent_takes_a_grant_on_it() {
     let mut records = 0;
     for (agent, recorded) in [(o.karl.as_str(), 1), (unknown, 0)] {
         let turn = format!("/agents/{agent}/claude/turn");
+        let memory = format!("/admin/claude-code/memory/{agent}");
         let mut posts = vec![
             (turn.as_str(), vec![("message", "Mine."), ("context", "")]),
             (
@@ -381,6 +384,11 @@ async fn an_ask_of_an_agent_takes_a_grant_on_it() {
                 vec![("path", "put_turn.py"), ("agent", agent)],
             ),
             ("/admin/claude-code/missing", vec![("agent", agent)]),
+            (memory.as_str(), vec![]),
+            (
+                "/admin/claude-code/test",
+                vec![("draft", "put_turn"), ("agent", agent)],
+            ),
         ];
         if agent == o.karl {
             posts.push((
@@ -394,16 +402,6 @@ async fn an_ask_of_an_agent_takes_a_grant_on_it() {
             assert!(answer.contains(NO_SUCH_AGENT), "{uri}: {answer}");
             records += recorded;
             assert_eq!(refusals().await, records, "{uri}");
-        }
-        for body in [
-            serde_json::json!({"ask": "send", "message": "Mine.", "agent": agent}),
-            serde_json::json!({"ask": "memory", "agent": agent}),
-            serde_json::json!({"ask": "test", "draft": "put_turn", "agent": agent}),
-        ] {
-            let (status, _, answer) = ask(&app, &body.to_string(), &session).await;
-            assert_eq!(status, StatusCode::NOT_FOUND, "{body}: {answer}");
-            records += recorded;
-            assert_eq!(refusals().await, records, "{body}");
         }
     }
     assert_eq!(
@@ -438,14 +436,14 @@ async fn an_ask_of_an_agent_takes_a_grant_on_it() {
     assert!(matches!(written, Err(Refusal::NoSuchAgent)), "{written:?}");
 
     // What is of no agent stays an admin's, and so does the stop.
-    for body in [
-        serde_json::json!({"ask": "missing"}),
-        serde_json::json!({"ask": "stop", "run": run}),
+    for (uri, fields) in [
+        ("/admin/claude-code/missing", vec![]),
+        ("/admin/claude-code/stop", vec![("run", run.as_str())]),
     ] {
         let before = asked(&claude);
-        let (status, _, answer) = ask(&app, &body.to_string(), &session).await;
-        assert_ne!(status, StatusCode::NOT_FOUND, "{body}: {answer}");
-        assert_eq!(asked(&claude), before + 1, "{body}");
+        let (status, answer) = post_form(&app, uri, &fields, &session, false).await;
+        assert_ne!(status, StatusCode::NOT_FOUND, "{uri}: {answer}");
+        assert_eq!(asked(&claude), before + 1, "{uri}");
     }
     assert_eq!(refusals().await, records);
 
@@ -1001,14 +999,10 @@ async fn the_agents_facts_take_the_room_the_persons_context_leaves() {
     };
     let store = o.rig.store();
     for (n, left) in [(0usize, 10usize), (1, AGENT_TEXT.len() + AGENT_FLOOR + 44)] {
-        let text = "x".repeat(CONTEXT_BOUND - 1 - left);
-        let ask = serde_json::json!({
-            "ask": "send", "message": "m", "agent": o.karl,
-            "context": [{"text": {"name": "n", "text": text}}],
-        });
-        let (status, _, answer) =
-            crate::claude_code_tests::ask(&app, &ask.to_string(), &o.ada_session).await;
-        assert_eq!(status, StatusCode::OK, "{answer}");
+        // A file counts by its path, which leaves `left` of the bound.
+        let path = "x".repeat(CONTEXT_BOUND - left);
+        let (status, _, answer) = say_with(&app, &o.karl, "m", &path, &o.ada_session).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
         let sends: Vec<serde_json::Value> = claude
             .seen()
             .into_iter()
@@ -1633,8 +1627,8 @@ async fn a_lost_sessions_next_and_a_turns_opening_never_deadlock() {
 }
 
 /// **A send's mode and app prompt are the store's, whatever the ask named**
-/// (Spec 2.16): a send posted as JSON to the ask core, where `mode` and
-/// `app_prompt` are members of its vocabulary, naming development and a
+/// (Spec 2.16): a send given to the ask core, since no form carries `mode`
+/// or `app_prompt`, members of its vocabulary, naming development and a
 /// text of its own while app is in use, is sent in app with app's text in
 /// use.
 ///
@@ -1645,7 +1639,7 @@ async fn a_lost_sessions_next_and_a_turns_opening_never_deadlock() {
 async fn a_sends_mode_and_app_prompt_are_the_stores_whatever_the_ask_named() {
     use crate::claude::run::APP_PROMPT;
     let turns = Turns::new();
-    let Some((o, app, claude, _tester)) = rigged_testing(&turns, busy).await else {
+    let Some((o, _app, claude, tester)) = rigged_testing(&turns, busy).await else {
         return;
     };
     *turns.modes.lock().unwrap() = vec!["app", "development"];
@@ -1657,7 +1651,8 @@ async fn a_sends_mode_and_app_prompt_are_the_stores_whatever_the_ask_named() {
         "app_prompt": "a text of the caller's own",
     })
     .to_string();
-    let (status, _, answer) = crate::claude_code_tests::ask(&app, &body, &o.ada_session).await;
+    let (store, socket) = (o.rig.store(), &claude.socket);
+    let (status, _, answer) = core_ask(store, socket, &tester.socket, &body, &o.ada_session).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     ended(o.rig.store(), 1).await;
     let sent: serde_json::Value = claude
@@ -2478,8 +2473,8 @@ fn chained(answer: &str) -> Vec<(String, String)> {
 /// **Every answer lands in a row the talk page holds**: each of Claude Code's
 /// own routes, posted as the panel and a turn's Stop and Read post them,
 /// answers a fragment whose every chained
-/// form targets its own row on the page: Read the run, Read again and
-/// Stop (a running run's) the run's, Read and Run its test the drafts
+/// form targets its own row on the page: Read again and Stop (a running
+/// run's) the run's, Read and Run its test the drafts
 /// folder's. The run names
 /// its draft, `board`, and that draft's Test answers that it passed.
 ///
@@ -2506,10 +2501,6 @@ async fn every_answer_lands_in_a_row_the_talk_page_holds() {
     let page = decoded(&page);
     let mut named: Vec<String> = Vec::new();
     for (route, fields) in [
-        (
-            "send",
-            vec![("message", "Write the pair board."), ("context", "")],
-        ),
         ("run", vec![("run", "cr-0123456789abcdef")]),
         ("read", vec![("path", "board.py")]),
         ("test", vec![("draft", "board")]),
@@ -2533,7 +2524,7 @@ async fn every_answer_lands_in_a_row_the_talk_page_holds() {
         let forms = chained(&answer);
         for (label, target) in &forms {
             let row = match label.as_str() {
-                "Read the run" | "Read again" | "Stop" => "run-answer",
+                "Read again" | "Stop" => "run-answer",
                 "Read" | "Run its test" => "read-answer",
                 other => panic!("{route}'s answer holds an unexpected form {other}: {answer}"),
             };
@@ -2556,12 +2547,7 @@ async fn every_answer_lands_in_a_row_the_talk_page_holds() {
             _ => {}
         }
     }
-    for expected in [
-        "send: Read the run",
-        "run: Read again",
-        "run: Read",
-        "run: Run its test",
-    ] {
+    for expected in ["run: Read again", "run: Read", "run: Run its test"] {
         assert!(named.iter().any(|n| n == expected), "{expected}: {named:?}");
     }
 }

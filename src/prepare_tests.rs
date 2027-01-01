@@ -1078,12 +1078,11 @@ async fn a_value_that_does_not_fit_is_refused_before_any_record() {
 /// `seed`.
 pub(crate) async fn turned() -> Option<(Operated, String, String)> {
     use crate::claude::client::Client;
-    use crate::claude_code_tests::{Fake, ask, policy};
-    use crate::claude_conversation_tests::{Turns, ended, turn};
+    use crate::claude_code_tests::{Fake, policy, say};
+    use crate::claude_conversation_tests::{Turns, ended};
     use crate::surfaces::claude_code::{Seams, routes};
     let (o, cay_session, _) = prepared().await?;
     let s = o.rig.store().clone();
-    let karl: AgentId = o.karl.parse().unwrap();
     let granted = host::grant_add(&s, &o.ada, "operator", Some(&o.karl), None).await;
     assert!(granted.ok, "{}", granted.value);
     let turns = Turns::new();
@@ -1099,8 +1098,8 @@ pub(crate) async fn turned() -> Option<(Operated, String, String)> {
         .with_state(s.clone()),
         policy(),
     ));
-    let (status, _, said) = ask(&surface, &turn(&karl, "one"), &o.ada_session).await;
-    assert_eq!(status, StatusCode::OK, "{said}");
+    let (status, _, said) = say(&surface, &o.karl, "one", &o.ada_session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
     ended(&s, 1).await;
     let turn_id: String = sqlx::query_scalar("SELECT turn_id FROM claude_turn")
         .fetch_one(&s.pool)
@@ -1415,16 +1414,17 @@ impl Stating {
     /// One turn whose run wrote `body`, listed as `listed`, waited until it
     /// ended.
     async fn turn(&mut self, listed: &str, body: &str) {
-        use crate::claude_code_tests::ask;
-        use crate::claude_conversation_tests::{ended, turn};
+        use crate::claude_code_tests::say;
+        use crate::claude_conversation_tests::ended;
         *self.body.lock().unwrap() = (listed.to_owned(), body.to_owned());
-        let (status, _, said) = ask(
+        let (status, _, said) = say(
             &self.surface,
-            &turn(&self.karl, "write"),
+            self.karl.as_str(),
+            "write",
             &self.o.ada_session,
         )
         .await;
-        assert_eq!(status, StatusCode::OK, "{said}");
+        assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
         self.turns += 1;
         ended(self.o.rig.store(), self.turns as i64).await;
     }
@@ -1440,17 +1440,15 @@ impl Stating {
 /// turn's laying arrives while the first's is being laid.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_turns_laying_and_its_send_are_never_split_by_another_turn() {
-    use crate::claude_code_tests::ask;
-    use crate::claude_conversation_tests::turn;
+    use crate::claude_code_tests::say;
     let Some(st) = stating().await else {
         return;
     };
     *st.fake.lay_delay.lock().unwrap() = Some(std::time::Duration::from_millis(300));
-    let one = turn(&st.karl, "one");
-    let two = turn(&st.karl, "two");
+    let karl = st.karl.as_str();
     let (a, b) = tokio::join!(
-        ask(&st.surface, &one, &st.o.ada_session),
-        ask(&st.surface, &two, &st.o.ada_session)
+        say(&st.surface, karl, "one", &st.o.ada_session),
+        say(&st.surface, karl, "two", &st.o.ada_session)
     );
     let order = st.fake.order.lock().unwrap().clone();
     assert_eq!(order.len(), 6, "{order:?}; {a:?}; {b:?}");
@@ -1675,8 +1673,7 @@ async fn a_state_file_that_cannot_be_read_back_is_refused_and_said() {
 #[tokio::test]
 async fn a_turns_laying_names_every_live_entry_and_a_refused_one_stops_the_send() {
     use crate::claude::laying::file_text;
-    use crate::claude_code_tests::ask;
-    use crate::claude_conversation_tests::turn;
+    use crate::claude_code_tests::say;
     use crate::store::state::Revision;
     use crate::store::state_tests::revise;
     let Some(mut st) = stating().await else {
@@ -1731,7 +1728,7 @@ async fn a_turns_laying_names_every_live_entry_and_a_refused_one_stops_the_send(
     };
     assert_eq!(sends(&st), 1, "the first turn was sent");
     *st.fake.refuse_lay.lock().unwrap() = true;
-    let (status, _, said) = ask(&st.surface, &turn(&karl, "again"), &st.o.ada_session).await;
+    let (status, _, said) = say(&st.surface, karl.as_str(), "again", &st.o.ada_session).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{said}");
     assert!(
         said.contains("prepared state was not laid") && said.contains("not sent"),

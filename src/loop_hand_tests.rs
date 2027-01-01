@@ -672,7 +672,7 @@ async fn a_write_answered_with_other_bytes_records_no_person() {
 
 /// **The drafts' paths stand with Claude Code's column off, and the
 /// column's do not**: the draft page answers, and the column's page and
-/// the ask path answer 404.
+/// its stop post answer 404.
 #[tokio::test]
 async fn the_drafts_paths_stand_with_the_column_off() {
     let drafts = Drafts::default();
@@ -684,16 +684,19 @@ async fn the_drafts_paths_stand_with_the_column_off() {
     assert_eq!(status, StatusCode::OK);
     let (status, _) = get(&app, &o, "/admin/claude-code").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    let form = crate::admin_tests::form(&[("run", "cr-0123456789abcdef")]);
+    let uri = "/admin/claude-code/stop";
     let (status, _, _) =
-        crate::claude_code_tests::ask(&app, r#"{"ask":"status"}"#, &o.ada_session).await;
+        crate::admin_tests::send_as(&app, "POST", uri, Some(form), &o.ada_session).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-/// **A write is the draft page's own ask**: posted to the ask path with
-/// the column on, it is refused 400 and nothing is dialed, so every
-/// person's write passes the drawn step's check and leaves its record.
+/// **A write is the draft page's own ask**: no path takes an ask as JSON,
+/// so with the column on a write posted as one answers 404 and nothing is
+/// dialed, and every person's write passes the drawn step's check and
+/// leaves its record.
 #[tokio::test]
-async fn the_ask_path_refuses_a_write() {
+async fn no_path_takes_an_ask_as_json_and_a_long_path_is_read() {
     let drafts = Drafts::default();
     let Some(o) = operated(&["show"]).await else {
         return;
@@ -710,8 +713,10 @@ async fn the_ask_path_refuses_a_write() {
         "ask": "write", "agent": o.karl, "path": "put_turn.py", "text": "x\n", "expected": "absent",
     })
     .to_string();
-    let (status, _, said) = crate::claude_code_tests::ask(&app, &body, &o.ada_session).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{said}");
+    let uri = "/admin/claude-code/ask";
+    let (status, _, said) =
+        crate::admin_tests::send_as(&app, "POST", uri, Some(body), &o.ada_session).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{said}");
     assert!(fake.seen().is_empty());
 
     // **A read of a long path is recorded and answered** (the self-check
@@ -723,8 +728,10 @@ async fn the_ask_path_refuses_a_write() {
     getrandom::fill(&mut seed).unwrap();
     let long: String =
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(seed)[..4000].to_owned();
-    let body = serde_json::json!({"ask": "read", "path": long, "agent": o.karl}).to_string();
-    let (status, _, said) = crate::claude_code_tests::ask(&app, &body, &o.ada_session).await;
+    let form = crate::admin_tests::form(&[("path", &long), ("agent", &o.karl)]);
+    let uri = "/admin/claude-code/read";
+    let (status, _, said) =
+        crate::admin_tests::send_as(&app, "POST", uri, Some(form), &o.ada_session).await;
     assert_eq!(status, StatusCode::OK, "{said}");
     let recorded: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM claude_ask WHERE ask = 'read' AND path = $1 AND agent_id::text = $2",

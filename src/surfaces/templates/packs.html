@@ -2,9 +2,13 @@
     plain form, whose first answer says what goes with the pack. -#}
 <section class="pane" id="packs">
   <header><h2>Packs</h2><span class="backing built">built</span><span class="source">the catch's catalog</span></header>
+  {%- for said in kept %}
+  <div class="body"><p class="note">{{ said }}</p></div>
+  {%- endfor %}
   {%- if more > 0 %}
   <div class="body"><p class="note">{{ more }} earlier packs are not shown.</p></div>
   {%- endif %}
+  {%- if !packs.is_empty() %}
   <div class="body flush">
   <table>
     <thead><tr><th>Pack</th><th>Runs</th><th>Before</th><th>Packed</th><th>Sealed</th><th>State</th>{% if operator %}<th></th>{% endif %}</tr></thead>
@@ -17,5 +21,6 @@
     </tbody>
   </table>
   </div>
+  {%- endif %}
   <footer>The file of a pack is named by its number in the trace store. A deletion removes the file and keeps the rows of its runs.</footer>
 </section>

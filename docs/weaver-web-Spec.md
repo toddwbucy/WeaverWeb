@@ -13638,8 +13638,10 @@ server has admin-con send `from` at the first line it dropped. Room has returned
 both bounds have it, or where the agent's catch holds nothing, since its empty catch
 admits a line whatever the total. The operations log and the
 agent's alerts say the catch is full, naming the agent, or for the total each agent
-waiting, and how many bytes wait. The lines a start takes again (below) are not held to
-either bound.
+waiting, and how many bytes wait. **The catch is full for as long as that line is missing
+and not asked for again**, so a new opening of the connection, which names it, ends that too,
+and the next overflow raises the alert again. The lines a start takes again (below) are not
+held to either bound.
 
 **A full or failing `trace_store`** (a write or a sync refused, the storage full): the
 writer stops for the feed it was writing and tries again every five seconds; nothing more is
@@ -14668,10 +14670,11 @@ another refusal of admin's, an agent retired or away for a day, a compare that f
 at step 6. The part file goes, or the renamed one, the mark is taken off once the agent answers, and
 the loose files stand as before. **A renamed file goes only where each run's own file is found the
 same beside it.** Else it may be the one whole copy of a run, so it stays at its place, and the row
-says so. The job tries again a day later at the earliest. **Until step 6 every reader reads the
-loose file, and after it the pack.** At no moment does a line stand in neither. Where the free space
-is under twice what the pack can need at most, nothing begins, and the page says so. From step 1 a
-drop of a run in the pack is refused: "this run is being packed".
+says so. The agent's trace store page names each such file for as long as it stands, with the room
+that it takes and the row's reason. The job tries again a day later at the earliest. **Until step 6
+every reader reads the loose file, and after it the pack.** At no moment does a line stand in
+neither. Where the free space is under twice what the pack can need at most, nothing begins, and the
+page says so. From step 1 a drop of a run in the pack is refused: "this run is being packed".
 
 **One hand is at an agent's packs at a time.** Whoever makes a pack, looks at one or does step 7
 holds the lock of the agent's `packs` folder until its last write is done, also where the one who
@@ -14763,7 +14766,9 @@ The act is `trace_pack_delete` in the audit, and the columns are migration `0096
 (`src/surfaces/packs.rs`, `src/packing.rs`). It takes a sealed pack, or one that is missing, and
 no other. It needs no lock of the packs' folder, which the making of another pack may hold for long:
 whoever else writes or removes a file of a pack asks its row first. A file that cannot be removed
-leaves the row "being deleted", the page says so, and the next start goes on. **Step 4 is
+leaves the row "being deleted", the page says so, and the next start goes on. **A file that is not
+there is gone only where the agent's `packs` folder stands**: with the trace store away every file
+would seem gone and come back with it, so the deletion waits in the same way. **Step 4 is
 the job's**, which asks until the agent answers. Until then the page says of a deleted pack that the
 agent still keeps its save point, and that Weaver Web asks it to let go of that.
 

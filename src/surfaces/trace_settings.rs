@@ -857,7 +857,7 @@ pub(super) async fn store_page(
     };
     let packs = match before {
         Some(_) => Ok(None),
-        None => super::packs::Pane::of(&store, &id, operator).await,
+        None => super::packs::Pane::of(&store, &id, operator, &seams.cfg.trace_store).await,
     };
     let packs = packs.and_then(|pane| Ok(pane.map(|pane| pane.render()).transpose()?));
     let (retention, points, packs) = match (retention, points, packs) {

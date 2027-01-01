@@ -217,6 +217,62 @@ fn field<'a>(page: &'a str, name: &str) -> &'a str {
     rest.split_once('"').unwrap().0
 }
 
+/// **A deletion waits while the trace store's folder is away** (Spec 7.13): no
+/// file that is not found then counts as removed. The page says so, the row
+/// stays "being deleted", and the next start with the folder there takes every
+/// file away.
+///
+/// conforms: web-a-pack-is-deleted-whole-by-a-person
+#[tokio::test]
+async fn a_deletion_waits_while_the_folder_is_away() {
+    let Some(p) = packed().await else { return };
+    catch_on(&p.o, &p.o.rig.trace_store()).await;
+    let folder = p.o.rig.trace_store().join(&p.o.karl);
+    let away = p.o.rig.trace_store().join("away");
+    std::fs::rename(&folder, &away).unwrap();
+    let this = [("pack", p.pack_id.as_str())];
+    let (_, asked) = p.delete(&p.o.bea_session, &this).await;
+    let told = [this[0], ("told", field(&asked, "told"))];
+    let (status, said) = p.delete(&p.o.bea_session, &told).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert!(said.contains("did not come to its end"), "{said}");
+    p.start().await;
+    assert_eq!(p.row().await.state, PackState::Deleting);
+    let page = p.page(&p.o.bea_session).await;
+    assert!(page.contains("being deleted, asked by bea"), "{page}");
+
+    std::fs::rename(&away, &folder).unwrap();
+    assert_eq!(p.files(), [true; 4]);
+    p.start().await;
+    assert_eq!(p.row().await.state, PackState::Deleted);
+    assert_eq!(p.files(), [false; 4]);
+}
+
+/// **The file of a pack that was not made is said for as long as it stands**
+/// (Spec 7.13), with the room that it takes, where no pack is listed too.
+///
+/// conforms: web-a-stop-while-a-pack-is-made-loses-no-line
+#[tokio::test]
+async fn a_kept_file_of_a_pack_not_made_is_said() {
+    let Some(p) = packed().await else { return };
+    let why = "a run changed. Its file is kept, since not every run was found the same beside it";
+    let row = sqlx::query(
+        "INSERT INTO trace.pack \
+         (pack_id, agent_id, count, state, seal, record, began_at, why, not_made_at) \
+         SELECT $3, agent_id, count + 1, 'not_made', seal, record, began_at, $2, now() \
+         FROM trace.pack WHERE pack_id = $1",
+    );
+    let other = "tp-00000000000000aa";
+    let row = row.bind(&p.pack_id).bind(why).bind(other);
+    row.execute(&p.o.rig.store().pool).await.unwrap();
+    let said = format!("its file {other}.tar still takes 11 B. Why: {why}");
+    assert!(!p.page(&p.o.bea_session).await.contains(other));
+    let file = pack_file(&p.o.rig.trace_store(), &p.o.karl, other);
+    std::fs::write(&file, "eleven byte").unwrap();
+    let page = p.page(&p.o.bea_session).await;
+    assert!(page.contains(&said), "{page}");
+}
+
 /// **A pack is deleted by an `operator` holder, in the admin writes' order, and
 /// only once they were told what goes** (Spec 7.13): a form out of its shape 400
 /// and an unknown pack 404, no record; no grant as an unknown agent and an

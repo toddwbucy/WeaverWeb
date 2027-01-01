@@ -638,6 +638,71 @@ async fn a_failing_store_holds_and_a_full_catch_asks_again_when_room_returns() {
     assert_eq!(rig.lab.listener.catch().unwrap().total_held(), 0);
 }
 
+/// **A catch is full for as long as its hole stands** (Spec 7.11): the
+/// connection of a full catch ends, and the next one names the line where the
+/// hole was, so the catch is full no more. The next overflow raises its alert
+/// again.
+///
+/// conforms: web-the-catch-is-bounded-and-asks-again-alone
+#[tokio::test]
+async fn a_full_catch_is_full_no_more_after_a_new_connection() {
+    let Some(mut rig) = rig_with(600).await else {
+        return;
+    };
+    let mut bodies = vec![feed(I01), RUN.into()];
+    bodies.extend((1..=6).map(event));
+    let lines = chain(1, ZEROS, &bodies);
+    let catch = rig.lab.listener.catch().unwrap();
+    let full = |catch: &super::catch::Catch| catch.standing(&rig.karl.id).full;
+    let raised = async |times: i32| {
+        let until = tokio::time::Instant::now() + SOON;
+        loop {
+            let seen: Option<i32> = sqlx::query_scalar(
+                "SELECT occurrences FROM alert WHERE agent_id = $1 AND subject = 'trace catch full'",
+            )
+            .bind(rig.karl.id.as_str())
+            .fetch_optional(&rig.lab.store.pool)
+            .await
+            .unwrap();
+            if seen == Some(times) {
+                return;
+            }
+            assert!(tokio::time::Instant::now() < until, "{seen:?}, not {times}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    // Nothing leaves the catch while the store refuses.
+    std::fs::set_permissions(rig.dir.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+    for times in 1..=2 {
+        let mine = FromClient::FeedInstance {
+            instance: I01.into(),
+        };
+        rig.fake.send(mine).await;
+        for (i, bytes) in lines.iter().enumerate() {
+            for frame in super::feed_door::parts(I01, i as u64 + 1, 1, bytes) {
+                rig.fake.send(frame).await;
+            }
+        }
+        raised(times).await;
+        assert!(full(&catch), "full at overflow {times}");
+        drop(rig.fake);
+        rig.lab
+            .wait_for(&rig.karl.id, "gone", |a| !a.admin.connected)
+            .await;
+        rig.fake = feed_connection(&rig.lab, &rig.karl).await.0;
+        let again = FromClient::FeedInstance {
+            instance: I01.into(),
+        };
+        rig.fake.send(again).await;
+        let until = tokio::time::Instant::now() + SOON;
+        while full(&catch) {
+            assert!(tokio::time::Instant::now() < until, "full after {times}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    std::fs::set_permissions(rig.dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
 /// The feed's own folder in its agent's under the store, made before any line is
 /// written, shut so its writes fail until it is opened.
 async fn shut_feed(

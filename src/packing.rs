@@ -31,7 +31,7 @@ use crate::pack::{Manifest, Source};
 use crate::run_bytes::{RunBytes, loose_digest, remove_loose};
 use crate::store::alerts::{AlertKind, Raise};
 use crate::store::catch::{BreakRow, Looked, RunRow};
-use crate::store::pack::{Deleting, PackRow, PackState, PackedAs, ToPack};
+use crate::store::pack::{Deleting, FILE_KEPT, PackRow, PackState, PackedAs, ToPack};
 use crate::store::{AgentId, Store};
 
 /// How fast a pack is written and read back.
@@ -673,7 +673,7 @@ async fn not_made(
     store: &Store,
     dir: &Path,
     of: ToPack,
-    mut why: String,
+    why: String,
     pace: Pace,
     stopping: &watch::Receiver<bool>,
     lock: &Lock,
@@ -690,10 +690,13 @@ async fn not_made(
         Ok(Ok(needed)) => needed,
         _ => true,
     };
-    if needed {
-        why.push_str(". Its file is kept, since not every run was found the same beside it");
-    }
-    let why: String = why.chars().take(1024).collect();
+    // The page finds a kept file by this word, so a long reason is cut and not it.
+    let kept = match needed {
+        true => format!(". {FILE_KEPT}, since not every run was found the same beside it"),
+        false => String::new(),
+    };
+    let why: String = why.chars().take(1024 - kept.len()).collect();
+    let why = why + &kept;
     let remove = || files.remove_all(!needed);
     anyhow::ensure!(
         store.pack_not_made(&pack_id, &why, remove).await?,
@@ -931,20 +934,29 @@ async fn finish_deleting(store: &Store, dir: &Path, pack_id: &str) -> anyhow::Re
 }
 
 /// Step 2: the pack's file, what stands loose of its runs, and a closed feed's
-/// own file where it went with them.
+/// own file where it went with them. **A file that is not there is gone only
+/// where the folder that held it stands**: with the trace store away, every
+/// file would seem gone, and come back with it.
 pub(crate) async fn remove_files(store: &Store, dir: &Path, pack_id: &str) -> anyhow::Result<()> {
     let Some(of) = store.to_remove(pack_id).await? else {
         return Ok(());
     };
     let dir = dir.to_owned();
     let gone = tokio::task::spawn_blocking(move || {
-        Files::of(&dir, &of.agent_id, &of.pack_id).remove_all(true)?;
+        let files = Files::of(&dir, &of.agent_id, &of.pack_id);
+        if !files.folder().is_dir() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, AWAY));
+        }
+        files.remove_all(true)?;
         remove_dropped(&dir, &of.agent_id, &of.runs, &of.feeds)
     });
     gone.await
         .map_err(|_| anyhow::anyhow!("a removal did not finish"))??;
     Ok(())
 }
+
+/// A deletion that waits, since the packs' folder is not there.
+pub(crate) const AWAY: &str = "the folder that holds this agent's packs is not there now, so its files may still stand where the trace store is";
 
 /// **Step 4 of a deletion**: the agent lets go of the save point that the pack
 /// ended at. So it does for a pack that was not made, whose mark may stand where

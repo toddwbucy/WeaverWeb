@@ -780,9 +780,7 @@ async fn check(inner: &Inner, pull: &Pull) -> Result<bool, Ended> {
     let mut every = true;
     for done in files.iter().filter(|f| f.source.is_none()) {
         let file = &done.file;
-        if is_cancelled(&cancel, pull) {
-            return Err(Ended::Cancelled);
-        }
+        still_live(inner, &cancel, pull).await?;
         if !is_repo_path(&file.path) {
             return Err(failed(format!(
                 "{:?} is not a file's path in a repository",
@@ -864,9 +862,7 @@ async fn run(inner: &Inner, pull: &Pull) -> Result<(), Ended> {
     let pending: Vec<&PullFile> = files.iter().filter(|f| f.source.is_none()).collect();
     for (at, done) in pending.iter().enumerate() {
         let file = &done.file;
-        if is_cancelled(&cancel, pull) {
-            return Err(Ended::Cancelled);
-        }
+        still_live(inner, &cancel, pull).await?;
         // The account read again before each file.
         let token = token(inner, pull).await?;
         // Step 1: every name checked before any write.
@@ -955,6 +951,26 @@ fn remaining(cache: &Cache, repo: &RepoId, rest: &[&PullFile]) -> u64 {
 /// Whether an admin's cancel has ended `pull`.
 fn is_cancelled(cancel: &watch::Receiver<HashSet<String>>, pull: &Pull) -> bool {
     cancel.borrow().contains(&pull.pull_id)
+}
+
+/// **Whether `pull` may go on**: no cancel signalled and its row still queued or
+/// running. **The row is read before each file and each retry**, as the account
+/// is, since a cancel whose answer was lost may land after the puller took the
+/// pull again, with no further signal (#132).
+async fn still_live(
+    inner: &Inner,
+    cancel: &watch::Receiver<HashSet<String>>,
+    pull: &Pull,
+) -> Result<(), Ended> {
+    if is_cancelled(cancel, pull) {
+        return Err(Ended::Cancelled);
+    }
+    let live = inner
+        .store
+        .pull(&pull.pull_id)
+        .await?
+        .is_some_and(|p| matches!(p.state.as_str(), "queued" | "running"));
+    if live { Ok(()) } else { Err(Ended::Cancelled) }
 }
 
 /// **Answers once an admin's cancel ends `pull`**, and never where the
@@ -1230,10 +1246,8 @@ async fn filled(
     let mut first = true;
     while have < size {
         if !first {
-            // A retry: the cancel and the account read again first.
-            if is_cancelled(cancel, pull) {
-                return Err(Ended::Cancelled);
-            }
+            // A retry: the cancel, the row and the account read again first.
+            still_live(inner, cancel, pull).await?;
             token = self::token(inner, pull).await?;
         }
         first = false;
@@ -1282,10 +1296,15 @@ async fn filled(
                     have += chunk.len() as u64;
                     if have - written_at >= PROGRESS_EVERY {
                         out.flush().await.map_err(|e| named(&e))?;
-                        inner
+                        // A row that no longer runs takes no progress, and a
+                        // body that keeps flowing never reaches a retry.
+                        if !inner
                             .store
                             .pull_progress(&pull.pull_id, &file.path, have)
-                            .await?;
+                            .await?
+                        {
+                            return Err(Ended::Cancelled);
+                        }
                         written_at = have;
                     }
                 }

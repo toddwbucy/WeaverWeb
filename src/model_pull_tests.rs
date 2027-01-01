@@ -2055,6 +2055,71 @@ async fn a_cancel_whose_answer_was_lost_still_reaches_the_puller() {
     puller.stop();
 }
 
+/// A cancel of unknown outcome that lands after the puller took the pull
+/// again stops it before its next retry (#132).
+///
+/// Perturbation: at a retry, check the signalled cancel alone and never the
+/// pull's row, and the cancelled pull asks the CDN a third time.
+#[tokio::test]
+async fn a_cancel_that_lands_late_stops_the_pull_before_its_retry() {
+    let Some(rig) = rig().await else { return };
+    {
+        let mut modes = rig.fakes.modes.lock().unwrap();
+        modes.push_back(Mode::Stall);
+        modes.push_back(Mode::Stall);
+    }
+    // The second fetch stalls for longer than the cancel takes to land.
+    let puller = rig.puller(Settings {
+        stall: Duration::from_secs(8),
+        ..quick()
+    });
+    let (pull_id, _) = rig.ask(&puller, &[model_file()]).await;
+    cdn_asked(&rig, 1).await;
+    let partial = rig
+        .blobs()
+        .join(format!("{}.incomplete", model_file().sha256.unwrap()));
+    for _ in 0..100 {
+        if std::fs::metadata(&partial).map_or(0, |m| m.len()) > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    slow_the_commit_of(rig.store(), "model pull cancel", 3.0).await;
+    lose_the_next_commit_of("model pull cancel");
+    let uri = format!("/admin/hugging-face/pulls/{pull_id}/cancel");
+    let (status, _, _) = send_as(
+        &rig.surface(&puller),
+        "POST",
+        &uri,
+        Some(String::new()),
+        &rig.cookie,
+    )
+    .await;
+    crate::store::commit::READ_BACK_BOUND_FOR_TEST.with(|b| b.set(None));
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    cdn_asked(&rig, 2).await;
+    assert_eq!(
+        rig.store().pull(&pull_id).await.unwrap().unwrap().state,
+        "running",
+        "the puller took the pull again before the cancel landed"
+    );
+    assert_eq!(rig.ended(&pull_id).await, ("cancelled".into(), None));
+    // Past the second fetch's stall, where a retry would be asked.
+    for _ in 0..240 {
+        if rig.fakes.fetched.load(Ordering::SeqCst) > 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let files = rig.store().pull_files(&pull_id).await.unwrap();
+    assert_eq!(
+        rig.fakes.fetched.load(Ordering::SeqCst),
+        2,
+        "a cancelled pull asked the CDN again: {files:?}"
+    );
+    puller.stop();
+}
+
 /// **A cancel takes the admin writes' order**: an identity out of its
 /// shape is the ask's fault, recorded nowhere; a person holding no admin
 /// grant is refused with one record; an unknown pull is not found and a

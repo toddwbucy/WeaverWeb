@@ -375,18 +375,25 @@ impl Store {
             .collect()
     }
 
-    /// A file's bytes written so far.
-    pub async fn pull_progress(&self, pull_id: &str, path: &str, bytes: u64) -> anyhow::Result<()> {
-        sqlx::query(
+    /// A file's bytes written so far, where its pull is still queued or
+    /// running. Whether they were written.
+    pub async fn pull_progress(
+        &self,
+        pull_id: &str,
+        path: &str,
+        bytes: u64,
+    ) -> anyhow::Result<bool> {
+        let written = sqlx::query(
             "UPDATE model_pull_file SET bytes_done = $3 \
-             WHERE pull_id = $1 AND path = $2 AND source IS NULL",
+             WHERE pull_id = $1 AND path = $2 AND source IS NULL AND EXISTS \
+             (SELECT 1 FROM model_pull WHERE pull_id = $1 AND state IN ('queued', 'running'))",
         )
         .bind(pull_id)
         .bind(path)
         .bind(i64::try_from(bytes)?)
         .execute(&self.pool)
         .await?;
-        Ok(())
+        Ok(written.rows_affected() == 1)
     }
 
     /// **A blob's kept check** (migration `0036`): the fingerprint the
@@ -431,7 +438,8 @@ impl Store {
 
     /// **A file verified**: its SHA-256 recorded (Hugging Face's for an LFS
     /// file, the console's own for a file kept in git) and where its bytes
-    /// came from.
+    /// came from. Written only where the pull is still queued or running, so a
+    /// cancelled pull records nothing more.
     pub async fn pull_file_done(
         &self,
         pull_id: &str,
@@ -441,7 +449,8 @@ impl Store {
     ) -> anyhow::Result<()> {
         sqlx::query(
             "UPDATE model_pull_file SET sha256 = $3, source = $4, bytes_done = size \
-             WHERE pull_id = $1 AND path = $2",
+             WHERE pull_id = $1 AND path = $2 AND EXISTS \
+             (SELECT 1 FROM model_pull WHERE pull_id = $1 AND state IN ('queued', 'running'))",
         )
         .bind(pull_id)
         .bind(path)

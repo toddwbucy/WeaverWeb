@@ -17568,7 +17568,10 @@ the appliance's console.
   blobs. It ends when the transfer ends, when the admin connection that carried it ends
   (a revocation, rotation or retirement closes that connection), or after
   `TRANSFER_BOUND` (24 hours), when a task of the listener's ends the row `ended` and
-  tells the waiting Confirm. No transfer is asked of a connection whose teardown has
+  tells the waiting Confirm. An end that admin-con reports takes the transfer out of that
+  bound, so its landing carries one of its own, 30 seconds, until its COMMIT is sent:
+  past it the landing is dropped and never commits, the waiting Confirm hears the end
+  lost, and the row is ended `ended` after (#296). No transfer is asked of a connection whose teardown has
   begun: the teardown marks its live entry under the live map's lock before it takes
   the transfer's loss, and an ask refuses a marked entry as not connected, so no
   transfer is bound to a connection whose loss was already taken. A ticketed pull still meets the credential's check, so a

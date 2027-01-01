@@ -936,3 +936,52 @@ async fn one_appliance_holds_one_place_of_the_transfers() {
     drop(pulls);
     drop(con);
 }
+
+/// A transfer's end whose landing stalls still answers its waiter within a
+/// bound, and the stalled landing never lands (#296).
+///
+/// Perturbation: await the landing with no bound, and the waiter hears nothing
+/// while the row is held.
+#[tokio::test]
+async fn a_stalled_landing_still_answers_the_waiter() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let s = rig.store();
+    let (agent, fingerprint, config) = the_box(s, on_box.path()).await;
+    let mut con = admin_con(&config, &[capability::TRANSFER], None).await;
+    rig.listener().shorten_transfer_bound(3000);
+    let (transfer, end) = asked(&rig, &agent, &fingerprint, &setup).await;
+    let (_, _, described) = next_transfer(&mut con).await;
+    let mut held = s.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM setup_transfer WHERE transfer_id = $1 FOR UPDATE")
+        .bind(&transfer)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    con.send(FromClient::TransferDone {
+        transfer: transfer.clone(),
+        outcome: "done".to_owned(),
+        reason: None,
+        files: reported(&described, "found"),
+    });
+    let heard = tokio::time::timeout(Duration::from_secs(40), end).await;
+    let row = s.transfer_of(&setup).await.unwrap().unwrap();
+    held.rollback().await.unwrap();
+    assert!(
+        matches!(heard, Ok(Ok(_))),
+        "the waiter heard nothing in 40 s, the row {}: {heard:?}",
+        row.state
+    );
+    // The row is free again, and the landing that was let go did not land.
+    for _ in 0..250 {
+        if s.transfer_of(&setup).await.unwrap().unwrap().state != "running" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let row = s.transfer_of(&setup).await.unwrap().unwrap();
+    assert_eq!(row.state, "ended");
+    drop(con);
+}

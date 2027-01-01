@@ -39,6 +39,7 @@ use crate::store::setup::{Setup, SetupModel};
 use crate::store::{AgentId, Store};
 use crate::surfaces::admin::{NOT_AN_ADMIN, admin_session, fault};
 use crate::surfaces::gate::Session;
+use crate::surfaces::reading::{RunShown, shown_run};
 
 /// **The steps of Make an agent, left to right** (Spec 6.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -288,27 +289,33 @@ pub(super) fn routes(seams: &Seams) -> Router<Store> {
                 },
             ),
         );
-    let router = [Step::State, Step::Loop, Step::Load]
-        .into_iter()
-        .fold(router, |router, step| {
-            router.route(
-                &format!("/workbench/make/{{setup}}/{}", step.slug()),
-                agent_route(lays.clone(), step, false),
+    let router =
+        [Step::State, Step::Loop, Step::Load]
+            .into_iter()
+            .fold(router, |router, step| {
+                router.route(
+                    &format!("/workbench/make/{{setup}}/{}", step.slug()),
+                    agent_route(lays.clone(), step, false),
+                )
+            })
+            .route(
+                &format!("/workbench/make/{{setup}}/{START_SLUG}"),
+                agent_route(lays.clone(), Step::Load, true),
             )
-        })
-        .route(
-            &format!("/workbench/make/{{setup}}/{START_SLUG}"),
-            agent_route(lays.clone(), Step::Load, true),
-        )
-        .route(
-            "/workbench/make/{setup}/unload",
-            post(
-                move |State(store): State<Store>, headers: HeaderMap, Path(setup): Path<String>| {
-                    let seams = lays.clone();
-                    async move { unload_pressed(store, &seams, headers, &setup).await }
-                },
-            ),
-        );
+            .route(
+                "/workbench/make/{setup}/unload",
+                post(
+                    move |State(store): State<Store>,
+                          headers: HeaderMap,
+                          Path(setup): Path<String>,
+                          shown: Result<Form<RunShown>, FormRejection>| {
+                        let seams = lays.clone();
+                        async move {
+                            unload_pressed(store, &seams, headers, &setup, shown_run(shown)).await
+                        }
+                    },
+                ),
+            );
     #[cfg(feature = "enrollment")]
     let router = router.route(MAKE, pair_route(seams.clone()));
     router
@@ -1392,8 +1399,8 @@ struct Part {
     said: String,
     progress: Option<super::models::Progress>,
     /// **The unload offered beside a load refused since the agent runs**:
-    /// the agent it is asked of.
-    unload: Option<String>,
+    /// the agent it is asked of, and the run that is loaded.
+    unload: Option<(String, String)>,
     /// **Read the grants again**, rendered, beside the agent's making where
     /// the connection's ceiling lacks `check-model` (Spec 7.2).
     grants: Option<String>,
@@ -1669,7 +1676,14 @@ async fn loading(
             let granted = store.verbs_on(person, agent).await?;
             let row = store.agent(agent).await?;
             match row.is_some_and(|row| load::unloads(&granted, &row)) {
-                true => (Some(agent.as_str().to_owned()), ""),
+                true => {
+                    let run = seams
+                        .reading
+                        .as_ref()
+                        .and_then(|r| r.asker.run_loaded(agent));
+                    let of = (agent.as_str().to_owned(), run.unwrap_or_default());
+                    (Some(of), "")
+                }
                 false => (None, NO_UNLOAD),
             }
         }
@@ -1914,6 +1928,7 @@ async fn unload_pressed(
     seams: &Seams,
     headers: HeaderMap,
     setup_id: &str,
+    run: Option<String>,
 ) -> Response {
     if let Err(answer) = writes(&store, seams, &headers, setup_id, "unload").await {
         return answer;
@@ -1925,7 +1940,7 @@ async fn unload_pressed(
     let (Some(agent), Some(reading)) = (agent_of(&setup), seams.reading.as_ref()) else {
         return super::refused(&super::Refusal::SetupUnpaired);
     };
-    load::unload(&store, reading, &headers, &agent).await
+    load::unload(&store, reading, &headers, &agent, run).await
 }
 
 /// Said beside a load refused since the agent runs, where this page cannot

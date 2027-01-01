@@ -27,7 +27,7 @@ use crate::link::frames::VerbOutcome;
 use crate::link::listener::{
     Act, Admission, Asker, FORCE_UNLOAD, Listener, SAVE_POINT_THEN_UNLOAD, VerbError,
 };
-use crate::store::alerts::{AlertKind, Raise, acknowledge_in};
+use crate::store::alerts::{Alert, AlertKind, Raise, acknowledge_in};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity::{is_agent_id, session_stands};
 use crate::store::{AgentId, Store};
@@ -53,7 +53,24 @@ pub(super) struct AckForm {
 /// A decision's form: the option chosen.
 #[derive(serde::Deserialize)]
 pub(super) struct ChoiceForm {
-    pub(super) option: String,
+    option: String,
+    /// The run that the prompt was drawn for.
+    run: Option<String>,
+}
+
+/// Why a prompt without its run's name offers no choice.
+const NAMES_NO_RUN: &str = "This prompt does not say which run of the agent it is about, so no choice is offered here. Read how the agent stands, and use the verbs below.";
+/// Why a prompt whose run is not the loaded one offers no choice.
+const RUN_IS_PAST: &str = "The run that this prompt is about is not the one that is loaded now, so no choice is offered here. Acknowledge the alert once you have read it.";
+
+/// **Why the prompt offers no choice** (Spec 2.14), `loaded` being the run
+/// that the agent has loaded: none where the prompt's own run is that one.
+pub(super) fn past(alert: &Alert, loaded: Option<&str>) -> Option<&'static str> {
+    match alert.run.as_deref() {
+        None => Some(NAMES_NO_RUN),
+        run if run != loaded => Some(RUN_IS_PAST),
+        _ => None,
+    }
 }
 
 /// **Acknowledge an alert** (Spec 2.14), in the admin writes' order.
@@ -267,10 +284,16 @@ pub async fn save_point_then_unload(
     admission: Admission,
     asker: Asker,
     agent: AgentId,
+    run: Option<String>,
 ) -> Vec<Step> {
     let mut steps = Vec::new();
     let (admission, asked) = listener
-        .ask_under(admission, &asker, &agent, Act::Verb("save-point".into()))
+        .ask_under(
+            admission,
+            &asker,
+            &agent,
+            Act::pressed("save-point", run.clone()),
+        )
         .await;
     let saved = match asked {
         Ok(enqueued) => {
@@ -312,6 +335,7 @@ pub async fn save_point_then_unload(
                     detail: outcome.answer.as_ref().map(|a| a.to_string()).unwrap_or_default(),
                     first: Some(first.clone()),
                     options: Vec::new(),
+                    run: None,
                     source: "server",
                     once: false,
                 },
@@ -348,7 +372,7 @@ pub async fn save_point_then_unload(
         return steps;
     };
     let (_admission, asked) = listener
-        .ask_under(admission, &asker, &agent, Act::Verb("unload".into()))
+        .ask_under(admission, &asker, &agent, Act::pressed("unload", run))
         .await;
     match asked {
         Ok(enqueued) => {
@@ -417,9 +441,8 @@ pub(super) async fn choose(
     store: Store,
     seams: &Seams,
     headers: HeaderMap,
-    agent: String,
-    alert: String,
-    option: String,
+    (agent, alert): (String, String),
+    ChoiceForm { option, run }: ChoiceForm,
 ) -> Response {
     let htmx = in_place(&headers);
     let refused = |status: StatusCode, words: &str| refuse(htmx, status, "the decision", words);
@@ -459,7 +482,15 @@ pub(super) async fn choose(
         Ok(Some(found))
             if found.agent_id == id.as_str()
                 && found.acknowledged_at.is_none()
-                && found.options.iter().any(|o| o == &option) => {}
+                && found.options.iter().any(|o| o == &option) =>
+        {
+            // **A prompt without a run's name offers no choice**, so none is
+            // taken for it. Whether the run that the press carries is the
+            // loaded one is judged as the ask goes out.
+            if found.run.is_none() {
+                return refused(StatusCode::CONFLICT, NAMES_NO_RUN);
+            }
+        }
         Ok(_) => return refused(StatusCode::NOT_FOUND, NO_SUCH_AGENT),
         Err(e) => return fault(e),
     }
@@ -467,14 +498,16 @@ pub(super) async fn choose(
     let listener = seams.asker.clone();
     let sequence = if option == SAVE_POINT_THEN_UNLOAD {
         let (listener, asker, agent) = (listener.clone(), asker.clone(), id.clone());
-        tokio::spawn(async move { save_point_then_unload(listener, admission, asker, agent).await })
+        tokio::spawn(
+            async move { save_point_then_unload(listener, admission, asker, agent, run).await },
+        )
     } else {
         let (listener, asker, agent) = (listener.clone(), asker.clone(), id.clone());
         tokio::spawn(async move {
             let mut steps = Vec::new();
             // The one place held to the answer, as the sequence holds it.
             let (_admission, asked) = listener
-                .ask_under(admission, &asker, &agent, Act::Verb("force-unload".into()))
+                .ask_under(admission, &asker, &agent, Act::pressed("force-unload", run))
                 .await;
             match asked {
                 Ok(enqueued) => {

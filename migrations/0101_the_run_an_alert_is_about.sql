@@ -1,0 +1,12 @@
+-- The run that an alert's prompt is about (Spec 2.14).
+--
+-- A prompt offers two ways to end a run whose save point was missed. The
+-- prompt stands until a person acknowledges it, and by then another run of
+-- the agent may be loaded. So the prompt names its run, each choice carries
+-- the name, and the server asks nothing where another run is loaded.
+--
+-- NULL on an alert that is about no run, on a prompt raised while the name
+-- of the run was not known, and on every row written before this migration.
+-- A prompt without a name offers no choice. It is still read and still
+-- acknowledged.
+ALTER TABLE alert ADD COLUMN run TEXT;

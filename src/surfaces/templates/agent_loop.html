@@ -146,7 +146,7 @@
   <header><span class="stage"><b>3</b> Run</span><h2>Reload</h2><span class="backing built">built</span><span class="source">admin-con, each step's answer</span></header>
   <div class="body">
   <p>A reload is today's unload, then load only where the unload exits 0; it runs the loop the appliance holds.</p>
-  <form method="post" action="/agents/{{ agent_id }}/loop/reload"><button type="submit" class="verb"{% if !reload.offered %} disabled{% endif %}>Reload</button></form>
+  <form method="post" action="/agents/{{ agent_id }}/loop/reload"><input type="hidden" name="run" value="{{ reload.run }}"><button type="submit" class="verb"{% if !reload.offered %} disabled{% endif %}>Reload</button></form>
   {%- if !reload.offered %}
   <p class="note read">{{ reload.reason }}</p>
   {%- endif %}

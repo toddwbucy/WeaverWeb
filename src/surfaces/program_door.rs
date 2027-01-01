@@ -1193,6 +1193,7 @@ async fn why_not(store: &Store, asks: &Asks, refused: VerbError) -> No {
         | VerbError::Stalled
         | VerbError::PastAskersDeadline
         | VerbError::Overtaken
+        | VerbError::AnotherRun { .. }
         | VerbError::AlreadyAsked { .. }
         | VerbError::CheckOwed { .. } => No::Unavailable,
     }

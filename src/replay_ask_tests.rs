@@ -77,6 +77,7 @@ async fn begun_of(o: &Operated, turn: &str) -> Result<Report, String> {
             conversation: found.unwrap().remove(0),
             turn: turn.to_owned(),
             unloads: false,
+            loaded: None,
             on: None,
         },
     )

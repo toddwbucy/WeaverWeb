@@ -55,6 +55,8 @@ pub struct Begin {
     pub turn: String,
     /// The agent runs, and the person said yes to its unload.
     pub unloads: bool,
+    /// The run that the page showed as loaded, which that unload ends.
+    pub loaded: Option<String>,
     /// The talk goes on after the turn, with this message in place of the one
     /// that followed it.
     pub on: Option<Words>,
@@ -298,10 +300,11 @@ impl Begin {
         };
         let mut ends = Instant::now();
         if self.unloads {
-            admission = match unload(&self.asker, admission, &self.by, &self.agent).await {
-                Ok(admission) => admission,
-                Err(why) => return Came::Refused(why),
-            };
+            admission =
+                match unload(&self.asker, admission, &self.by, &self.agent, &self.loaded).await {
+                    Ok(admission) => admission,
+                    Err(why) => return Came::Refused(why),
+                };
             ends = Instant::now() + ENDS;
             step.send_replace(Step::Making);
         }
@@ -526,9 +529,10 @@ async fn unload(
     admission: Admission,
     by: &Asker,
     agent: &AgentId,
+    run: &Option<String>,
 ) -> Result<Admission, String> {
     let (kept, asked) = asker
-        .ask_under(admission, by, agent, Act::Verb("unload".to_owned()))
+        .ask_under(admission, by, agent, Act::pressed("unload", run.clone()))
         .await;
     let answer = match asked {
         Ok(asked) => asked.answer().await,
@@ -577,16 +581,16 @@ pub(super) fn load_again(
     admission: Admission,
     by: Asker,
     agent: AgentId,
-    unloads: bool,
+    unloads: Option<Option<String>>,
     of: (Option<String>, Option<String>),
 ) {
     // The one that runs already is what the page shows.
-    let Some(step) = replays.load_again(&agent, unloads, of) else {
+    let Some(step) = replays.load_again(&agent, unloads.is_some(), of) else {
         return;
     };
     let asker = asker.clone();
     tokio::spawn(async move {
-        let came = loaded(&asker, admission, &by, &agent, &step).await;
+        let came = loaded(&asker, admission, &by, &agent, (&step, unloads.flatten())).await;
         // **How the agent stands is heard before its end is told**, since the
         // row may still say what stood before.
         let _ = asker.verb(&agent, "show").await;
@@ -600,11 +604,11 @@ async fn loaded(
     mut admission: Admission,
     by: &Asker,
     agent: &AgentId,
-    step: &watch::Sender<(Again, Instant)>,
+    (step, stood): (&watch::Sender<(Again, Instant)>, Option<String>),
 ) -> Again {
     let unloads = step.borrow().0 == Again::Unloading;
     if unloads {
-        admission = match unload(asker, admission, by, agent).await {
+        admission = match unload(asker, admission, by, agent, &stood).await {
             Ok(admission) => admission,
             Err(why) => return Again::Failed(Stage::Unload, why),
         };

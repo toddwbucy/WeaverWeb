@@ -56,6 +56,7 @@ fn raise(agent: &AgentId, kind: AlertKind, subject: &str) -> Raise {
         detail: String::new(),
         first: None,
         options: Vec::new(),
+        run: None,
         source: "server",
         once: false,
     }

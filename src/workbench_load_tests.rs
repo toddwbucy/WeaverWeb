@@ -649,6 +649,14 @@ async fn a_load_refused_since_the_agent_runs_offers_the_unload() {
             continue;
         }
 
+        // The agent has named no run, so the button carries none, and a press
+        // for a run that an older page showed asks nothing.
+        let shown = drawn(&app, &at, &ada).await;
+        let of = r#"<input type="hidden" name="run" value="">"#;
+        assert_eq!(shown.matches(of).count(), 1, "{shown}");
+        let old = posted(&o, format!("{at}/unload"), "verb=unload&run=r-1".to_owned());
+        let (status, _, body) = old.await.unwrap();
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
         for (kind, exit, words) in [
             ("out_of_order", 1, "words: out_of_order"),
             (
@@ -662,7 +670,7 @@ async fn a_load_refused_since_the_agent_runs_offers_the_unload() {
                 "The agent is unloaded. Press Validate and load now.",
             ),
         ] {
-            let pressed = posted(&o, format!("{at}/unload"), "verb=unload".to_owned());
+            let pressed = posted(&o, format!("{at}/unload"), "verb=unload&run=".to_owned());
             let (id, verb, _) = take_verb(&mut o.admin_con).await;
             assert_eq!(verb, "unload");
             let answer = json!({"kind": kind, "missed": "answer"});

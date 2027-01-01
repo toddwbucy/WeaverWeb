@@ -76,6 +76,8 @@ struct Press {
     turn: Option<String>,
     /// The page said that the agent is unloaded first.
     unloads: Option<String>,
+    /// The run that the page showed as loaded.
+    loaded: Option<String>,
     /// The replay that the page showed as standing, by its session.
     shown: Option<String>,
     on: Option<String>,
@@ -147,6 +149,8 @@ struct View {
     /// What the main button does, `replay` or `again`.
     act: &'static str,
     unloads: bool,
+    /// The run that is loaded, which that unload ends.
+    loaded: String,
     /// The replay that stands ([`token`]).
     shown: String,
     /// Something moves by itself, so the page reads again.
@@ -189,6 +193,8 @@ struct Drawn {
     unsent: Option<String>,
     act: &'static str,
     unloads: bool,
+    /// The run that is loaded, which that unload ends.
+    loaded: String,
     shown: String,
     polls: bool,
 }
@@ -368,6 +374,7 @@ impl Page {
                             conversation,
                             turn: turn.clone(),
                             unloads: press.unloads.is_some(),
+                            loaded: press.loaded.clone(),
                             on,
                         };
                         begin(admission, begins).await.map(|_| ())
@@ -399,7 +406,7 @@ impl Page {
         if self.seams.replays.loads(id) {
             return Ok(());
         }
-        let mut stands = self.stands(id);
+        let (mut stands, mut run) = (self.stands(id), self.asker.run_loaded(id));
         let unload = (stands != Named::None).then_some(("unload", NO_LOAD));
         let needs = [Some(("load", NO_LOAD)), unload];
         carried(store, &by, id, &needs).await?;
@@ -410,7 +417,7 @@ impl Page {
         // Its last word may be old, and no other replay is stopped for it.
         if stands != Named::None {
             hear(&self.asker, id).await?;
-            stands = self.stands(id);
+            (stands, run) = (self.stands(id), self.asker.run_loaded(id));
         }
         if token(&stands) != shown {
             return Err(other.to_owned());
@@ -426,7 +433,8 @@ impl Page {
         }
         let of = (ask.run.clone(), ask.turn.clone());
         let (replays, asker) = (&self.seams.replays, &self.asker);
-        let unloads = stands != Named::None;
+        // The run of the replay that was judged to be the one the page showed.
+        let unloads = (stands != Named::None).then_some(run);
         load_again(replays, asker, admission, by, id.clone(), unloads, of);
         Ok(())
     }
@@ -621,6 +629,11 @@ impl Page {
             (true, true) => UNLOAD_AND_PLAY_ON,
         };
         view.unloads = runs;
+        view.loaded = self
+            .asker
+            .run_loaded(id)
+            .filter(|_| runs)
+            .unwrap_or_default();
         // A start that stopped is told with its steps, and may be asked anew.
         let of_ask =
             |r: &&Report| r.run == *run && r.turn == *turn && r.on.is_some() == ask.on.is_some();
@@ -903,6 +916,7 @@ impl Now {
                 unsent: view.unsent,
                 act: view.act,
                 unloads: view.unloads,
+                loaded: view.loaded,
                 shown: view.shown,
                 polls: view.polls,
             },
@@ -935,6 +949,7 @@ impl View {
             unsent: None,
             act: "replay",
             unloads: false,
+            loaded: String::new(),
             shown: String::new(),
             polls: false,
             go: Go::Submit(REPLAY),
@@ -1076,8 +1091,8 @@ impl View {
             Go::Held { words, why } => format!("{words} {why}"),
         };
         let all = format!(
-            "{}{:?}{:?}{:?}{:?}{go}",
-            self.heading, self.said, self.steps, self.ended, self.beside
+            "{}{:?}{:?}{:?}{:?}{}{go}",
+            self.heading, self.said, self.steps, self.ended, self.beside, self.loaded
         );
         crate::link::admin_service::sha256_hex(all.as_bytes())[..16].to_owned()
     }

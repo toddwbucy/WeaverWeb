@@ -170,6 +170,7 @@ async fn the_top_row_holds_four_tabs_and_the_status_at_the_right() {
         detail: String::new(),
         first: None,
         options: Vec::new(),
+        run: None,
         source: "server",
         once: false,
     })
@@ -348,6 +349,7 @@ async fn a_retired_agent_is_in_no_working_list_and_one_line_opens_it() {
             detail: String::new(),
             first: None,
             options: Vec::new(),
+            run: None,
             source: "server",
             once: false,
         })

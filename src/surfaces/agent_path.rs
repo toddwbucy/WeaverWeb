@@ -772,6 +772,7 @@ fn path_refused(refusal: &PathRefusal) -> Response {
 }
 
 /// **Why `weaver-claude` did not open or close a folder.**
+#[derive(Debug)]
 enum NotSet {
     /// The account it would be opened to is one of the services' own.
     ServiceAccount,
@@ -956,7 +957,7 @@ enum Follows {
 /// hooks hold the agent, otherwise `hooks_close`. The caller holds the
 /// agent's reservation.
 async fn follow(store: &Store, client: &Client, agent: &AgentId) -> Follows {
-    let held = match store.agent_path(agent).await {
+    let held = match within(store.agent_path(agent)).await {
         // **A force-closed folder stays closed** (Spec 2.17): its version
         // holds the folder shut at its top, and what a switch asked of the
         // service only closed more, so nothing is asked.
@@ -972,7 +973,7 @@ async fn follow(store: &Store, client: &Client, agent: &AgentId) -> Follows {
     // the server itself** (Spec 2.17): a switch alone opens it. A close opens
     // nothing, so the column's folder is closed all the same.
     if held == Path::Hooks {
-        match store.force_close_unmarked(agent).await {
+        match within(store.force_close_unmarked(agent)).await {
             Ok(false) => {}
             Ok(true) => return Follows::Left,
             Err(e) => {
@@ -989,6 +990,26 @@ async fn follow(store: &Store, client: &Client, agent: &AgentId) -> Follows {
         }
     }
     match set_to(client, agent, held).await {
+        // **A retirement takes no reservation**, so it may have landed since
+        // the agent was last read: what was opened for an agent that stands no
+        // more, or is not known to, is closed again.
+        Ok(()) if held == Path::Hooks => match within(store.agent_stands(agent)).await {
+            Ok(true) => Follows::Set,
+            stands => {
+                if let Err(why) = set_to(client, agent, Path::Column).await {
+                    tracing::error!(
+                        "the folder of {} was opened and not closed again: {why:?}",
+                        agent.as_str()
+                    );
+                }
+                match stands {
+                    Ok(_) => Follows::Set,
+                    Err(e) => Follows::Later(format!(
+                        "the store did not say whether the agent still stands: {e:#}"
+                    )),
+                }
+            }
+        },
         Ok(()) => Follows::Set,
         Err(NotSet::ServiceAccount) => Follows::Refused(
             "the operator's account that weaver-claude's config names is one of the services' accounts"
@@ -1014,9 +1035,16 @@ const AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
 #[cfg(test)]
 const AGAIN: std::time::Duration = std::time::Duration::from_millis(50);
 
-/// How long the start waits for the store to say which folders it has to set,
-/// before it goes on and reads again.
+/// How long a read of the store may take here, at the start and while an
+/// agent's reservation is held, before this server goes on and reads again.
 const READ_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A read of the store, given up after [`READ_WITHIN`].
+async fn within<T>(read: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+    crate::deadline::before(read, tokio::time::Instant::now() + READ_WITHIN)
+        .await
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("the store did not answer in time")))
+}
 
 /// **Every folder that a switch may have left otherwise, set from the path
 /// the store holds as the server starts** (#511): a server or `weaver-claude`
@@ -1074,7 +1102,7 @@ async fn set_again(store: Store, client: Client, mut owed: Vec<AgentId>) {
 async fn set_from_its_path(store: &Store, client: &Client, agent: &AgentId) -> Option<String> {
     // **No folder of a retired agent is touched**: it may have been retired
     // while the service was away.
-    match store.agent_stands(agent).await {
+    match within(store.agent_stands(agent)).await {
         Ok(true) => {}
         Ok(false) => {
             unset().folders.remove(agent.as_str());
@@ -1088,7 +1116,7 @@ async fn set_from_its_path(store: &Store, client: &Client, agent: &AgentId) -> O
     }
     match follow(store, client, agent).await {
         Follows::Set => {
-            tracing::info!("the folder of {} is set from its path", agent.as_str());
+            tracing::info!("the folder of {} is settled", agent.as_str());
             None
         }
         Follows::Later(why) => Some(why),
@@ -1112,13 +1140,7 @@ async fn set_from_its_path(store: &Store, client: &Client, agent: &AgentId) -> O
 /// the page as not set yet; none where the store did not say, which the page
 /// is told.
 async fn owed(store: &Store) -> Option<Vec<AgentId>> {
-    let read = crate::deadline::before(
-        store.agents_switched(),
-        tokio::time::Instant::now() + READ_WITHIN,
-    )
-    .await
-    .unwrap_or_else(|_| Err(anyhow::anyhow!("the store did not answer in time")));
-    match read {
+    match within(store.agents_switched()).await {
         Ok(mut agents) => {
             let mut unset = unset();
             unset.unread = None;

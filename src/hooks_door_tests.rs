@@ -4032,6 +4032,94 @@ async fn a_folder_of_an_agent_retired_meanwhile_is_not_opened() {
     assert!(!opened(&rig));
 }
 
+/// **An agent retired between the last look at it and the opening of its
+/// folder has it closed again** (#511): the retirement lands while the path's
+/// read waits, so the folder is opened for an agent that stands no more.
+///
+/// Perturbation: ask no more after the opening, and the folder of a retired
+/// agent stays open to the operator's account.
+#[tokio::test]
+async fn a_folder_opened_as_its_agent_was_retired_is_closed_again() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    rig.cut_by_a_stop(HeldPath::Column).await;
+    let pool = rig.o.rig.store().pool.clone();
+    let mut beside = pool.begin().await.unwrap();
+    hold(&mut beside, "agent_path").await;
+    let setting = rig.starts(rig.client()).await;
+    waits(&pool, "agent_path").await;
+    sqlx::query(
+        "UPDATE agent SET gate_state = 'revoked', admin_state = 'revoked' WHERE agent_id = $1",
+    )
+    .bind(&rig.o.karl)
+    .execute(&pool)
+    .await
+    .unwrap();
+    beside.rollback().await.unwrap();
+    ends(setting).await;
+    assert!(!opened(&rig));
+}
+
+/// **A read that does not answer keeps no agent's reservation** (#511): each
+/// of the three reads before a folder is set is given up after its time, so a
+/// switch or a send of the agent takes its turn meanwhile, and the folder is
+/// asked again and set once the store answers.
+///
+/// Perturbation: wait for the reads however long they take, and the
+/// reservation is never let go.
+#[tokio::test]
+async fn a_read_that_does_not_answer_lets_the_agents_reservation_go() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    let pool = rig.o.rig.store().pool.clone();
+    for table in ["agent", "agent_path", "audit"] {
+        rig.cut_by_a_stop(HeldPath::Column).await;
+        let reserved = crate::surfaces::claude_code::reserved(&rig.o.karl);
+        let held = reserved.clone().lock_owned().await;
+        let setting = rig.starts(rig.client()).await;
+        let mut beside = pool.begin().await.unwrap();
+        hold(&mut beside, table).await;
+        drop(held);
+        waits(&pool, table).await;
+        let turn = tokio::time::timeout(std::time::Duration::from_secs(10), reserved.lock_owned());
+        drop(turn.await.expect(table));
+        assert!(!setting.is_finished(), "{table}: still asked for");
+        beside.rollback().await.unwrap();
+        ends(setting).await;
+        assert!(opened(&rig), "{table}");
+    }
+}
+
+/// Takes `table` so that not even a read of it gets by.
+async fn hold(beside: &mut sqlx::PgConnection, table: &str) {
+    let holds = format!("LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE");
+    sqlx::query(sqlx::AssertSqlSafe(holds))
+        .execute(beside)
+        .await
+        .unwrap();
+}
+
+/// Waits until a read of `table` waits for whoever holds it.
+async fn waits(pool: &sqlx::PgPool, table: &str) {
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    let waiting = "SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_database d \
+         ON d.oid = l.database WHERE d.datname = current_database() \
+         AND NOT l.granted AND l.relation = $1::regclass)";
+    while !sqlx::query_scalar::<_, bool>(waiting)
+        .bind(table)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    {
+        assert!(tokio::time::Instant::now() < until, "nothing read {table}");
+        tokio::time::sleep(AGAIN / 5).await;
+    }
+}
+
 /// **A switch that sets the folder settles what the start still owed it**
 /// (#511): the page says nothing more of it, and nothing more is asked.
 ///

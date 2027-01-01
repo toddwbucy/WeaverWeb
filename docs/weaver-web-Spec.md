@@ -11312,6 +11312,9 @@ most for it, so a replay that was begun on the appliance itself is found too.
   acts. A page that was drawn while the agent was down unloads nothing: its press is refused where
   the agent runs by then. The page says how long it may take and that the agent remembers nothing of
   it.
+- **An unload that is refused says what is asked next.** The page says that the agent's page asks
+  what to do only where the prompt of section 2.14 is raised. A save point that was taken and not
+  published ends the run and raises no question, and the page says so.
 - **No press stops a replay that its page did not show.** A replay is begun only where none stands,
   by the agent's own `show` just before the unload, and a load names the replay that its page
   showed, which the agent's `show` must name too. Any other press asks nothing more and the page is

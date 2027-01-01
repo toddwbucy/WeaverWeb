@@ -21,7 +21,7 @@ use super::unshown::plain;
 use crate::analysis::Failed;
 use crate::conversations::{self, Conversation};
 use crate::link::frames::{Plane, VerbFault, VerbOutcome};
-use crate::link::listener::{Act, Admission, Asker, Listener, VerbError};
+use crate::link::listener::{Act, Admission, Asker, Listener, VerbError, stopped_at_save_point};
 use crate::link::replay_crossing::ReplayAsk;
 use crate::replay_ask::{
     Again, Came, Named, Place, PlaysOn, Replays, Report, Sent, Stage, Stands, Step, Taken, Words,
@@ -545,25 +545,33 @@ async fn unload(
         Err(refused) => Err(refused),
     };
     let outcome = answer.map_err(|e| not_done("unload", &e))?;
-    let kind = outcome.answer.as_ref().and_then(|a| a.get("kind"));
-    match (outcome.exit_code, kind.and_then(|k| k.as_str())) {
-        (Some(0), _) => {}
-        (_, Some("save_point_not_taken")) => {
-            return Err("The agent's last save point could not be taken, so its unload stopped. The agent's page says how it stands and asks you what to do next.".to_owned());
-        }
-        (_, Some("activity_not_at_rest")) => {
-            return Err("An answer is being written, so the agent was not unloaded. Wait for its end, or stop it on Talk, and ask again.".to_owned());
-        }
-        _ => {
-            return Err(format!(
-                "The agent was not unloaded. It says: {}",
-                in_its_words(&outcome)
-            ));
-        }
+    if outcome.exit_code != Some(0) {
+        return Err(unload_refused(&outcome));
     }
     kept.or_else(|| asker.admit_ask(&by.person_id)).ok_or_else(|| {
         "The agent is unloaded, and this server takes no more asks at this moment. Ask again soon.".to_owned()
     })
+}
+
+/// **Why the person's `unload` did not go through.** The agent's page asks
+/// what to do next only where the prompt is raised, by the listener's own
+/// reading; a save point that did not publish ends the run and asks nothing.
+fn unload_refused(outcome: &VerbOutcome) -> String {
+    let of = |key: &str| {
+        let answer = outcome.answer.as_ref();
+        answer.and_then(|a| a.get(key)).and_then(|v| v.as_str())
+    };
+    if stopped_at_save_point("unload", outcome).is_some() {
+        return "The agent's last save point could not be taken, so its unload stopped. The agent's page says how it stands and asks you what to do next.".to_owned();
+    }
+    match (of("kind"), of("missed")) {
+        (Some("save_point_not_taken"), Some("published")) => "The agent's run has ended, but its last save point was not published. The agent's page says how it stands.".to_owned(),
+        (Some("activity_not_at_rest"), _) => "An answer is being written, so the agent was not unloaded. Wait for its end, or stop it on Talk, and ask again.".to_owned(),
+        _ => format!(
+            "The agent was not unloaded. It says: {}",
+            in_its_words(outcome)
+        ),
+    }
 }
 
 /// Why `verb` brought no answer.
@@ -748,6 +756,35 @@ mod tests {
             kind: kind.to_owned(),
             message: "its own words".to_owned(),
         }))
+    }
+
+    /// **A refused `unload` promises a question only where one is asked**: a
+    /// save point that missed a leg with the run at rest, or the agent's
+    /// files. One that did not publish says that the run has ended.
+    ///
+    /// Perturbation: say the question's sentence for every
+    /// `save_point_not_taken`.
+    #[test]
+    fn a_refused_unload_promises_the_question_only_where_it_is_asked() {
+        let said = |missed: serde_json::Value| {
+            let object = json!({"kind": "save_point_not_taken", "missed": missed});
+            unload_refused(&outcome(1, object).unwrap())
+        };
+        let files = json!({"files": {"word": "store_full"}});
+        for missed in [
+            json!("answer"),
+            json!("finished"),
+            json!("member_dead"),
+            files,
+        ] {
+            let said = said(missed);
+            assert!(said.ends_with("asks you what to do next."), "{said}");
+        }
+        let published = said(json!("published"));
+        assert!(published.contains("run has ended"), "{published}");
+        assert!(!published.contains("asks you"), "{published}");
+        let later = said(json!("a_later_leg"));
+        assert!(later.contains("It says: save_point_not_taken"), "{later}");
     }
 
     /// **Every answer has its own sentence**, what ran nothing goes once more,

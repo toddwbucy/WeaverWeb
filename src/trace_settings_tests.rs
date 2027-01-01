@@ -1339,6 +1339,30 @@ async fn a_drop_is_an_operators_through_the_catchs_writer() {
     assert_eq!((b2.own_dropped, b2.feed_bytes), (None, 3));
 }
 
+/// **A drop whose file cannot be looked at says so** (Spec 7.11): the feed's
+/// folder is away, the run is marked as dropped, and the file comes back with the
+/// folder.
+///
+/// Perturbation: in `catch::take_drop`, take a folder that is not there for a file
+/// that is gone.
+#[tokio::test]
+async fn a_drop_while_the_folder_is_away_says_that_its_file_may_stand() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let dir = crate::test_dir::tempdir().unwrap();
+    two_feeds(&o, dir.path()).await;
+    catch_on(&o, dir.path()).await;
+    let folder = dir.path().join(o.karl.as_str()).join(B1);
+    let away = folder.with_extension("away");
+    std::fs::rename(&folder, &away).unwrap();
+    let (status, _, body) = drop_post(&o, &o.bea_session, B1, "2").await;
+    std::fs::rename(&away, &folder).unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("could not be removed"), "{body}");
+    assert!(folder.join("run-2.ndjson").exists());
+}
+
 /// **A drop the writer has not taken within the page's wait is answered
 /// 202, and the writer takes it after** (Spec 7.11): the row is marked and
 /// the act's record closed `ok` by the writer, the page gone.

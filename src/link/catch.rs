@@ -2994,7 +2994,11 @@ async fn take_drop(
             }
             match sync_folder(&folder(dir, agent.id.as_str(), &feed_id)).await {
                 Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                // **A file is gone only where its folder stands**: with the trace
+                // store away it seems gone, and comes back with it.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => left.push(
+                    "the feed's folder is not there now, so the file may still stand where the trace store is".to_owned(),
+                ),
                 Err(e) => left.push(format!("syncing the feed's folder: {e}")),
             }
             let left = (!left.is_empty()).then(|| left.join("; "));

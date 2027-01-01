@@ -16,8 +16,7 @@ use super::analysis;
 use super::hugging_face::bytes;
 use super::reading::{Seams, fault, not_found, session_of, when};
 use crate::link::admin_service::sha256_hex;
-use crate::link::catch::pack_file;
-use crate::packing::{Asked, LOOSE_STAY, delete as delete_pack};
+use crate::packing::{self, Asked, LOOSE_STAY, delete as delete_pack};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::catch::{Looked, RunRow};
 use crate::store::identity::is_agent_id;
@@ -46,18 +45,19 @@ pub(super) struct Pane {
 
 /// **The files that stand of packs that were not made**, each said with the
 /// room that it takes and the reason of its row. One that cannot be looked at is
-/// said as such, and only one that is known to be gone is left out.
+/// said as such, and only one that is known to be gone is left out: one that is
+/// not in the packs' folder while that folder stands.
 async fn files_kept(store: &Store, id: &AgentId, dir: &Path) -> anyhow::Result<Vec<String>> {
     let mut kept = Vec::new();
     for row in store.packs_kept(id).await? {
-        let file = pack_file(dir, id.as_str(), &row.pack_id);
-        let takes = match tokio::fs::metadata(file).await {
-            Ok(file) => format!(
-                "its file {}.tar still takes {}",
-                row.pack_id,
-                bytes(file.len())
-            ),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+        let (dir, agent, pack) = (dir.to_owned(), id.clone(), row.pack_id.clone());
+        let looked =
+            tokio::task::spawn_blocking(move || packing::stands(&dir, agent.as_str(), &pack));
+        let takes = match looked.await? {
+            Ok(Some(length)) => {
+                format!("its file {}.tar still takes {}", row.pack_id, bytes(length))
+            }
+            Ok(None) => continue,
             Err(e) => {
                 tracing::error!(agent = %id.as_str(), pack = %row.pack_id, "the file of a pack that was not made could not be looked at: {e}");
                 format!(

@@ -14202,8 +14202,9 @@ the agent, audited as the other operator writes are:
   The store's page offers an `operator` holder the drop of each run kept that can be
   dropped, a plain form: a done drop answers 303 to that page, an older feeds' page it was
   asked from kept by the form's `before`, one the writer has not taken within 10 seconds
-  202, the writer taking it later, and a file the drop could not remove is said, the
-  server's next start removing it or cutting it. The same holds where a drop's commit
+  202, the writer taking it later, and a file the drop could not remove is said, also where
+  its folder is not there and it may come back with it, the server's next start removing it
+  or cutting it. The same holds where a drop's commit
   answer was lost and its outcome stays unknown: the row is read at the next start and
   acted on as it stands. **A dropped run's file is gone by its row**: the start's recovery
   reads no dropped run's file and says no loss for it, and removes one a drop left,
@@ -14693,7 +14694,8 @@ the loose files stand as before. **A renamed file goes only where each run's own
 same beside it.** Else it may be the one whole copy of a run, so it stays at its place, and the row
 says so. The agent's trace store page names each such file for as long as it stands, with the room
 that it takes and the row's reason. One that cannot be looked at is named as not checked, and only
-one that is known to be gone is left out. The job tries again a day later at the earliest. **Until
+one that is known to be gone is left out: one that is not in the packs' folder while that folder
+stands. The job tries again a day later at the earliest. **Until
 step 6 every reader reads the loose file, and after it the pack.** At no moment does a line stand in
 neither. Where the free space is under twice what the pack can need at most, nothing begins, and the
 page says so. From step 1 a drop of a run in the pack is refused: "this run is being packed".

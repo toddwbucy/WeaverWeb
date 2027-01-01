@@ -250,10 +250,11 @@ async fn a_deletion_waits_while_the_folder_is_away() {
 
 /// **The file of a pack that was not made is said for as long as it stands**
 /// (Spec 7.13), with the room that it takes, where no pack is listed too. Where
-/// it cannot be looked at, the page names it and says so.
+/// it cannot be looked at, or the trace store's folder is away, the page names it
+/// and says so.
 ///
-/// Perturbation: in `surfaces::packs::files_kept`, leave out each file whose
-/// look fails.
+/// Perturbations: in `surfaces::packs::files_kept`, leave out each file whose
+/// look fails; take one for gone whose folder is away.
 ///
 /// conforms: web-a-stop-while-a-pack-is-made-loses-no-line
 #[tokio::test]
@@ -276,13 +277,24 @@ async fn a_kept_file_of_a_pack_not_made_is_said() {
     let page = p.page(&p.o.bea_session).await;
     assert!(page.contains(&said), "{page}");
 
+    // The packs' folder is away, or the whole trace store's, and comes back.
+    let unchecked =
+        format!("whether its file {other}.tar still stands, and what it takes, could not");
+    for folder in [file.parent().unwrap(), &p.o.rig.trace_store()] {
+        let away = folder.with_extension("away");
+        std::fs::rename(folder, &away).unwrap();
+        let page = p.page(&p.o.bea_session).await;
+        std::fs::rename(&away, folder).unwrap();
+        assert!(page.contains(&unchecked) && page.contains(why), "{page}");
+    }
+    assert!(p.page(&p.o.bea_session).await.contains(&said));
+
     // Something that is no folder stands in the folder's place.
     let folder = file.parent().unwrap();
     std::fs::rename(folder, folder.with_extension("away")).unwrap();
     std::fs::write(folder, "").unwrap();
-    let said = format!("whether its file {other}.tar still stands, and what it takes, could not");
     let page = p.page(&p.o.bea_session).await;
-    assert!(page.contains(&said) && page.contains(why), "{page}");
+    assert!(page.contains(&unchecked) && page.contains(why), "{page}");
 }
 
 /// **A pack is deleted by an `operator` holder, in the admin writes' order, and

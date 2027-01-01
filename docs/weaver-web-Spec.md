@@ -17214,10 +17214,10 @@ deployment tuple at Confirm (section 6.2).
 
 **What crosses after the pairing**, on the operator's rulings of 2026-11-16 (setup
 pages) and their addendum. The survey the image ships runs locally, and `admin-con setup
-report` hands its report across the paired link (section 8.3). The operator's SSH public
-keys cross the paired link to the box, since the operator's SSH door takes them. The console holds the keys as a
-console setting, public halves and no secret, and the appliance's setup script fetches
-them with `admin-con setup describe` (sections 6.2 and 8.3). **The operator lays the
+report` hands its report across the paired link (section 8.3). No SSH key
+crosses since the Planner's brief of 2026-11-28, the appliance shipping with SSH off: the
+page that held the operator's public keys retired, and `setup describe` answers an empty
+list of them (sections 6.2 and 8.3). **The operator lays the
 disks before pairing, with the setup script's help**, on the operator's rulings of
 2026-11-23 and 2026-11-24. The appliance comes with no state disk and no models disk,
 "it just comes with itself" (the operator's words of 2026-11-24): the operator adds both
@@ -17244,7 +17244,8 @@ is not this disk's name, so nothing was changed."). It formats an empty disk aft
 same entry of its name. It refuses the state disk as the models disk, for every
 appliance ("That disk is already the state disk."), and, as built that day, a state disk
 under 10 GiB, which the operator's ruling of 2026-11-16 as amended on 2026-12-12 makes a warning (WeaverAgent's walk, its P2b). After
-pairing it reads `setup describe` for the agent's name and the SSH keys, and nothing in
+pairing it reads `setup describe` for the agent's name and the SSH keys, of which the
+answer holds none since 2026-11-28 (section 8.3), and nothing in
 the drive setup reads `replacement`. It does not refuse to erase a disk whose filesystem
 it cannot read, where it names no agent and the erase still takes the word erase and the
 disk's name, and it does not check after pairing that a kept state disk's folder is the
@@ -17257,8 +17258,8 @@ whole reach is its two connectors.
 
 **The setup connection's two asks are this document's election of 2026-11-17** (section
 8.3): `setup describe` answers the agent, whether its pairing was a replacement, its
-models, the models drive's need, the SSH
-public keys and, once Confirm stands, the members the agent is laid from, and `setup
+models, the models drive's need, an always
+empty list of SSH keys and, once Confirm stands, the members the agent is laid from, and `setup
 report` carries the survey's report. Both are built, `link::box_commands` on the box
 and the listener's setup admission over `store::setup_ask`. As built, the link carries frames
 of one line bounded at 4 MiB (`link::frames::LINE_BOUND`), and no frame names a pull of
@@ -19637,15 +19638,17 @@ a `web-` assertion beside `weaver-admin`'s.
 - **What crosses the link for the setup, opened 2026-11-16** (section 8.2), narrowed
   2026-11-17 by sections 8.2 and 8.3 and 2026-11-18 by section 8.3. The code crosses in
   no frame, the pairing's first frame and its answer are section 8.2's, the survey's
-  report, the SSH public keys and the model's size cross as the setup connection's
-  `describe` and `report`, and the picks' files cross as its `pull`, with its frame and
-  bounds (section 8.3). Open: the appliance's and WeaverAgent's side of the pull, the
-  three asks section 8.3 names (`toddwbucy/WeaverTools#39`, `toddwbucy/WeaverAgent#615`
+  report and the model's size cross as the setup connection's
+  `describe` and `report`, no SSH key crossing since 2026-11-28 (section 6.2), and the
+  picks' files cross as its `pull`, with its frame and bounds (section 8.3). Open: the
+  appliance's and WeaverAgent's side of the pull, the three asks section 8.3 names
+  (`toddwbucy/WeaverTools#39`, `toddwbucy/WeaverAgent#615`
   and `toddwbucy/WeaverAgent#616`). Settled by those asks.
 - **Where the console holds the operator's SSH public key, closed 2026-11-16 by section
   6.2**, opened the same day (section 8.2): a console setting, one or more keys, an
-  admin's write, which the setup script fetches after pairing with `admin-con setup
-  describe` (section 8.3).
+  admin's write, which the setup script fetched after pairing with `admin-con setup
+  describe`. The page that held them retired on 2026-11-28, and the answer's list of keys
+  is always empty since (sections 6.2 and 8.3).
 - **The state drive's size, closed 2026-11-17 by section 6.2**, opened 2026-11-16
   (section 8.3). The operator's rulings of 2026-11-16 (setup pages) state every size in
   the flow in one unit, GiB, require the state mount at a minimum of 10 GiB, and have

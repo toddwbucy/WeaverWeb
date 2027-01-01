@@ -180,7 +180,7 @@ agent in a way that blocks many.
 
 | stage | what it holds | backing |
 | --- | --- | --- |
-| 1 Declare | the Pair step, the stage's first page (the operator's ruling of 2026-11-25: "A. Eight stages stay. New agent is the first page of stage 1."), a page of its own where the agent is named (the operator's rulings of 2026-11-23: "Pairing is its own page", and "the agent is named at pairing"), holding what an agent needs, the steps at the appliance and one form, with no click before them (the operator's rulings of 2026-11-25), and the box's side of the setup (the operator's rulings of 2026-11-16, setup pages, and their addendum, of 2026-11-23 and of 2026-11-25): the operator adds a state disk and a models disk at least 10 GB larger than the model; the operator connects to the appliance over SSH as its starting user, changes its first password at the first login, and runs the appliance's setup script by one command, which walks the operator through finishing setup, the disks and the cards included, asks this server's management address and the appliance's name, and ends in pairing; the appliance dials this server over TLS, is listed as awaiting final initialization, and shows a short one-time code and this server's fingerprint; on that page the operator compares the fingerprint, chooses the appliance, names the agent and enters the code; the connectors send the public halves of keys made in the box, this server signs them, and mutual TLS comes up; the survey's report crosses over TLS; once the name returns, the setup script lays the agent's own account and its folder of per-agent files (the operator's words of 2026-11-25 and the ruling of 2026-11-26), and this server asks nothing for it. The pairing is the connectors' and serves a host too. Weaver Web lists and formats no disk. Then the declaration (the operator's rulings of 2026-11-16, setup pages, and their addendum, and of 2026-11-23): the model and at most one adapter, the placement, and the confirmed deployment tuple with the model's check. Since 2026-12-31 the Workbench's steps are the one way through it, the Adapter page and a setup's Pair page beside them, and the older pages are gone (Spec 6.2 and 6.6); the loop page, "a text editor on the wire file, plus reload" (the operator's words of 2026-11-25), keeps the agent's loop in this server, versioned, with no default loop held here (the operator's ruling of 2026-12-08; `weaver-web-Spec` section 6.3) | partly: the Workbench makes an agent, from Pair to Talk (Spec 6.6), each part live or held (Spec 6.2); the declaration screen of 2026-11-11 retired on 2026-11-28 (Spec 6.1); the board went on 2026-12-30, and a loop is saved in versions, installed on the appliance and reloaded (Spec 6.3); the prompt tuple panel is not built |
+| 1 Declare | the Pair step, the stage's first page (the operator's ruling of 2026-11-25: "A. Eight stages stay. New agent is the first page of stage 1."), a page of its own where the agent is named (the operator's rulings of 2026-11-23: "Pairing is its own page", and "the agent is named at pairing"), holding what an agent needs, the steps at the appliance and one form, with no click before them (the operator's rulings of 2026-11-25), and the box's side of the setup (the operator's rulings of 2026-11-16, setup pages, and their addendum, of 2026-11-23 and of 2026-11-25): the operator adds a state disk and a models disk at least 10 GB larger than the model; the operator signs in at the appliance's own console as its starting user, since the appliance ships with SSH off (the brief of 2026-11-28), changes its first password at the first login, and runs the appliance's setup script by one command, which walks the operator through finishing setup, the disks and the cards included, asks this server's management address and the appliance's name, and ends in pairing; the appliance dials this server over TLS, is listed as awaiting final initialization, and shows a short one-time code and this server's fingerprint; on that page the operator compares the fingerprint, chooses the appliance, names the agent and enters the code; the connectors send the public halves of keys made in the box, this server signs them, and mutual TLS comes up; the survey's report crosses over TLS; once the name returns, the setup script lays the agent's own account and its folder of per-agent files (the operator's words of 2026-11-25 and the ruling of 2026-11-26), and this server asks nothing for it. The pairing is the connectors' and serves a host too. Weaver Web lists and formats no disk. Then the declaration (the operator's rulings of 2026-11-16, setup pages, and their addendum, and of 2026-11-23): the model and at most one adapter, the placement, and the confirmed deployment tuple with the model's check. Since 2026-12-31 the Workbench's steps are the one way through it, the Adapter page and a setup's Pair page beside them, and the older pages are gone (Spec 6.2 and 6.6); the loop page, "a text editor on the wire file, plus reload" (the operator's words of 2026-11-25), keeps the agent's loop in this server, versioned, with no default loop held here (the operator's ruling of 2026-12-08; `weaver-web-Spec` section 6.3) | partly: the Workbench makes an agent, from Pair to Talk (Spec 6.6), each part live or held (Spec 6.2); the declaration screen of 2026-11-11 retired on 2026-11-28 (Spec 6.1); the board went on 2026-12-30, and a loop is saved in versions, installed on the appliance and reloaded (Spec 6.3); the prompt tuple panel is not built |
 | 2 Provision | After pairing, the box pulls the model from this server's cache over TLS. Laying the disks is the operator's with the appliance's script, and a host's own script is later. A host install points at a state directory and a models directory and attaches and formats nothing. Every root act runs on the box at a screen the operator is sitting at, and this server's reach is the two connectors from pairing onward (section 10). Then `validate`, which reads the installed declaration. Registration and its one-time config handover stand as built | partly: the register page, the one-time config handover, the model's copy and the tuple's writing at Confirm, the model's check and `validate` are built; a host's setup is not |
 | 3 Run | load, serve turns through the gate, unload | built; `load` is offered as every verb is, where the person's grants and the connection's ceiling carry it, and the Workbench validates, loads and talks (Spec 6.6) |
 | 4 Observe | availability, alerts, the live trace | built |
@@ -248,14 +248,14 @@ Workbench's step stands in its place.
   hypervisor goes; states what an agent needs, VMs only at this stage, the two disks
   the operator adds with the 10 GB margin as guidance, and a note on GB10 Spark-class
   devices, offering no host install (the operator's rulings of 2026-11-23, 2026-11-24
-  and 2026-11-25); and says what to do at the appliance: connect over SSH as the appliance's
-  starting user, change its first password at the first login, and run the setup script
-  by one command, with no auto-run at the first login (the operator's rulings of
-  2026-11-25), give it Weaver Web's
+  and 2026-11-25); and says what to do at the appliance: sign in at its own console as its
+  starting user, since it ships with SSH off (the brief of 2026-11-28), change its first
+  password at the first login, and run the setup script by one command, with no auto-run
+  at the first login (the operator's rulings of 2026-11-25), give it Weaver Web's
   address on the management plane, shown on the page, and name the appliance, after
   which it dials this server. The page lists the appliances awaiting final
   initialization, each by the name typed in its setup script. The operator compares the
-  fingerprint the SSH session shows with this server's own, in four rows of four groups
+  fingerprint the appliance's console shows with this server's own, in four rows of four groups
   (the operator's ruling of 2026-11-24), chooses the appliance, names the agent, the one
   place an agent is named because the appliance names its directories and admin entry
   after it, enters the short one-time code (section 10.1), and finalizes the pairing in
@@ -1033,7 +1033,8 @@ this crate designs around the gap until it closes.
 - **The appliance's setup script**, unfiled on 2026-11-16, on `toddwbucy/WeaverTools`
   and `toddwbucy/WeaverAgent`, on the operator's rulings of 2026-11-16 (setup pages) and
   their addendum and the operator's rulings of 2026-11-23: the script the operator runs
-  by one command over SSH as the appliance's starting user, with no auto-run at the first
+  by one command at the appliance's own console as its starting user, since the appliance
+  ships with SSH off (the brief of 2026-11-28), with no auto-run at the first
   login (the operator's rulings of 2026-11-25), run with root's authority, which walks the operator through finishing setup, the disks included, asks the
   console's address and port, starts the connectors' pairing and shows the short
   one-time code and the console's fingerprint, ending in pairing. The
@@ -1043,8 +1044,7 @@ this crate designs around the gap until it closes.
   `weaver-web-Spec` section 8.2). Beside it,
   the survey the image ships, run locally, with its report sent over TLS, the connectors
   started on every boot, and the box's two asks of the console over TLS, the chosen
-  model's size and the model pulled from the cache, and the box taking the operator's
-  SSH public key the console sends down the paired link (sections 10.1 and 10.4). The
+  model's size and the model pulled from the cache (sections 10.1 and 10.4). The
   pairing itself is the connectors', this crate's (section 10.1). The console answers
   each over the link, and none has its other side as of 2026-11-16.
 - **The models mount's name**, unfiled on 2026-11-16, on `toddwbucy/WeaverAgent` and
@@ -1195,8 +1195,9 @@ this crate designs around the gap until it closes.
   operator's first SSH. The operator's rulings of 2026-11-16 (setup pages) and their
   addendum move the pairing to a short one-time code the box shows beside the
   fingerprint of the certificate it met, which the operator compares with the console's
-  own before entering the code, so the enrollment's trust does not rest on the SSH
-  session the operator runs the script in, and Weaver Web itself uses no SSH. Whether
+  own before entering the code, so the enrollment's trust does not rest on the
+  session the operator runs the script in, which since the brief of 2026-11-28 is at the
+  appliance's own console, and Weaver Web itself uses no SSH. Whether
   that closes the cell is the operator's to say, then one first pairing of the sealed
   image through the pages shows it.
 - **The console as the model store.** The model count or fleet size at which its cache
@@ -1286,9 +1287,10 @@ address it dials from.
 **The box shows a short one-time code with the console's fingerprint, and the operator
 enters the code in the console**, on the operator's rulings of 2026-11-16 (setup pages)
 and their addendum, which supersede the pairing line the operator ran in the appliance over SSH.
-The operator connects to the appliance over SSH as its starting user, a normal user with
-sudo and not root, changes its first password at the first login, and runs the
-appliance's setup script by one command, with no auto-run at the first login (the
+The operator signs in at the appliance's own console as its starting user, a normal user with
+sudo and not root, since the appliance ships with SSH off (the brief of 2026-11-28, revising
+the SSH session of the rulings of 2026-11-25), changes its first password at the first login,
+and runs the appliance's setup script by one command, with no auto-run at the first login (the
 operator's rulings of 2026-11-25, superseding the console prompt of the rulings of
 2026-11-23), and the script asks for the console's address and port. The box dials the console over TLS
 and shows the code and the fingerprint of the certificate it met. In the console, New
@@ -1335,15 +1337,15 @@ alone, and a host's own script is later, and named as later. A host install poin
 directory and a models directory and attaches and formats nothing (section 10.4). On a
 virtual machine the first setup cannot forgo the hypervisor, in the operator's words of
 2026-11-16, where the operator attaches the drives. The survey the image ships runs
-locally, and its report crosses to the console over TLS. **The operator runs the setup over
-SSH, and the console never uses SSH.** The operator's SSH door is the operator's
-administrative way into the machine, separate from Weaver Web, which reaches the box
-through its two connectors alone. **The appliance's starting user is a normal user with
-sudo, not root, whose first password is changed at the first login, and the operator's
-SSH public key reaches the box through the console over TLS after pairing**, on the
+locally, and its report crosses to the console over TLS. **The operator runs the setup at
+the appliance's own console, and Weaver Web never uses SSH.** The operator's SSH door is
+the operator's administrative way into the machine, separate from Weaver Web, which reaches
+the box through its two connectors alone. **The appliance's starting user is a normal user with
+sudo, not root, whose first password is changed at the first login**, on the
 operator's rulings of 2026-11-25 and the addendum to the operator's rulings of
-2026-11-16 (setup pages). So the console holds the operator's SSH public keys, public halves and no
-secret, as a console setting, the setup script fetches them over the paired link, and the operator's SSH door takes them (`weaver-web-Spec` section 6.2).
+2026-11-16 (setup pages). **No SSH key goes down** since the brief of 2026-11-28: the
+appliance ships with SSH off, the page that held the operator's SSH public keys retired,
+and the setup script is given none (`weaver-web-Spec` sections 6.2 and 8.3).
 
 **Trust on first use was a hazard to enrollment** while pairing ran over the operator's
 first SSH, which trusts the host key it meets, so a wrong machine at the given address
@@ -1478,7 +1480,8 @@ console attaches and mounts nothing.** On a virtual machine the operator attache
 disks in the hypervisor and lays them before pairing, a state disk and a models disk at
 least 10 GB larger than the model, each mounted at the place the setup script sets, its
 default preset, with the appliance's setup script, which the operator runs by one command
-over SSH and which walks the operator through it, on the operator's rulings of 2026-11-23
+at the appliance's own console and which walks the operator through it, on the
+operator's rulings of 2026-11-23
 and 2026-11-25, which take
 up those of 2026-11-16 (setup pages) and supersede the ruling of 2026-11-15 that the
 operator mounts them over SSH. Weaver Web lists and formats no disk, and tells the appliance nothing about its disks:

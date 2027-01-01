@@ -523,7 +523,7 @@ async fn a_turn_still_waiting_at_shutdown_is_answered_not_started() {
     let waits = person.person_id.clone();
     let listener = lab.listener.clone();
     let asked = id.clone();
-    let running = tokio::spawn(async move { turn(&listener, &asked, "hold:3000").await });
+    let running = tokio::spawn(async move { turn(&listener, &asked, "hold:4000").await });
     let until = tokio::time::Instant::now() + SOON;
     while gate.now() == 0 {
         assert!(
@@ -536,7 +536,12 @@ async fn a_turn_still_waiting_at_shutdown_is_answered_not_started() {
     let asked = id.clone();
     let queued = tokio::spawn(async move { turn_by(&listener, &person, &asked, "never").await });
     sent(&lab.listener, &waits, &id, Plane::Gate).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // It waits at gate-con once a later turn is answered: gate-con takes its
+    // frames in their order, and answers one past the gate's bound as it takes
+    // it.
+    let too_long = "x".repeat(LINE_BOUND);
+    let later = turn(&lab.listener, &id, &too_long).await;
+    assert_eq!(fault_kind(later), "line_too_long");
     let _ = con.stop.send(true);
 
     match queued.await.unwrap() {
@@ -544,7 +549,7 @@ async fn a_turn_still_waiting_at_shutdown_is_answered_not_started() {
         other => panic!("expected not_started, got {other:?}"),
     }
     let close = running.await.unwrap().unwrap();
-    assert_eq!(close.text.as_deref(), Some("hold:3000"));
+    assert_eq!(close.text.as_deref(), Some("hold:4000"));
     assert!(
         !gate
             .seen

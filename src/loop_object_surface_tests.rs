@@ -162,8 +162,6 @@ async fn post(app: &axum::Router, o: &Operated, path: &str, body: String) -> (St
 /// with `legs` in the form's spelling, saved as ada.
 pub(crate) async fn step_drawn(o: &Operated, name: &str, legs: &str) {
     use crate::store::loop_object::Card;
-    use crate::store::loop_sketch::SketchSaved;
-    use crate::store::loop_text::Saved;
     let mut text = "symbol process\nfrom gate\nto decoder\n".to_owned();
     for leg in legs.lines() {
         let members: Vec<&str> = leg.split(" | ").collect();
@@ -171,30 +169,13 @@ pub(crate) async fn step_drawn(o: &Operated, name: &str, legs: &str) {
     }
     let card = Card::parse(&text).expect("the step's card");
     let karl: AgentId = o.karl.parse().unwrap();
-    let (_, _, saved) =
-        crate::store::test_rows::draw(o.rig.store(), &o.ada, &karl, 0, name, &card).await;
-    assert!(
-        matches!(saved, SketchSaved::Saved(Saved::Done { .. })),
-        "{saved:?}"
-    );
+    crate::store::test_rows::draw(o.rig.store(), &o.ada, &karl, name, &card).await;
 }
 
-/// **A step removed** as the surface removes it, as ada.
+/// **A step removed**, its act by ada.
 pub(crate) async fn step_removed(o: &Operated, name: &str) {
-    use crate::store::loop_diagram::{Acted, Kind};
-    let s = o.rig.store();
     let karl: AgentId = o.karl.parse().unwrap();
-    let removal = s.mint_key("br").await.unwrap();
-    let first = s
-        .removal_first(&o.ada, &removal, Kind::Step, name)
-        .await
-        .unwrap();
-    let session = crate::store::test_rows::session_of(s, &o.ada).await;
-    let acted = s
-        .remove(session, &o.ada, &karl, &removal, Kind::Step, name, &first)
-        .await
-        .unwrap();
-    assert!(matches!(acted, Acted::Done), "{acted:?}");
+    crate::store::test_rows::removal(o.rig.store(), &o.ada, &karl, "removed", "step", name).await;
 }
 
 fn objects(o: &Operated) -> String {

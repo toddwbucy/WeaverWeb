@@ -224,6 +224,7 @@ async fn rig() -> Option<Rig> {
         absolute: Duration::from_secs(12 * 3600),
         write_bound: Duration::from_secs(60),
         standing: None,
+        steps: Default::default(),
     };
     let surface = gate::guard(
         crate::surfaces::script_policy(routes(Seams {

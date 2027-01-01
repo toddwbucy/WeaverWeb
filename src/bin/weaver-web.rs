@@ -693,6 +693,15 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
             instrument
         }
     };
+    // **Each agent's folder set from the path the store holds** (Spec 2.17,
+    // #511), since a stop in the middle of a switch leaves it otherwise. What
+    // cannot be set is said on the page and asked again, and never keeps the
+    // server from starting.
+    if let Some((claude, wire_test)) = cfg.drafts_sockets()? {
+        use weaver_web::surfaces::agent_path;
+        let client = weaver_web::claude::client::Client::new(claude, wire_test);
+        drop(agent_path::folders_at_start(store.clone(), client).await);
+    }
     // **The hooks' door** (Spec 2.17): where the config names its socket, one
     // AF_UNIX socket in a folder of the server's own account alone, its
     // listener a task of its own that ends with the server. The services'
@@ -733,6 +742,7 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
     use weaver_web::surfaces::program_door;
     let programs = program_door::Door::new(link.clone(), cfg.trace_store.clone());
     tokio::spawn(program_door::tell_lost(store.clone(), programs.clone()));
+    let steps = policy.steps.clone();
     let app = program_door::beside(
         program_door::routes(programs).with_state(store.clone()),
         weaver_web::surfaces::gate::guard(instrument, policy),
@@ -749,11 +759,27 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
         Some((tls, _)) => {
             tracing::info!("listening on {} with TLS", cfg.listen);
             let listener = weaver_web::listen::TlsListener::new(listener, tls)?;
-            weaver_web::listen::serve_then_stop(listener, app, shutdown_signal(), link, bound).await
+            weaver_web::listen::serve_then_stop(
+                listener,
+                app,
+                shutdown_signal(),
+                link,
+                steps,
+                bound,
+            )
+            .await
         }
         None => {
             tracing::info!("listening on {}", cfg.listen);
-            weaver_web::listen::serve_then_stop(listener, app, shutdown_signal(), link, bound).await
+            weaver_web::listen::serve_then_stop(
+                listener,
+                app,
+                shutdown_signal(),
+                link,
+                steps,
+                bound,
+            )
+            .await
         }
     }
 }

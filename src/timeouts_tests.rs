@@ -140,6 +140,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/listen.rs", "bounded", Socket),
     ("src/listen.rs", "serve_then_stop", Join), // the link's stop after the pages', the error said past it
     ("src/listen.rs", "serve_until_stopped", Join), // the stop's wait on the connections' tasks, abandoned past it, the warning counting them
+    ("src/listen.rs", "serve_until_stopped", Join), // the stop's wait on the writes' tasks, left running past it, the warning counting them
     ("src/passkeys.rs", "from_config", NotTokio),   // the ceremony's lifetime
     ("src/surfaces/alerts.rs", "choose", Join),     // the decision, 202 pending
     ("src/surfaces/analysis_play_on.rs", "kept", Join), // the listing of the save points, whose placing runs on

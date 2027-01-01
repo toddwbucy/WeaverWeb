@@ -68,6 +68,49 @@ pub struct Policy {
     /// drives the path with no cookie in process and no other test is
     /// served under it.
     pub standing: Option<std::sync::Arc<Standing>>,
+    /// The writes under way, which the server's stop waits for.
+    pub steps: Steps,
+}
+
+/// **The writes that run in a task of their own** (Spec 2.13, #162), counted
+/// so that the server's stop can wait for one whose request has gone. Every
+/// clone counts the same writes.
+#[derive(Debug, Clone, Default)]
+pub struct Steps(std::sync::Arc<tokio::sync::watch::Sender<usize>>);
+
+impl Steps {
+    /// Run `step` in a task of its own, counted from now until it ends.
+    pub(crate) fn spawn<F>(&self, step: F) -> tokio::task::JoinHandle<F::Output>
+    where
+        F: std::future::Future<Output: Send + 'static> + Send + 'static,
+    {
+        struct Counted(Steps);
+        impl Drop for Counted {
+            fn drop(&mut self) {
+                self.0.0.send_modify(|under_way| *under_way -= 1);
+            }
+        }
+        self.0.send_modify(|under_way| *under_way += 1);
+        let counted = Counted(self.clone());
+        tokio::spawn(async move {
+            let _counted = counted;
+            step.await
+        })
+    }
+
+    pub fn under_way(&self) -> usize {
+        *self.0.borrow()
+    }
+
+    /// Wait until none is under way.
+    pub async fn ended(&self) {
+        // The sender lives in `self`, so the wait never fails.
+        let _ = self
+            .0
+            .subscribe()
+            .wait_for(|under_way| *under_way == 0)
+            .await;
+    }
 }
 
 impl Policy {
@@ -78,6 +121,7 @@ impl Policy {
             absolute: Duration::from_secs(cfg.session_absolute_secs),
             write_bound: Duration::from_secs(cfg.silence_bound_secs),
             standing: Standing::from_config(cfg).map(std::sync::Arc::new),
+            steps: Steps::default(),
         }
     }
 }
@@ -625,7 +669,7 @@ pub async fn open(
     passkey_id: &str,
     first: &str,
 ) -> anyhow::Result<Option<String>> {
-    let mut tx = store.pool.begin().await?;
+    let mut tx = store.begin().await?;
     let standing: Option<i32> = sqlx::query_scalar(
         "SELECT 1 FROM person p JOIN passkey k ON k.person_id = p.person_id \
          WHERE p.person_id = $1 AND p.enabled AND k.passkey_id = $2 \
@@ -670,7 +714,7 @@ pub async fn open_by_sign_in_token(
     person_id: &str,
     first: &str,
 ) -> anyhow::Result<Option<String>> {
-    let mut tx = store.pool.begin().await?;
+    let mut tx = store.begin().await?;
     let enabled: Option<i32> =
         sqlx::query_scalar("SELECT 1 FROM person WHERE person_id = $1 AND enabled FOR SHARE")
             .bind(person_id)

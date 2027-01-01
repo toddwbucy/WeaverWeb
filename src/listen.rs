@@ -630,6 +630,7 @@ pub async fn serve_then_stop<L>(
     app: axum::Router,
     signal: impl std::future::Future<Output = ()> + Send + 'static,
     link: crate::link::listener::Listener,
+    steps: crate::surfaces::gate::Steps,
     bound: std::time::Duration,
 ) -> anyhow::Result<()>
 where
@@ -638,7 +639,7 @@ where
 {
     let windows = link.windows().clone();
     let served = tokio::select! {
-        served = serve_until_stopped(listener, app, signal, windows, bound) => served,
+        served = serve_until_stopped(listener, app, signal, windows, steps, bound) => served,
         why = link.halted() => anyhow::bail!("the listener halted: {why}"),
     };
     if tokio::time::timeout(LINK_STOP_BOUND, link.stop())
@@ -663,12 +664,14 @@ where
 /// connection still open at the bound is not closed here: the stop stops
 /// waiting for it, its task is abandoned, and it ends with the runtime
 /// (`run_bounded`). The answer is how many were abandoned, 0 where the
-/// graceful stop finished inside the bound.
+/// graceful stop finished inside the bound. The writes of `steps` are waited
+/// for inside the same bound.
 pub async fn serve_until_stopped<L>(
     listener: L,
     app: axum::Router,
     signal: impl std::future::Future<Output = ()> + Send + 'static,
     windows: crate::traceview::TraceViews,
+    steps: crate::surfaces::gate::Steps,
     bound: std::time::Duration,
 ) -> std::io::Result<usize>
 where
@@ -693,13 +696,27 @@ where
         })
         .into_future();
     tokio::pin!(graceful);
-    tokio::select! {
-        served = &mut graceful => return served.map(|()| 0),
-        _ = heard.wait_for(|heard| *heard) => {}
+    let mut served = tokio::select! {
+        served = &mut graceful => Some(served),
+        _ = heard.wait_for(|heard| *heard) => None,
+    };
+    let end = tokio::time::Instant::now() + bound;
+    if served.is_none() {
+        served = tokio::time::timeout_at(end, graceful).await.ok();
     }
-    match tokio::time::timeout(bound, graceful).await {
-        Ok(served) => served.map(|()| 0),
-        Err(_) => {
+    // **A write whose request has gone** (#162) runs in a task of its own
+    // that no connection waits for, so the stop waits for it here, within
+    // the same bound.
+    if tokio::time::timeout_at(end, steps.ended()).await.is_err() {
+        tracing::warn!(
+            "the stop's bound of {}s passed with {} writes under way: the stop no longer waits for them, and whether they land is not known",
+            bound.as_secs(),
+            steps.under_way()
+        );
+    }
+    match served {
+        Some(served) => served.map(|()| 0),
+        None => {
             let abandoned = open.load(std::sync::atomic::Ordering::SeqCst);
             tracing::warn!(
                 "the stop's bound of {}s passed with {abandoned} connections still open: the stop no longer waits for them, and they end with the runtime",

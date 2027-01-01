@@ -684,6 +684,155 @@ async fn a_named_restore_reaches_admin_con_and_its_record_names_the_save_point()
     );
 }
 
+/// **One companion table closed to writes** by `lock`, until the returned
+/// transaction ends: an insert into it waits, and reads of it go on. Of
+/// this module's tables only the listener's own asks write, and one lab runs
+/// at a time, so no other test waits on it.
+async fn writes_held(lab: &Lab, lock: &'static str) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut held = lab.store.pool.begin().await.unwrap();
+    sqlx::query(lock).execute(&mut *held).await.unwrap();
+    held
+}
+
+/// Wait until a write of `table` stands at its lock, not granted: the ask
+/// has reached the record beside its first.
+async fn write_waits(lab: &Lab, table: &str) {
+    let until = tokio::time::Instant::now() + SOON;
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database \
+             WHERE d.datname = current_database() AND l.locktype = 'relation' \
+             AND l.relation = $1::text::regclass AND NOT l.granted",
+        )
+        .bind(table)
+        .fetch_one(&lab.store.pool)
+        .await
+        .unwrap();
+        if waiting > 0 {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < until,
+            "no write of {table} ever waited for the lock"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// **A seed's record stands before its frame reaches admin-con** (Spec 7.5,
+/// 2.13): while the write of the record beside the first is held at its
+/// table's lock, no frame reaches admin-con; once it is let go the seed
+/// arrives, and the record stands as the frame is received, before any
+/// answer.
+///
+/// Perturbation: send the frame before the record beside the first is
+/// written, or write that record without waiting for it, and the seed
+/// arrives while the write is held.
+#[tokio::test]
+async fn a_seeds_record_stands_before_its_frame_reaches_admin_con() {
+    let Some(lab) = Lab::open().await else { return };
+    let ada = lab.register("ada").await;
+    let mut fake = admitted(&lab, &ada, &FIFTEEN, true).await;
+    let person = person_as(&lab.store, &ada.id, Some("operator")).await;
+    let install = PromptInstall::new("You are careful.\n").unwrap();
+    let (sha, size) = (install.sha256().to_owned(), install.size());
+    let held = writes_held(
+        &lab,
+        "LOCK TABLE prompt_install IN SHARE ROW EXCLUSIVE MODE",
+    )
+    .await;
+    let asked = {
+        let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
+        tokio::spawn(async move {
+            listener
+                .install_prompt_for_person(&person, &agent, install)
+                .await
+        })
+    };
+    write_waits(&lab, "prompt_install").await;
+    nothing_sent(&mut fake).await;
+    held.rollback().await.unwrap();
+
+    let id = next_id(&mut fake, "install").await;
+    let rows = lab.store.prompt_installs(&ada.id).await.unwrap();
+    assert_eq!(rows.len(), 1, "the record stands at the frame: {rows:?}");
+    assert_eq!(rows[0].sha256, sha);
+    assert_eq!(rows[0].person_id, person.person_id);
+    let recorded = records(&lab, &ada.id).await;
+    assert_eq!(rows[0].first_record, firsts(&recorded)[0].audit_id);
+
+    fake.send(FromClient::Verb {
+        id,
+        outcome: Some(ran(
+            &ada.name,
+            "seed",
+            0,
+            json!({"kind": "prompt_seeded", "sha256": sha, "bytes": size, "save_point": SAVE_POINT}),
+        )),
+        error: None,
+    })
+    .await;
+    tokio::time::timeout(SOON, asked)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}
+
+/// **A named restore's record stands before its frame reaches admin-con**
+/// (Spec 7.5, 2.13): while the write of the record beside the first is held
+/// at its table's lock, no frame reaches admin-con; once it is let go the
+/// restore arrives, and the record stands as the frame is received, before
+/// any answer.
+///
+/// Perturbation: send the frame before the record beside the first is
+/// written, or write that record without waiting for it, and the restore
+/// arrives while the write is held.
+#[tokio::test]
+async fn a_named_restores_record_stands_before_its_frame_reaches_admin_con() {
+    let Some(lab) = Lab::open().await else { return };
+    let ada = lab.register("ada").await;
+    let mut fake = admitted(&lab, &ada, &FIFTEEN, true).await;
+    let person = person_as(&lab.store, &ada.id, Some("operator")).await;
+    let held = writes_held(&lab, "LOCK TABLE restore_named IN SHARE ROW EXCLUSIVE MODE").await;
+    let asked = {
+        let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
+        tokio::spawn(async move {
+            listener
+                .restore_named_for_person(&person, &agent, SaveName::new(SAVE_POINT).unwrap())
+                .await
+        })
+    };
+    write_waits(&lab, "restore_named").await;
+    nothing_sent(&mut fake).await;
+    held.rollback().await.unwrap();
+
+    let id = next_id(&mut fake, "restore").await;
+    let rows = lab.store.restores_named(&ada.id).await.unwrap();
+    assert_eq!(rows.len(), 1, "the record stands at the frame: {rows:?}");
+    assert_eq!(rows[0].save_point, SAVE_POINT);
+    assert_eq!(rows[0].person_id, person.person_id);
+    let recorded = records(&lab, &ada.id).await;
+    assert_eq!(rows[0].first_record, firsts(&recorded)[0].audit_id);
+
+    fake.send(FromClient::Verb {
+        id,
+        outcome: Some(ran(
+            &ada.name,
+            "restore",
+            0,
+            json!({"kind": "restore_named", "save_point": DIGEST, "name": SAVE_POINT}),
+        )),
+        error: None,
+    })
+    .await;
+    tokio::time::timeout(SOON, asked)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}
+
 /// **An answer outside the contract or what was sent is refused at the
 /// door** (Spec 7.5): a `prompt_seeded` naming another digest, a kept
 /// prompt whose bytes are not the digest it names, a listing whose ordinals

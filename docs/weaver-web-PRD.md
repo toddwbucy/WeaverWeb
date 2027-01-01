@@ -213,18 +213,18 @@ the detail surface Experiments opens into.
 
 **One visual language and one layout grammar**, for every later surface: agents, state,
 analysis, chat, hardware. Every surface is composed from panes in a grid, never from
-detached windows. A pane's header carries its stage mark, its title, a backing badge
-(built, partly, unbuilt) and its source line; its footer says how it stays current or
-what it waits on. A mark is a word in a pill and never a bare color: absence (`absent`,
-`not served`, `no state`, `none`), status (`connected`, `in transition`, `revoked`, each
-beside its dot and word), backing, and the hatched discontinuity row in a stream. A
-verb that does not apply is disabled with its reason, never hidden. Every pane is marked
-with its stage and whether it has backing today, so a drawing is never mistaken for a
-surface. **On the setup pages every pane also carries its status**, healthy states
-included, on the operator's rulings of 2026-11-16 (setup pages), since a sign that
-things are good is as wanted as a sign that something broke. The served pages are
-composed in this grammar, and the stylesheet they load is the design system's own (Spec
-section 6).
+detached windows. A page names its stage once (the operator's design of 2026-11-29), and
+a pane's header carries its title, a backing badge (built, partly, unbuilt) and its
+source line; its footer says how it stays current or what it waits on. A mark is a word
+in a pill and never a bare color: absence (`absent`, `not served`, `no state`, `none`),
+status (`connected`, `in transition`, `revoked`, each beside its dot and word), backing,
+and the hatched discontinuity row in a stream. A verb that does not apply is disabled
+with its reason, never hidden. Every pane is marked with whether it has backing today,
+so a drawing is never mistaken for a surface. **On the setup pages every pane also
+carries its status**, healthy states included, on the operator's rulings of 2026-11-16
+(setup pages), since a sign that things are good is as wanted as a sign that something
+broke. The served pages are composed in this grammar, and the stylesheet they load is
+the design system's own (Spec section 6).
 
 **Declare is a start page, the setup pages and the build page**, on the operator's
 rulings of 2026-11-16 (setup pages) and their addendum, which replace the two screens of

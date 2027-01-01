@@ -72,9 +72,9 @@ pub const SERVICES_UNKNOWN: &str = "Weaver Web has not yet read both services' a
 /// **What a switch cut at its bound while it waited for the agent's
 /// reservation is told** (the Planner's review of #509): the true cause,
 /// another act holding the agent, and never the store's.
-pub const RESERVATION_HELD: &str = "Another act on this agent held it past the switch's bound: a hooks act, a column run, or another switch. Nothing was switched; try again once it ends.";
+pub const RESERVATION_HELD: &str = "Another act on this agent held it past the switch's bound: a hooks act, a column run, another switch, or this server setting the folder from its path. Nothing was switched; try again once it ends.";
 /// What a force-close cut waiting for the reservation is told.
-pub const FORCE_RESERVATION_HELD: &str = "Another act on this agent held it past the force-close's bound: a hooks act, a column run, or a switch. Nothing was closed; try again once it ends.";
+pub const FORCE_RESERVATION_HELD: &str = "Another act on this agent held it past the force-close's bound: a hooks act, a column run, a switch, or this server setting the folder from its path. Nothing was closed; try again once it ends.";
 /// What a switch to the path that holds is told.
 pub const UNCHANGED: &str = "That path holds the agent already. Nothing was switched.";
 
@@ -284,7 +284,7 @@ where
     let policy = seams.policy.clone();
     let (after_store, after_client, after_agent) = (store, client, agent);
     let step = step(kept);
-    let task = tokio::spawn(async move {
+    let task = seams.policy.steps.spawn(async move {
         let answer = step_four(&policy, step).await;
         let (guard, acted, closing, waiting, first) = {
             let mut s = switching.lock().unwrap_or_else(|e| e.into_inner());
@@ -418,8 +418,12 @@ async fn switched(
         // From here the service may have acted, until the write's outcome
         // is handled: a step cut in between is reconciled by its caller.
         acted(true);
-        if let Err(answer) = asked(&client, &agent, path).await {
-            reconcile(&store, &client, &agent).await;
+        if let Err((answer, touched)) = asked(&client, &agent, path).await {
+            // **A folder that nothing was done to is as it was**, so there is
+            // nothing to set back and nothing to say of it (#511).
+            if touched {
+                reconcile(&store, &client, &agent).await;
+            }
             acted(false);
             failed(store, first).await;
             return answer;
@@ -707,40 +711,31 @@ async fn force_asked(client: &Client, agent: &AgentId) -> Result<String, Unmade>
 
 /// **The folder set from the path the store holds** (the Planner's round 1
 /// on #507), after a switch the service acted on and the row or a later
-/// check refused: `hooks_open` where the hooks hold the agent, otherwise
-/// `hooks_close`, never the opposite of what was asked, which a version
-/// written in between would make wrong; a force-closed version asks
-/// nothing, its folder staying closed. A path that cannot be read, or a
-/// service that refuses, is logged at error and the folder left as it is;
-/// the next switch sets it again.
+/// check refused: never the opposite of what was asked, which a version
+/// written in between would make wrong. Where it cannot be set the folder is
+/// left as it is, which the log and the page say (#511), and is asked again
+/// until it is set where asking again may set it.
 async fn reconcile(store: &Store, client: &Client, agent: &AgentId) {
-    let held = match store.agent_path(agent).await {
-        // **A force-closed folder stays closed** (Spec 2.17): its version
-        // holds the folder shut at its top, and what a refused switch
-        // asked of the service only closed more, so nothing is asked.
-        Ok(held) if held.closed.is_some() => {
-            tracing::warn!(
-                "the folder of {} stays force-closed after a refused switch",
-                agent.as_str()
-            );
-            return;
+    const TRIED: &str = "Weaver Web could not set this folder back after a switch that was refused";
+    match follow(store, client, agent).await {
+        Follows::Set => {}
+        Follows::Later(why) => {
+            not_set(agent, format!("{TRIED}: {why}. {ASKS_AGAIN} {MAY_DIFFER}"));
+            if unset().asked.insert(agent.as_str().to_owned()) {
+                tokio::spawn(set_again(
+                    store.clone(),
+                    client.clone(),
+                    vec![agent.clone()],
+                ));
+            }
         }
-        Ok(held) => held.path,
-        Err(e) => {
-            tracing::error!(
-                "the path of {} was not read to set its folder after a refused switch: {e:#}",
-                agent.as_str()
+        Follows::Refused(why) => {
+            not_set(
+                agent,
+                format!("{TRIED}: {why}. {A_SWITCH_SETS} {MAY_DIFFER}"),
             );
-            return;
         }
-    };
-    if let Err(answer) = asked(client, agent, held).await {
-        tracing::error!(
-            "the folder of {} was not set to its path {} after a refused switch: {}",
-            agent.as_str(),
-            held.word(),
-            answer.status()
-        );
+        Follows::Left => not_set(agent, LEFT_CLOSED.to_owned()),
     }
 }
 
@@ -776,26 +771,54 @@ fn path_refused(refusal: &PathRefusal) -> Response {
     }
 }
 
-/// **`weaver-claude` asked to open or close the agent's folder**, or the
-/// answer that it would not: `busy`, `planted` and `not_configured` with
-/// the service's own sentence (409), anything else 503.
-async fn asked(client: &Client, agent: &AgentId, path: Path) -> Result<(), Response> {
-    let agent = agent.as_str().to_owned();
+/// **Why `weaver-claude` did not open or close a folder.**
+#[derive(Debug)]
+enum NotSet {
+    /// The account it would be opened to is one of the services' own.
+    ServiceAccount,
+    Refused {
+        word: String,
+        message: String,
+    },
+    OtherKind,
+    Unanswered(crate::claude::client::Unanswered),
+}
+
+impl NotSet {
+    /// **Whether the folder may have been changed all the same.** The service
+    /// refuses these words before it touches an access list, and an ask whose
+    /// line never went out is never acted on.
+    fn touched(&self) -> bool {
+        match self {
+            NotSet::Refused { word, .. } => !matches!(
+                word.as_str(),
+                "busy" | "planted" | "not_configured" | "superseded"
+            ),
+            NotSet::Unanswered(unanswered) => unanswered.sent(),
+            NotSet::ServiceAccount | NotSet::OtherKind => true,
+        }
+    }
+}
+
+/// **`weaver-claude` asked to open or close the agent's folder.** A folder
+/// set as asked is no more one that this server could not set.
+async fn set_to(client: &Client, agent: &AgentId, path: Path) -> Result<(), NotSet> {
+    let named = agent.as_str().to_owned();
     let ask = match path {
         Path::Hooks => Ask::HooksOpen {
-            agent,
+            agent: named,
             services: crate::claude::client::service_uids()
                 .every
                 .into_iter()
                 .collect(),
         },
-        Path::Column => Ask::HooksClose { agent },
+        Path::Column => Ask::HooksClose { agent: named },
     };
     match client.ask(&ConsoleAsk::Claude(ask)).await {
         // **A close is never refused for the account it closed** (the
         // Planner's round 1 on #507): taking an account off the folder
         // widens nothing, so only an open is checked.
-        Ok(Answer::HooksFolder { .. }) if path == Path::Column => Ok(()),
+        Ok(Answer::HooksFolder { .. }) if path == Path::Column => {}
         Ok(Answer::HooksFolder { uid, .. }) => {
             // **The operator's account is never a service's** (the
             // Planner's answer of 2026-12-23): `weaver-claude` refuses uid 0,
@@ -804,55 +827,362 @@ async fn asked(client: &Client, agent: &AgentId, path: Path) -> Result<(), Respo
             // opened to against both services' uids, read at its own dial.
             let services = crate::claude::client::service_uids();
             if services.every.contains(&uid) {
-                return Err((StatusCode::CONFLICT, SERVICE_ACCOUNT).into_response());
+                return Err(NotSet::ServiceAccount);
             }
-            Ok(())
         }
         Ok(Answer::Refused { word, .. }) if word == "service_account" => {
-            Err((StatusCode::CONFLICT, SERVICE_ACCOUNT).into_response())
+            return Err(NotSet::ServiceAccount);
         }
+        Ok(Answer::Refused { word, message }) => return Err(NotSet::Refused { word, message }),
+        Ok(_) => return Err(NotSet::OtherKind),
+        Err(unanswered) => return Err(NotSet::Unanswered(unanswered)),
+    }
+    unset().folders.insert(agent.as_str().to_owned(), None);
+    Ok(())
+}
+
+/// **A switch's ask of the folder**, or the answer that it would not:
+/// `busy`, `planted` and `not_configured` with the service's own sentence
+/// (409), anything else 503. With it, whether the folder may have been
+/// changed all the same.
+async fn asked(client: &Client, agent: &AgentId, path: Path) -> Result<(), (Response, bool)> {
+    let Err(why) = set_to(client, agent, path).await else {
+        return Ok(());
+    };
+    let touched = why.touched();
+    let unavailable = |said: String| (StatusCode::SERVICE_UNAVAILABLE, said).into_response();
+    let answer = match why {
+        NotSet::ServiceAccount => (StatusCode::CONFLICT, SERVICE_ACCOUNT).into_response(),
         // **What the session left is said with its remedy** (the Planner's
         // review of #507): a folder past the check's bounds, or holding a
         // link, stays with the hooks until the operator's account clears it.
-        Ok(Answer::Refused { word, message })
+        NotSet::Refused { word, message }
             if matches!(word.as_str(), "unreadable" | "not_a_file") =>
         {
-            Err((
+            (
                 StatusCode::CONFLICT,
                 format!(
                     "weaver-claude refused the switch ({word}): {message}. Nothing was switched. Remove what the session left in the agent's folder with the operator's account, then switch again; meanwhile an admin may force-close the folder, the agent's Claude Code session ended first."
                 ),
             )
-                .into_response())
+                .into_response()
         }
-        Ok(Answer::Refused { word, message })
+        NotSet::Refused { word, message }
             if matches!(word.as_str(), "busy" | "planted" | "not_configured") =>
         {
-            Err((
+            (
                 StatusCode::CONFLICT,
                 format!(
                     "weaver-claude refused the switch ({word}): {message}. Nothing was switched."
                 ),
             )
-                .into_response())
+                .into_response()
         }
-        Ok(Answer::Refused { word, .. }) => Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("weaver-claude refused the switch ({word}). Nothing was switched."),
-        )
-            .into_response()),
-        Ok(_) => Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            "weaver-claude answered the switch with another kind of answer. Nothing was switched.",
-        )
-            .into_response()),
-        Err(unanswered) => Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!(
-                "weaver-claude did not answer the switch ({unanswered}). Nothing was switched."
-            ),
-        )
-            .into_response()),
+        NotSet::Refused { word, .. } => unavailable(format!(
+            "weaver-claude refused the switch ({word}). Nothing was switched."
+        )),
+        NotSet::OtherKind => unavailable(
+            "weaver-claude answered the switch with another kind of answer. Nothing was switched."
+                .to_owned(),
+        ),
+        NotSet::Unanswered(unanswered) => unavailable(format!(
+            "weaver-claude did not answer the switch ({unanswered}). Nothing was switched."
+        )),
+    };
+    Err((answer, touched))
+}
+
+/// **The folders that this server could not set from their paths**, each
+/// with why, for the page to say: a path holds from the moment its row
+/// stands, and the folder follows only once `weaver-claude` has set it.
+#[derive(Default)]
+struct Unset {
+    /// Why the start could not read which folders it has to set.
+    unread: Option<String>,
+    /// Each agent's own, by its identity; `None` where this server has set it
+    /// since it started.
+    folders: std::collections::BTreeMap<String, Option<String>>,
+    /// The agents whose folder a task asks again for.
+    asked: std::collections::BTreeSet<String>,
+}
+
+#[cfg(not(test))]
+static UNSET: std::sync::Mutex<Unset> = std::sync::Mutex::new(Unset {
+    unread: None,
+    folders: std::collections::BTreeMap::new(),
+    asked: std::collections::BTreeSet::new(),
+});
+
+// A test's own, its thread's alone: no other test's page says it.
+#[cfg(test)]
+thread_local! {
+    static UNSET: &'static std::sync::Mutex<Unset> = Box::leak(Box::default());
+}
+
+fn unset() -> std::sync::MutexGuard<'static, Unset> {
+    #[cfg(not(test))]
+    let unset = &UNSET;
+    #[cfg(test)]
+    let unset = UNSET.with(|unset| *unset);
+    unset.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What the page says of an agent's folder that was not set from its path.
+fn unset_said(agent: &AgentId) -> Option<String> {
+    let unset = unset();
+    match unset.folders.get(agent.as_str()) {
+        Some(said) => said.clone(),
+        None => unset.unread.clone(),
+    }
+}
+
+const MAY_DIFFER: &str = "Until then the folder may be open or closed to the operator's account otherwise than this path says.";
+const LEFT_CLOSED: &str = "An admin's force-close came after this path and ended with no mark, so Weaver Web has left the folder as it is. A switch sets it.";
+const ASKS_AGAIN: &str = "It asks again every few seconds.";
+const A_SWITCH_SETS: &str = "A switch sets it, and so does the next start.";
+
+/// **How setting a folder from the path the store holds came out.**
+enum Follows {
+    Set,
+    /// Not set for now: asking again may set it.
+    Later(String),
+    /// Refused for what stands in the folder or the config: a person puts
+    /// that right and switches, or the next start asks again.
+    Refused(String),
+    /// Left as it is on purpose, as [`LEFT_CLOSED`] says.
+    Left,
+}
+
+/// **The folder set from the path the store holds**: `hooks_open` where the
+/// hooks hold the agent, otherwise `hooks_close`. The caller holds the
+/// agent's reservation.
+async fn follow(store: &Store, client: &Client, agent: &AgentId) -> Follows {
+    let held = match within(store.agent_path(agent)).await {
+        // **A force-closed folder stays closed** (Spec 2.17): its version
+        // holds the folder shut at its top, and what a switch asked of the
+        // service only closed more, so nothing is asked.
+        Ok(held) if held.closed.is_some() => {
+            tracing::warn!("the folder of {} stays force-closed", agent.as_str());
+            unset().folders.insert(agent.as_str().to_owned(), None);
+            return Follows::Set;
+        }
+        Ok(held) => held.path,
+        Err(e) => return Follows::Later(format!("its path was not read from the store: {e:#}")),
+    };
+    // **What a force-close that ended with no mark closed is never opened by
+    // the server itself** (Spec 2.17): a switch alone opens it. A close opens
+    // nothing, so the column's folder is closed all the same.
+    if held == Path::Hooks {
+        match within(store.force_close_unmarked(agent)).await {
+            Ok(false) => {}
+            Ok(true) => return Follows::Left,
+            Err(e) => {
+                return Follows::Later(format!(
+                    "the store did not say whether it was force-closed: {e:#}"
+                ));
+            }
+        }
+    }
+    if held == Path::Hooks && !crate::claude::client::service_uids().known() {
+        client.probe().await;
+        if !crate::claude::client::service_uids().known() {
+            return Follows::Later("the accounts of the drafts services are not known yet".into());
+        }
+    }
+    match set_to(client, agent, held).await {
+        // **A retirement takes no reservation**, so it may have landed since
+        // the agent was last read: what was opened for an agent that stands no
+        // more, or is not known to, is closed again.
+        Ok(()) if held == Path::Hooks => match within(store.agent_stands(agent)).await {
+            Ok(true) => Follows::Set,
+            stands => {
+                if let Err(why) = set_to(client, agent, Path::Column).await {
+                    tracing::error!(
+                        "the folder of {} was opened and not closed again: {why:?}",
+                        agent.as_str()
+                    );
+                }
+                match stands {
+                    Ok(_) => Follows::Set,
+                    Err(e) => Follows::Later(format!(
+                        "the store did not say whether the agent still stands: {e:#}"
+                    )),
+                }
+            }
+        },
+        Ok(()) => Follows::Set,
+        Err(NotSet::ServiceAccount) => Follows::Refused(
+            "the operator's account that weaver-claude's config names is one of the services' accounts"
+                .into(),
+        ),
+        Err(NotSet::Refused { word, message }) if word == "busy" => Follows::Later(message),
+        Err(NotSet::Refused { word, message }) => {
+            Follows::Refused(format!("weaver-claude refused it ({word}): {message}"))
+        }
+        Err(NotSet::OtherKind) => {
+            Follows::Refused("weaver-claude answered with another kind of answer".into())
+        }
+        Err(NotSet::Unanswered(why)) => {
+            Follows::Later(format!("weaver-claude did not answer: {why}"))
+        }
+    }
+}
+
+/// How long this server waits before it asks again for a folder it could not
+/// set, as the hooks' door waits before it dials again.
+#[cfg(not(test))]
+const AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
+#[cfg(test)]
+const AGAIN: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// How long a read of the store may take here, at the start and while an
+/// agent's reservation is held, before this server goes on and reads again.
+const READ_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A read of the store, given up after [`READ_WITHIN`].
+async fn within<T>(read: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+    crate::deadline::before(read, tokio::time::Instant::now() + READ_WITHIN)
+        .await
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("the store did not answer in time")))
+}
+
+/// **Every folder that a switch may have left otherwise, set from the path
+/// the store holds as the server starts** (#511): a server or `weaver-claude`
+/// that stopped between the folder's change and the path's write left the
+/// folder otherwise than the store says. Each is named to the page as not
+/// set before this answers, so no page says more than is known, and a task
+/// then sets them one after another, asking again for each that could not be
+/// set for now. Nothing here keeps the server from starting.
+pub async fn folders_at_start(store: Store, client: Client) -> tokio::task::JoinHandle<()> {
+    *unset() = Unset::default();
+    let mut owed = owed(&store).await;
+    tokio::spawn(async move {
+        while owed.is_none() {
+            tokio::time::sleep(AGAIN).await;
+            owed = self::owed(&store).await;
+        }
+        set_again(store, client, owed.unwrap_or_default()).await;
+    })
+}
+
+/// **Each of `owed` set from its path, and asked again until it is set** or
+/// is refused for what a person puts right.
+async fn set_again(store: Store, client: Client, mut owed: Vec<AgentId>) {
+    while !owed.is_empty() {
+        let mut later = Vec::new();
+        for agent in owed {
+            // Held as a switch holds it, so no switch and no send stands
+            // between the path's read and the folder's change.
+            let _held = super::claude_code::reserved(agent.as_str())
+                .lock_owned()
+                .await;
+            // **A switch that set the folder meanwhile settled it.**
+            let set = matches!(unset().folders.get(agent.as_str()), Some(None));
+            if !set && let Some(why) = set_from_its_path(&store, &client, &agent).await {
+                not_set(
+                    &agent,
+                    format!(
+                        "Weaver Web could not set this folder from its path yet: {why}. {ASKS_AGAIN} {MAY_DIFFER}"
+                    ),
+                );
+                later.push(agent);
+            } else {
+                unset().asked.remove(agent.as_str());
+            }
+        }
+        owed = later;
+        if !owed.is_empty() {
+            tokio::time::sleep(AGAIN).await;
+        }
+    }
+}
+
+/// One folder set from its path, or said on the page as left as it is; or why
+/// it was not set for now.
+async fn set_from_its_path(store: &Store, client: &Client, agent: &AgentId) -> Option<String> {
+    // **No folder of a retired agent is touched**: it may have been retired
+    // while the service was away.
+    match within(store.agent_stands(agent)).await {
+        Ok(true) => {}
+        Ok(false) => {
+            unset().folders.remove(agent.as_str());
+            return None;
+        }
+        Err(e) => {
+            return Some(format!(
+                "the store did not say whether the agent stands: {e:#}"
+            ));
+        }
+    }
+    match follow(store, client, agent).await {
+        Follows::Set => {
+            tracing::info!("the folder of {} is settled", agent.as_str());
+            None
+        }
+        Follows::Later(why) => Some(why),
+        Follows::Refused(why) => {
+            not_set(
+                agent,
+                format!(
+                    "Weaver Web could not set this folder from its path: {why}. {A_SWITCH_SETS} {MAY_DIFFER}"
+                ),
+            );
+            None
+        }
+        Follows::Left => {
+            not_set(agent, LEFT_CLOSED.to_owned());
+            None
+        }
+    }
+}
+
+/// The agents whose folder a switch may have left otherwise, each named to
+/// the page as not set yet; none where the store did not say, which the page
+/// is told.
+async fn owed(store: &Store) -> Option<Vec<AgentId>> {
+    match within(store.agents_switched()).await {
+        Ok(mut agents) => {
+            let mut unset = unset();
+            unset.unread = None;
+            // One that a switch has set since the start is set.
+            agents.retain(|agent| !matches!(unset.folders.get(agent.as_str()), Some(None)));
+            for agent in &agents {
+                unset.asked.insert(agent.as_str().to_owned());
+                unset
+                    .folders
+                    .entry(agent.as_str().to_owned())
+                    .or_insert_with(|| {
+                        Some(format!(
+                            "Weaver Web has started and has not set this folder yet. {MAY_DIFFER}"
+                        ))
+                    });
+            }
+            Some(agents)
+        }
+        Err(e) => {
+            let said = format!(
+                "Weaver Web has started and has not read yet which folders it has to set. {MAY_DIFFER}"
+            );
+            if unset().unread.replace(said).is_none() {
+                tracing::error!("the folders to set at the start were not read: {e:#}");
+            }
+            None
+        }
+    }
+}
+
+/// An agent's folder told to the page as not set, and to the log where that
+/// is news.
+fn not_set(agent: &AgentId, said: String) {
+    let mut unset = unset();
+    let said = Some(said);
+    if unset.folders.get(agent.as_str()) != Some(&said) {
+        tracing::error!(
+            "the folder of {}: {}",
+            agent.as_str(),
+            said.as_deref().unwrap_or_default()
+        );
+        unset.folders.insert(agent.as_str().to_owned(), said);
     }
 }
 
@@ -869,6 +1199,9 @@ pub struct PathRow {
     pub closed: Option<String>,
     /// Whether the force-close is offered: under `hooks`, not closed.
     pub force: bool,
+    /// **Why this server could not set the folder from the path** (#511),
+    /// none where it did, or where the folder is force-closed.
+    pub unset: Option<String>,
 }
 
 /// **Every standing agent's row**, by box and name.
@@ -889,6 +1222,11 @@ pub(super) async fn rows(store: &Store) -> anyhow::Result<Vec<PathRow>> {
             },
             version: held.version,
             force: held.path == Path::Hooks && held.closed.is_none(),
+            unset: held
+                .closed
+                .is_none()
+                .then(|| unset_said(&agent.agent_id))
+                .flatten(),
             closed: held.closed.map(|c| c.reason),
         });
     }

@@ -42,6 +42,9 @@ pub(crate) struct Rig {
     /// The Analysis tab's seams, the page's own.
     pub(crate) analysis: crate::surfaces::analysis::Seams,
     pub(crate) app: axum::Router,
+    /// The writes under way on the pages of this rig, which a stop waits
+    /// for; the persons' and the sign-in's pages count theirs apart.
+    pub(crate) steps: gate::Steps,
 }
 
 /// The reading surface's re-check interval in these tests: short, so a
@@ -157,6 +160,7 @@ async fn rig_on(handover: Handover, silence: Duration, two_doors: bool) -> Optio
         absolute: Duration::from_secs(12 * 3600),
         write_bound: Duration::from_secs(60),
         standing: None,
+        steps: Default::default(),
     };
     // **The Analysis tab**, on the rig's trace store and the program that
     // the suite is told of.
@@ -260,6 +264,7 @@ async fn rig_on(handover: Handover, silence: Duration, two_doors: bool) -> Optio
         handover,
         analysis: marking,
         app,
+        steps: policy.steps,
     })
 }
 
@@ -303,6 +308,7 @@ impl Rig {
                 absolute: Duration::from_secs(12 * 3600),
                 write_bound: Duration::from_secs(60),
                 standing: None,
+                steps: Default::default(),
             },
             windows: self.listener.windows().clone(),
             recheck: TEST_RECHECK,
@@ -330,6 +336,7 @@ impl Rig {
             absolute: Duration::from_secs(12 * 3600),
             write_bound: Duration::from_secs(60),
             standing: None,
+            steps: Default::default(),
         };
         let reading = {
             let marking = analysis_seams(policy.clone(), &cfg);
@@ -373,6 +380,7 @@ impl Rig {
             absolute: Duration::from_secs(12 * 3600),
             write_bound: Duration::from_secs(60),
             standing: None,
+            steps: Default::default(),
         };
         let reading = {
             let marking = analysis_seams(policy.clone(), &cfg);

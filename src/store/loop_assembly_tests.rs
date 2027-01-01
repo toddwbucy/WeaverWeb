@@ -104,7 +104,7 @@ pub(crate) async fn object(
     let c = card(ask);
     // **Its step drawn first** (the board as the business process, child
     // 5): code needs a drawn step, so the object is drawn and coded.
-    crate::store::test_rows::draw(s, person, agent, 0, name, &c).await;
+    crate::store::test_rows::draw(s, person, agent, name, &c).await;
     let python = format!("def {name}(board, text):\n    board.{ask}([])\n");
     let test = format!("import {name}\n");
     let new = NewObject {

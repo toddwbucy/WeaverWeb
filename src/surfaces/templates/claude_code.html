@@ -63,6 +63,10 @@
         {%- if let Some(reason) = row.closed %}
         <span class="status fail">force-closed ({{ reason }}): needs the operator</span>
         <span class="note read">{{ closed_said }}</span>
+        {%- endif %}
+        {%- if let Some(why) = row.unset %}
+        <span class="status fail">not known whether the folder is as this path says</span>
+        <span class="note read">{{ why }}</span>
         {%- endif %}</td>
       <td>
         <form method="post" action="/admin/claude-code/path/switch">

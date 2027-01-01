@@ -122,7 +122,7 @@ and sit under `system/`, laid out as the artifact keeps them:
 | `system/tokens.css` | the tokens the grammar draws as CSS custom properties, the file `components/bundle.css` imports: the four `@font-face` rules, the dark and light color blocks as `tokens.json` holds them, the role aliases, and the type, spacing, radius and size tokens |
 | `system/palettes.md` | the palette of 2026-12-04, every role's values and every measured contrast pair |
 | `system/stages.md` | the eight stages pane by pane, each with its backing on 2026-11-07 |
-| `system/declare.md` | Declare's two screens (rulings of 2026-11-11): the declaration screen's rules, and what the board will be |
+| `system/declare.md` | Declare, the Workbench's steps from Pair to Build: what each step asks and the rules they share |
 | `system/components/` | the pane grammar's stylesheet (`bundle.css`, served with `tokens.css` as `assets/surfaces/instrument.css`) and one preview with guidelines per piece: Cover, Masthead, StageRail, Marks, Controls, Pane, Workspace, ObservePane, Board (gone from the pages since 2026-12-30), LoopPage. A preview opened from the tree draws in the system's fallback faces, since the fonts are served at `/assets/fonts/` |
 
 The working copies are two private artifacts, shared from their own pages:

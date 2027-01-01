@@ -94,8 +94,8 @@ async fn a_step_with_no_code_reaches_the_note() {
     let karl: AgentId = o.karl.parse().unwrap();
     let said = whole(&s, &karl).await;
     assert!(said.contains(&format!("{NO_STEPS}\n")), "{said}");
-    draw(&s, &o.bea, &karl, 0, "check_room", &card("none")).await;
-    draw(&s, &o.bea, &karl, 1, "check_room", &card("the turn's text")).await;
+    draw(&s, &o.bea, &karl, "check_room", &card("none")).await;
+    draw(&s, &o.bea, &karl, "check_room", &card("the turn's text")).await;
     let said = whole(&s, &karl).await;
     assert!(said.contains("Its objects: none yet.\n"), "{said}");
     assert!(
@@ -135,7 +135,7 @@ async fn a_step_that_became_an_object_is_said_once() {
     };
     let s = o.rig.store().clone();
     let karl: AgentId = o.karl.parse().unwrap();
-    draw(&s, &o.bea, &karl, 0, "put_turn", &card("none")).await;
+    draw(&s, &o.bea, &karl, "put_turn", &card("none")).await;
     let said = whole(&s, &karl).await;
     assert!(said.contains(&steps_said(1)), "{said}");
     object(&s, &o.bea, &karl, "put_turn").await;
@@ -170,7 +170,7 @@ async fn the_bound_holds_with_objects_and_steps() {
     let karl: AgentId = o.karl.parse().unwrap();
     object(&s, &o.bea, &karl, "put_turn").await;
     for name in ["check_room", "keep_state", "read_state"] {
-        draw(&s, &o.bea, &karl, 0, name, &card("none")).await;
+        draw(&s, &o.bea, &karl, name, &card("none")).await;
     }
     let full = whole(&s, &karl).await;
     assert!(full.ends_with("Selected: nothing.\n"), "{full}");
@@ -214,20 +214,15 @@ async fn a_steps_empty_ends_are_said_as_its_wires_give_them() {
     };
     let s = o.rig.store().clone();
     let karl: AgentId = o.karl.parse().unwrap();
-    draw(&s, &o.bea, &karl, 0, "check_room", &bare(Symbol::Decision)).await;
-    draw(&s, &o.bea, &karl, 0, "keep_state", &card("none")).await;
+    draw(&s, &o.bea, &karl, "check_room", &bare(Symbol::Decision)).await;
+    draw(&s, &o.bea, &karl, "keep_state", &card("none")).await;
     for (from, to, label) in [
         ("state", "check_room", None),
         ("turn-in", "check_room", None),
         ("check_room", "keep_state", Some("yes")),
         ("check_room", "turn-ends", Some("no")),
     ] {
-        let (_, acted) = wire(&s, &o.bea, &karl, from, to, label).await;
-        assert_eq!(
-            acted,
-            crate::store::loop_diagram::Acted::Done,
-            "{from} to {to}"
-        );
+        wire(&s, &o.bea, &karl, from, to, label).await;
     }
     let said = whole(&s, &karl).await;
     let check_lines = item(&said, "check_room");
@@ -269,7 +264,7 @@ async fn a_step_named_for_a_fixed_piece_is_said_with_why() {
     };
     let s = o.rig.store().clone();
     let karl: AgentId = o.karl.parse().unwrap();
-    draw(&s, &o.bea, &karl, 0, "greet", &card("none")).await;
+    draw(&s, &o.bea, &karl, "greet", &card("none")).await;
     // The store's write refuses the name now, so the older row is laid as it
     // was saved, a copy of greet's under the word.
     sqlx::query(

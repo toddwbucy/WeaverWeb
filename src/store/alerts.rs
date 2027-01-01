@@ -328,7 +328,7 @@ impl Store {
     /// taken as a resend, never as new.
     pub async fn take_entry(&self, taken: &TakenEntry<'_>) -> anyhow::Result<bool> {
         let seq = i64::try_from(taken.seq).map_err(|_| anyhow::anyhow!("a sequence past i64"))?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         let moved: Option<i32> = sqlx::query_scalar(
             "INSERT INTO entry_run (run_id, agent_id, plane, last_seq) VALUES ($1, $2, $3, $4) \
              ON CONFLICT (run_id) DO UPDATE SET last_seq = EXCLUDED.last_seq, last_at = now() \
@@ -375,7 +375,7 @@ impl Store {
     /// effects, or rolled back where the drainer fails or dies, the row then
     /// due again.
     pub async fn claim_entry(&self) -> anyhow::Result<Option<Claimed>> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         let row: Option<InboxRow> = sqlx::query_as(
             "SELECT inbox_id, run_id, seq, agent_id, plane, source, entry, alert_id, quiet \
              FROM entry_inbox WHERE next_try <= now() ORDER BY next_try, inbox_id \

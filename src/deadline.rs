@@ -48,10 +48,39 @@ pub(crate) async fn before<T>(
     .await
 }
 
+/// The step that [`until_commit`] bounds, as what runs inside it reads it.
+struct Step {
+    /// Whether its COMMIT has gone out, set by [`commit_sent`] in the poll
+    /// that sends it.
+    sent: std::cell::Cell<bool>,
+    ends: Instant,
+}
+
 tokio::task_local! {
-    /// Whether the COMMIT of the step [`until_commit`] bounds has gone out,
-    /// set by [`commit_sent`] in the poll that sends it.
-    static SENT: std::cell::Cell<bool>;
+    static STEP: Step;
+}
+
+/// What a wait at the store is given past the deadline of the write that
+/// waits, so that the deadline is always met first and the write is answered
+/// by it, never by the store's own error.
+const PAST_THE_DEADLINE: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// **How long the store may wait for a lock for a write that ends at
+/// `end`** (#162), as `lock_timeout` takes it. A write dropped at its
+/// deadline leaves its statement at the store, and its connection is not
+/// given back before that statement answers: with no limit, a retry each
+/// time a write was cut took one more connection until none was left.
+pub(crate) fn lock_limit_by(end: Instant) -> String {
+    let left = end.saturating_duration_since(Instant::now()) + PAST_THE_DEADLINE;
+    format!("{}ms", left.as_millis().min(i32::MAX as u128))
+}
+
+/// **The limit of the step around this point**, none outside one and none
+/// once its COMMIT was sent, since the step then runs to its end.
+pub(crate) fn lock_limit() -> Option<String> {
+    STEP.try_with(|step| (!step.sent.get()).then(|| lock_limit_by(step.ends)))
+        .ok()
+        .flatten()
 }
 
 /// **The COMMIT of the step [`until_commit`] bounds is going out**, called
@@ -69,7 +98,7 @@ tokio::task_local! {
 /// cooperative budget and delays the COMMIT one turn of the scheduler, a
 /// residual inside section 10's statement flight (Spec 2.13).
 pub(crate) fn commit_sent() {
-    let _ = SENT.try_with(|sent| sent.set(true));
+    let _ = STEP.try_with(|step| step.sent.set(true));
 }
 
 /// **`step`, bounded by `deadline` until its COMMIT is sent** (Spec 2.13):
@@ -86,11 +115,15 @@ pub(crate) async fn until_commit<T>(
     step: impl Future<Output = T>,
     deadline: Instant,
 ) -> Result<T, Passed> {
-    SENT.scope(std::cell::Cell::new(false), async move {
+    let bounded = Step {
+        sent: std::cell::Cell::new(false),
+        ends: deadline,
+    };
+    STEP.scope(bounded, async move {
         let mut step = std::pin::pin!(step);
         let mut timer = std::pin::pin!(tokio::time::sleep_until(deadline));
         std::future::poll_fn(|cx| {
-            if !SENT.with(|sent| sent.get())
+            if !STEP.with(|step| step.sent.get())
                 && (Instant::now() >= deadline || timer.as_mut().poll(cx).is_ready())
             {
                 return Poll::Ready(Err(Passed));
@@ -479,5 +512,27 @@ mod tests {
         let (sent, write) = sent_at(deadline);
         assert_eq!(until_commit(write, deadline).await, Err(Passed));
         assert!(!sent.load(Ordering::Relaxed));
+    }
+
+    /// **A bounded step's waits at the store end with it** (#162): the limit
+    /// is what the step has left and a little more, so that the deadline is
+    /// met first; there is none outside a step, and none once the COMMIT was
+    /// sent, since the step then runs to its end.
+    ///
+    /// Perturbation: give the limit whether or not the COMMIT was sent, and
+    /// the last is a limit still.
+    #[tokio::test(start_paused = true)]
+    async fn the_waits_of_a_step_end_with_it_until_its_commit() {
+        assert_eq!(lock_limit(), None);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let step = async {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let before = lock_limit();
+            commit_sent();
+            (before, lock_limit())
+        };
+        let said = until_commit(step, deadline).await;
+        assert_eq!(said, Ok((Some("1600ms".to_owned()), None)));
+        assert_eq!(lock_limit(), None);
     }
 }

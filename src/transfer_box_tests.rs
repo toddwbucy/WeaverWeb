@@ -449,15 +449,18 @@ async fn a_partial_gone_with_its_folder_starts_again_from_zero() {
 }
 
 /// **A remembered blob is found without reading it, and a found blob of
-/// another mode is set 0644** (Spec 8.3): after a transfer, the first part
-/// is set 0000, so a read of it fails, and the memory is written to hold it
-/// as it stands then, since a mode's change moves the change time. The second
-/// part is set 0600 and its modification time moved, so the memory no longer
-/// knows it. The next transfer finds both, the first from the memory, the
-/// second by its hash, sets both 0644, and moves no byte.
+/// another mode is set 0644** (Spec 8.3): after a transfer, the first part's
+/// bytes are changed to others of the same length, so a read and hash of it
+/// would not match, and it is set 0000; the memory is then written to hold it
+/// as it stands, since both moved its times. The proof rests on the changed
+/// bytes, which hold for any user that runs the test, root among them, and
+/// not on the mode. The second part is set 0600 and its modification time
+/// moved, so the memory no longer knows it. The next transfer finds both, the
+/// first from the memory, the second by its hash, sets both 0644, and moves
+/// no byte.
 ///
-/// Perturbation: write nothing into the memory, and the first part,
-/// unreadable, is reported `failed`.
+/// Perturbation: write nothing into the memory, or hash a blob the memory
+/// knows, and the first part is reported `failed`.
 #[tokio::test]
 async fn a_remembered_blob_is_found_unread_and_a_wrong_mode_is_set() {
     let (_fake, base) = crate::setup_models_tests::fake().await;
@@ -473,6 +476,9 @@ async fn a_remembered_blob_is_found_unread_and_a_wrong_mode_is_set() {
     let decoder = decoder_files(s, &setup).await;
     let first = blob_at(models.path(), &decoder[0].1);
     let second = blob_at(models.path(), &decoder[1].1);
+    let others: Vec<u8> = std::fs::read(&first).unwrap().iter().map(|b| !b).collect();
+    assert!(!others.is_empty(), "no byte to change");
+    std::fs::write(&first, &others).unwrap();
     std::fs::set_permissions(&first, std::fs::Permissions::from_mode(0o000)).unwrap();
     std::fs::set_permissions(&second, std::fs::Permissions::from_mode(0o600)).unwrap();
     let mut memory = Verified::read(models.path());

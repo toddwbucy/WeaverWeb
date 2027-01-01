@@ -21,8 +21,8 @@
   {#- **The bar in two rows** (Spec 2.8; the operator's words of
       2026-11-13). The top row holds four tabs, Agents, Analysis,
       Operations and IAM, each opening the first sub-tab the person may open; then, at
-      the right, who is signed in, the open-alert count as a status, and
-      sign out. The second row holds the sub-tabs of the tab the page
+      the right, the open-alert count as a status and the settings, and last
+      who is signed in with sign out beside. The second row holds the sub-tabs of the tab the page
       belongs to (`tab_of` its `here`): under Agents the Workbench, for an
       admin (Spec 6.6), and the Agents list, which opens the Pair step and each
       agent's declaration and page, so every other page of the tab marks it
@@ -37,30 +37,33 @@
     {%- if who.is_empty() %}
     <a href="/record"{% if tab == "operations" %} class="here"{% endif %}>Operations</a>
     <a href="/sign-in"{% if here == "sign-in" %} class="here"{% endif %}>Sign in</a>
-    {#- An empty `.who` takes the free width, so the theme stands at the
-        right here too. -#}
-    <span class="who"></span>
+    <span class="bar-end">
     {% include "build_status_switch.html" %}
     {% include "theme_select.html" %}
+    </span>
     {%- else %}
     <a href="/agents"{% if tab == "agents" %} class="here"{% endif %}>Agents</a>
     <a href="/analysis"{% if tab == "analysis" %} class="here"{% endif %}>Analysis</a>
     <a href="/record"{% if tab == "operations" %} class="here"{% endif %}>Operations</a>
     <a href="{% if admin %}/admin/persons{% else %}/passkeys{% endif %}"{% if tab == "iam" %} class="here"{% endif %}>IAM</a>
-    {#- The highest role the bar names is the server-wide one, admin; a
-        person's roles on an agent are per agent, on that agent's page.
-        The bar splits here: `.who` takes the free width before it. -#}
-    <span class="who">{{ who }}{% if admin %} &middot; admin{% endif %}</span>
+    {#- The bar splits here: `.bar-end` takes the free width before it, and
+        the person stands apart from the settings, at the bar's right end,
+        with the one act that is theirs beside their name (#669). -#}
+    <span class="bar-end">
     {%- if chrome.open_alerts > 0 %}
     <a href="/agents" class="status fail">{{ chrome.open_alerts }} open alert{% if chrome.open_alerts != 1 %}s{% endif %}</a>
     {%- endif %}
+    {% include "build_status_switch.html" %}
+    {% include "theme_select.html" %}
+    {#- The highest role the bar names is the server-wide one, admin; a
+        person's roles on an agent are per agent, on that agent's page. -#}
+    <span class="person"><span class="who">{{ who }}{% if admin %} &middot; admin{% endif %}</span>
     {%- if let Some(standing) = crate::surfaces::sign_in_off() %}
     <span class="status warn">sign-in is off: all served as {{ standing }}</span>
     {%- else %}
     <form method="post" action="/sign-out" class="sign-out"><button type="submit">Sign out</button></form>
-    {%- endif %}
-    {% include "build_status_switch.html" %}
-    {% include "theme_select.html" %}
+    {%- endif %}</span>
+    </span>
     {%- endif %}
   </nav>
   {%- if tab == "agents" %}

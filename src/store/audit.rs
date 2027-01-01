@@ -563,7 +563,7 @@ impl Store {
         }
         #[cfg(test)]
         let fault = FIRST_FAULT.with(|f| f.take());
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
             .bind(OUTCOME_LOCK_CLASS)
             .bind(id)
@@ -614,7 +614,7 @@ impl Store {
     /// which lands only where the first did. Answers whether it landed; a
     /// first that never committed gets nothing.
     pub async fn audit_unsent(&self, first: &str) -> anyhow::Result<bool> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
             .bind(OUTCOME_LOCK_CLASS)
             .bind(first)
@@ -663,7 +663,7 @@ impl Store {
         of: SavePointOf,
         save_point: &str,
     ) -> anyhow::Result<String> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         let id = Self::audit_outcome_in(&mut tx, first).await?;
         sqlx::query(of.insert())
             .bind(first)
@@ -687,7 +687,7 @@ impl Store {
         if !ok {
             return self.audit_outcome(first, false).await;
         }
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         let id = Self::audit_outcome_in(&mut tx, first).await?;
         sqlx::query(
             "UPDATE loop_request SET \

@@ -113,7 +113,7 @@ impl Store {
             tokio::sync::oneshot::Receiver<()>,
         )>,
     ) -> anyhow::Result<Result<Described, Refusal>> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             .execute(&mut *tx)
             .await?;
@@ -255,7 +255,7 @@ impl Store {
         if report.len() > REPORT_BOUND {
             return Ok(Err(Refusal::TooLarge));
         }
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         if asking_is_live(&mut tx, agent_id, fingerprint)
             .await?
             .is_none()
@@ -313,7 +313,7 @@ impl Store {
         fingerprint: &str,
         blob: &str,
     ) -> anyhow::Result<Result<Servable, Refusal>> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         if asking_is_live(&mut tx, agent_id, fingerprint)
             .await?
             .is_none()

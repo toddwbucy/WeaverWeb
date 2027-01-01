@@ -476,7 +476,7 @@ impl Store {
         message: &Message,
         first: &str,
     ) -> anyhow::Result<Result<(), NotTaken>> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         // The program's own row orders its messages, and what gives one back.
         sqlx::query("SELECT 1 FROM program WHERE program_id = $1 FOR UPDATE")
             .bind(&message.program)
@@ -515,7 +515,7 @@ impl Store {
         program: &str,
         first: &str,
     ) -> anyhow::Result<()> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         sqlx::query("SELECT 1 FROM program WHERE program_id = $1 FOR UPDATE")
             .bind(program)
             .execute(&mut *tx)
@@ -582,7 +582,7 @@ impl Store {
         first: &str,
         turn: &str,
     ) -> anyhow::Result<()> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         sqlx::query("SELECT 1 FROM program WHERE program_id = $1 FOR UPDATE")
             .bind(program)
             .execute(&mut *tx)

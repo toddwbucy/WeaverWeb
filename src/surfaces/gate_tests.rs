@@ -23,6 +23,7 @@ pub(crate) fn policy() -> Policy {
         absolute: Duration::from_secs(12 * 3600),
         write_bound: Duration::from_secs(60),
         standing: None,
+        steps: Default::default(),
     }
 }
 

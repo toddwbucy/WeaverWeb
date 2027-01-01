@@ -14,21 +14,23 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode, header};
+use axum::response::IntoResponse;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
 use tower::ServiceExt;
 
-use crate::admin_tests::{admin, hold, signed_in};
+use crate::admin_tests::{admin, hold, send_as, signed_in};
 use crate::claude::asks::{Answer, ConsoleAsk, TestState};
 use crate::claude::client::{ANSWER_LINE_BOUND, Client, Unanswered};
 use crate::claude::tester;
+use crate::claude_conversation_tests::agent;
 use crate::config::ServerConfig;
 use crate::host;
 use crate::passkeys_tests::{ORIGIN, app, authenticator, passkeys};
 use crate::store::Store;
 use crate::store::read::tests::{Fresh, fresh_store};
 use crate::surfaces::admin::READ_HOLD;
-use crate::surfaces::claude_code::{ASK_PATH, Seams, routes, routes_for};
+use crate::surfaces::claude_code::{Seams, asked, routes, routes_for};
 use crate::surfaces::gate;
 
 /// A run's identity as a fake `weaver-claude` answers it.
@@ -95,12 +97,35 @@ impl Fake {
     }
 }
 
-/// `weaver-claude` as a fake: a `send` answered with a run, a status with
-/// none set, a `stop` refused, anything else with an empty listing.
+/// A fake's answer to a turn's laying, which goes before its send.
+const LAID: &str = r#"{"laid":{"written":0,"removed":0}}"#;
+
+/// Whether `line` is the ask of `word`.
+fn is_ask(line: &str, word: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(line).unwrap()["ask"] == word
+}
+
+/// The words of every ask a fake was given, in order, but `run`: the server
+/// itself asks that as it follows a turn, at times of its own.
+fn words_of(fake: &Fake) -> Vec<String> {
+    let word = |line: &String| {
+        let line: serde_json::Value = serde_json::from_str(line).unwrap();
+        line["ask"].as_str().unwrap().to_owned()
+    };
+    let words = fake.seen();
+    words.iter().map(word).filter(|w| w != "run").collect()
+}
+
+/// What `weaver-claude` is asked for one turn: its laying, then its send.
+const A_TURN: [&str; 2] = ["lay_state", "send"];
+
+/// `weaver-claude` as a fake: a `send` answered with a run, its laying as
+/// laid, a status with none set, a `stop` refused, anything else with an empty listing.
 fn claude_answers(line: &str) -> String {
     let ask: serde_json::Value = serde_json::from_str(line).unwrap();
     match ask["ask"].as_str().unwrap() {
         "send" => format!(r#"{{"sent":{{"run":"{RUN}"}}}}"#),
+        "lay_state" => LAID.into(),
         "credential_status" | "credential_set" => r#"{"credential":{"state":"not_set"}}"#.into(),
         "stop" => r#"{"refused":{"word":"not_found","message":"no such run"}}"#.into(),
         _ => r#"{"missing":{"missing":[]}}"#.into(),
@@ -120,6 +145,7 @@ pub(crate) fn policy() -> gate::Policy {
         absolute: Duration::from_secs(12 * 3600),
         write_bound: Duration::from_secs(60),
         standing: None,
+        steps: Default::default(),
     }
 }
 
@@ -212,30 +238,59 @@ impl Rig {
     }
 }
 
-/// An ask's JSON posted under a session's cookie.
-pub(crate) async fn ask(
+/// **A message posted to an agent's Claude Code page** by its composer's
+/// form, without htmx: a turn sent answers 303, and a refusal or a failure
+/// its words at its status.
+pub(crate) async fn say(
     app: &axum::Router,
+    agent: &str,
+    message: &str,
+    session: &str,
+) -> (StatusCode, HeaderMap, String) {
+    say_with(app, agent, message, "", session).await
+}
+
+/// [`say`], with the composer's files to read, one a line.
+pub(crate) async fn say_with(
+    app: &axum::Router,
+    agent: &str,
+    message: &str,
+    files: &str,
+    session: &str,
+) -> (StatusCode, HeaderMap, String) {
+    let uri = format!("/agents/{agent}/claude/turn");
+    let form = crate::admin_tests::form(&[("message", message), ("context", files)]);
+    send_as(app, "POST", &uri, Some(form), session).await
+}
+
+/// **An ask given to the core as the pages give it**, for what no form can
+/// say: a send naming no agent, a session, mode or app prompt of its own,
+/// or one of the server's own asks. An answer of the service is drawn as
+/// its JSON line.
+pub(crate) async fn core_ask(
+    store: &Store,
+    claude: &Path,
+    wire_test: &Path,
     body: &str,
     session: &str,
 ) -> (StatusCode, HeaderMap, String) {
-    let request = Request::builder()
-        .method("POST")
-        .uri(ASK_PATH)
-        .header(header::ORIGIN, ORIGIN)
-        .header(header::COOKIE, format!("__Host-weaver_session={session}"))
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(body.to_owned()))
-        .unwrap();
-    let response = app.clone().oneshot(request).await.unwrap();
+    let mut headers = HeaderMap::new();
+    let cookie = format!("__Host-weaver_session={session}");
+    headers.insert(header::COOKIE, cookie.parse().unwrap());
+    let seams = Seams {
+        policy: policy(),
+        client: client(claude, wire_test),
+    };
+    let ask: ConsoleAsk = serde_json::from_str(body).unwrap();
+    let response = asked(store.clone(), &seams, &headers, ask, |answer| {
+        (StatusCode::OK, serde_json::to_string(&answer).unwrap()).into_response()
+    })
+    .await;
     let (status, headers) = (response.status(), response.headers().clone());
     let bytes = axum::body::to_bytes(response.into_body(), 4 << 20)
         .await
         .unwrap();
     (status, headers, String::from_utf8(bytes.to_vec()).unwrap())
-}
-
-fn send(message: &str) -> String {
-    serde_json::json!({"ask": "send", "message": message}).to_string()
 }
 
 /// A server config read from `extra` beneath the three settings every
@@ -285,40 +340,53 @@ fn the_switch_is_off_by_default_and_on_names_both_sockets() {
     }
 }
 
-/// **With `claude_code` off, the column's paths and the ask's path answer
-/// 404 and no socket is opened by them**, for an admin as for anyone,
-/// though a config naming both sockets mounts the drafts' paths alone (the
-/// operator's ruling 2 of 2026-12-12; `loop_hand_tests`); the same config
-/// with the switch on mounts the column over the same sockets, and the ask
-/// reaches the service.
+/// **With `claude_code` off, the column's posts answer 404 and no socket
+/// is opened by them**, for an admin as for anyone, though a config naming
+/// both sockets mounts the drafts' paths alone (the operator's ruling 2 of
+/// 2026-12-12; `loop_hand_tests`); the same config with the switch on
+/// mounts the column over the same sockets, and an ask reaches the service.
 #[tokio::test]
 async fn with_the_switch_off_every_path_answers_404_and_no_socket_is_opened() {
     let Some(rig) = rig().await else {
         return;
     };
+    let karl = agent(rig.store(), "karl").await;
     let (ada, session) = rig.admin("ada").await;
     let mut cfg = config("").unwrap();
     cfg.claude_socket = Some(rig.claude.socket.clone());
     cfg.wire_test_socket = Some(rig.wire_test.socket.clone());
     let off = rig.mounted(routes_for(&cfg, policy()).unwrap());
-    for body in [send("hello"), r#"{"ask":"test","draft":"board"}"#.into()] {
-        let (status, _, answer) = ask(&off, &body, &session).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+    let turn = format!("/agents/{}/claude/turn", karl.as_str());
+    let memory = format!("/admin/claude-code/memory/{}", karl.as_str());
+    for (uri, fields) in [
+        (turn.as_str(), vec![("message", "hello")]),
+        ("/admin/claude-code/run", vec![("run", RUN)]),
+        ("/admin/claude-code/stop", vec![("run", RUN)]),
+        ("/admin/claude-code/read", vec![("path", "board.py")]),
+        ("/admin/claude-code/test", vec![("draft", "board")]),
+        ("/admin/claude-code/missing", vec![]),
+        ("/admin/claude-code/memory", vec![]),
+        (memory.as_str(), vec![]),
+        ("/admin/claude-code/credential/status", vec![]),
+        ("/admin/claude-code/credential/check", vec![]),
+        ("/admin/claude-code/credential/clear", vec![]),
+        (
+            "/admin/claude-code/credential/set",
+            vec![("kind", "api_key"), ("value", VALUE)],
+        ),
+    ] {
+        let form = crate::admin_tests::form(&fields);
+        let (status, _, answer) = send_as(&off, "POST", uri, Some(form), &session).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}: {answer}");
     }
-    let request = Request::builder()
-        .uri(ASK_PATH)
-        .header(header::COOKIE, format!("__Host-weaver_session={session}"))
-        .body(Body::empty())
-        .unwrap();
-    let status = off.clone().oneshot(request).await.unwrap().status();
-    assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(rig.claude.seen().is_empty(), "nothing dialed weaver-claude");
     assert!(rig.wire_test.seen().is_empty(), "nothing dialed the tester");
     assert_eq!(rig.audited(&ada).await, (0, 0, 0, 0), "nothing recorded");
 
     cfg.claude_code = true;
     let on = rig.mounted(routes_for(&cfg, policy()).unwrap());
-    let (status, _, answer) = ask(&on, &send("hello"), &session).await;
+    let uri = "/admin/claude-code/credential/status";
+    let (status, answer) = post_form(&on, uri, &[], &session, false).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!(rig.claude.seen().len(), 1);
 }
@@ -334,17 +402,23 @@ async fn an_ask_without_the_admin_grant_is_refused_with_one_record() {
     let (_ada, _) = rig.admin("ada").await;
     let (bea, session) = signed_in(&rig.web, rig.store(), &mut authenticator(), "bea").await;
     let app = rig.surface();
-    for body in [
-        send("hello"),
-        r#"{"ask":"credential_set","kind":"api_key","value":"sk-x"}"#.into(),
-        r#"{"ask":"test","draft":"board"}"#.into(),
+    // Of no registered agent: the admin gate refuses before one is read.
+    const NOBODY: &str = "ag-0123456789abcdef";
+    let (status, _, answer) = say(&app, NOBODY, "hello", &session).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    for (uri, fields) in [
+        (
+            "/admin/claude-code/credential/set",
+            vec![("kind", "api_key"), ("value", "sk-x")],
+        ),
+        ("/admin/claude-code/test", vec![("draft", "board")]),
     ] {
-        let (status, _, answer) = ask(&app, &body, &session).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+        let (status, answer) = post_form(&app, uri, &fields, &session, false).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {answer}");
     }
     assert_eq!(rig.audited(&bea).await, (0, 0, 0, 3), "one refusal each");
-    let (status, _, _) = ask(&app, &send("hello"), "no-such-session").await;
-    assert_ne!(status, StatusCode::OK);
+    let (status, _, _) = say(&app, NOBODY, "hello", "no-such-session").await;
+    assert!(!status.is_success() && !status.is_redirection(), "{status}");
     assert!(rig.claude.seen().is_empty() && rig.wire_test.seen().is_empty());
     assert!(rig.rows().await.is_empty());
 }
@@ -357,13 +431,14 @@ async fn a_grant_gone_after_the_gate_is_refused_and_dials_nothing() {
     let Some(rig) = rig().await else {
         return;
     };
+    let karl = agent(rig.store(), "karl").await;
     let (ada, session) = rig.admin("ada").await;
     let (bea, _) = rig.admin("bea").await;
     let app = rig.surface();
     let (read, release) = hold(&READ_HOLD, &ada);
     let asked = tokio::spawn({
-        let (app, session) = (app.clone(), session.clone());
-        async move { ask(&app, &send("hello"), &session).await }
+        let (app, session, karl) = (app.clone(), session.clone(), karl.clone());
+        async move { say(&app, karl.as_str(), "hello", &session).await }
     });
     read.notified().await;
     let removed = host::grant_remove(rig.store(), &ada, "admin", None, None).await;
@@ -409,7 +484,8 @@ async fn a_stop_never_depends_on_the_mode() {
     .await
     .unwrap();
     let stop = format!(r#"{{"ask":"stop","run":"{RUN}"}}"#);
-    let (status, _, answer) = ask(&app, &stop, &session).await;
+    let uri = "/admin/claude-code/stop";
+    let (status, answer) = post_form(&app, uri, &[("run", RUN)], &session, false).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert!(answer.contains("not_found"), "{answer}");
     assert_eq!(rig.claude.seen(), [stop]);
@@ -420,13 +496,14 @@ async fn each_ask_is_one_first_record_and_its_outcome() {
     let Some(rig) = rig().await else {
         return;
     };
+    let karl = agent(rig.store(), "karl").await;
+    let jane = agent(rig.store(), "jane").await;
     let (ada, session) = rig.admin("ada").await;
     let app = rig.surface();
 
-    let (status, headers, answer) = ask(&app, &send("draft the board"), &session).await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, headers, answer) = say(&app, karl.as_str(), "draft the board", &session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
     assert_eq!(headers[header::CACHE_CONTROL], "no-store");
-    assert!(answer.contains(RUN), "{answer}");
     let (run_ask, run_person): (String, String) =
         sqlx::query_as("SELECT ask_id, person_id FROM claude_run WHERE run_id = $1")
             .bind(RUN)
@@ -443,52 +520,76 @@ async fn each_ask_is_one_first_record_and_its_outcome() {
     assert_eq!(first, run_ask, "the outcome names the ask the run answered");
     assert_eq!(rig.audited(&ada).await, (1, 1, 0, 0));
 
-    let (status, _, answer) = ask(&app, r#"{"ask":"credential_status"}"#, &session).await;
+    let uri = "/admin/claude-code/credential/status";
+    let (status, answer) = post_form(&app, uri, &[], &session, false).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
-    let (status, _, answer) = ask(&app, r#"{"ask":"test","draft":"board"}"#, &session).await;
+    let uri = "/admin/claude-code/test";
+    let (status, answer) = post_form(&app, uri, &[("draft", "board")], &session, false).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert!(answer.contains("passed"), "{answer}");
     assert_eq!(rig.audited(&ada).await, (3, 3, 0, 0));
-    assert_eq!(rig.claude.seen().len(), 2);
+    assert_eq!(
+        words_of(&rig.claude),
+        ["lay_state", "send", "credential_status"]
+    );
     assert_eq!(rig.wire_test.seen(), [r#"{"ask":"test","draft":"board"}"#]);
 
     // Refused by the service: its answer carried back, the outcome failed.
-    let stop = format!(r#"{{"ask":"stop","run":"{RUN}"}}"#);
-    let (status, _, answer) = ask(&app, &stop, &session).await;
+    let uri = "/admin/claude-code/stop";
+    let (status, answer) = post_form(&app, uri, &[("run", RUN)], &session, false).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert!(answer.contains("not_found"), "{answer}");
     assert_eq!(rig.audited(&ada).await, (4, 3, 1, 0));
 
-    // Not reached: not sent, the outcome failed.
-    let gone = Rig::unreachable(&rig);
-    let (status, _, answer) = ask(&gone, &send("hello"), &session).await;
+    // Not reached: not sent, the outcome failed. A turn stops at its laying
+    // there, so the send is one that names no agent, which no form makes.
+    let gone = rig.claude.socket.with_file_name("gone");
+    let send = r#"{"ask":"send","message":"hello"}"#;
+    let (status, _, answer) = core_ask(rig.store(), &gone, &gone, send, &session).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{answer}");
     assert_eq!(rig.audited(&ada).await, (5, 3, 2, 0));
 
     // Sent and answered with no readable line: the outcome unknown, so
     // none is written.
-    let mute = Fake::start(|_| String::new()).await;
+    let mute = Fake::start(|line| {
+        if is_ask(line, "lay_state") {
+            LAID.to_owned()
+        } else {
+            String::new()
+        }
+    })
+    .await;
     let unread = rig.mounted(Some(routes(Seams {
         policy: policy(),
         client: Client::new(mute.socket.clone(), mute.socket.clone()),
     })));
-    let (status, _, answer) = ask(&unread, &send("hello"), &session).await;
+    let (status, _, answer) = say(&unread, jane.as_str(), "hello", &session).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{answer}");
     assert!(answer.contains("unknown"), "{answer}");
-    assert_eq!(mute.seen().len(), 1);
+    assert_eq!(words_of(&mute), A_TURN);
     assert_eq!(rig.audited(&ada).await, (6, 3, 2, 0));
 
-    // Not of the vocabulary: refused before any record.
-    for body in [
-        "{",
-        r#"{"ask":"rm"}"#,
-        r#"{"ask":"send","message":"x","extra":1}"#,
-        // The server's own ask before a turn (Spec 6.4), never a post's.
-        r#"{"ask":"lay_state","agent":"ag-0123456789abcdef","live":[]}"#,
+    // A post not of its form's fields: refused before any record.
+    for uri in [
+        "/admin/claude-code/run",
+        "/admin/claude-code/read",
+        "/admin/claude-code/test",
+        "/admin/claude-code/credential/set",
     ] {
-        let (status, _, answer) = ask(&app, body, &session).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+        let (status, answer) = post_form(&app, uri, &[], &session, false).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {answer}");
     }
+    // The server's own ask before a turn (Spec 6.4), which no form makes:
+    // the core refuses it before any record.
+    let (status, _, answer) = core_ask(
+        rig.store(),
+        &rig.claude.socket,
+        &rig.wire_test.socket,
+        r#"{"ask":"lay_state","agent":"ag-0123456789abcdef","live":[]}"#,
+        &session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
     assert_eq!(rig.audited(&ada).await, (6, 3, 2, 0));
     let words: Vec<String> = rig.rows().await.into_iter().map(|(w, ..)| w).collect();
     assert_eq!(words.len(), 6);
@@ -510,13 +611,16 @@ async fn a_run_acknowledged_and_unrecorded_is_never_failed() {
     let Some(rig) = rig().await else {
         return;
     };
+    let karl = agent(rig.store(), "karl").await;
+    let jane = agent(rig.store(), "jane").await;
     let (ada, session) = rig.admin("ada").await;
     let app = rig.surface();
-    let (status, _, answer) = ask(&app, &send("draft the board"), &session).await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, _, answer) = say(&app, karl.as_str(), "draft the board", &session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
     assert_eq!(rig.audited(&ada).await, (1, 1, 0, 0));
 
-    let (status, _, answer) = ask(&app, &send("draft it again"), &session).await;
+    // Another agent's, since karl's next waits for this turn's end.
+    let (status, _, answer) = say(&app, jane.as_str(), "draft it again", &session).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{answer}");
     assert!(
         answer.contains("acknowledged") && answer.contains(RUN),
@@ -527,7 +631,7 @@ async fn a_run_acknowledged_and_unrecorded_is_never_failed() {
         (2, 1, 0, 0),
         "the second's first record stands with no outcome"
     );
-    assert_eq!(rig.claude.seen().len(), 2);
+    assert_eq!(words_of(&rig.claude), [A_TURN, A_TURN].concat());
 }
 
 /// **A `send` answered with a run not of its shape has an unknown
@@ -540,13 +644,21 @@ async fn a_run_not_of_its_shape_is_an_unknown_outcome() {
     let Some(rig) = rig().await else {
         return;
     };
+    let karl = agent(rig.store(), "karl").await;
     let (ada, session) = rig.admin("ada").await;
-    let bogus = Fake::start(|_| r#"{"sent":{"run":"bogus"}}"#.to_owned()).await;
+    let bogus = Fake::start(|line| {
+        if is_ask(line, "lay_state") {
+            LAID.to_owned()
+        } else {
+            r#"{"sent":{"run":"bogus"}}"#.to_owned()
+        }
+    })
+    .await;
     let app = rig.mounted(Some(routes(Seams {
         policy: policy(),
         client: Client::new(bogus.socket.clone(), bogus.socket.clone()),
     })));
-    let (status, _, answer) = ask(&app, &send("draft the board"), &session).await;
+    let (status, _, answer) = say(&app, karl.as_str(), "draft the board", &session).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{answer}");
     assert!(answer.contains("unknown"), "{answer}");
     assert_eq!(
@@ -556,17 +668,6 @@ async fn a_run_not_of_its_shape_is_an_unknown_outcome() {
     );
 }
 
-impl Rig {
-    /// The surface over two sockets nothing listens at.
-    fn unreachable(&self) -> axum::Router {
-        let gone = self.claude.socket.with_file_name("gone");
-        self.mounted(Some(routes(Seams {
-            policy: policy(),
-            client: Client::new(gone.clone(), gone),
-        })))
-    }
-}
-
 /// **A `send`'s message is recorded whole, and one past 64 KiB is refused
 /// before any record**, nothing dialed.
 #[tokio::test]
@@ -574,13 +675,14 @@ async fn a_message_is_recorded_whole_and_one_past_its_bound_is_refused() {
     let Some(rig) = rig().await else {
         return;
     };
+    let karl = agent(rig.store(), "karl").await;
     let (ada, session) = rig.admin("ada").await;
     let app = rig.surface();
     let whole = "m".repeat(crate::claude::run::MESSAGE_BOUND);
-    let (status, _, answer) = ask(&app, &send(&whole), &session).await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, _, answer) = say(&app, karl.as_str(), &whole, &session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
     let past = "m".repeat(crate::claude::run::MESSAGE_BOUND + 1);
-    let (status, _, answer) = ask(&app, &send(&past), &session).await;
+    let (status, _, answer) = say(&app, karl.as_str(), &past, &session).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{answer}");
     let rows = rig.rows().await;
     assert_eq!(rows.len(), 1);
@@ -590,7 +692,7 @@ async fn a_message_is_recorded_whole_and_one_past_its_bound_is_refused() {
         "the message whole"
     );
     assert_eq!(rig.audited(&ada).await, (1, 1, 0, 0));
-    assert_eq!(rig.claude.seen().len(), 1);
+    assert_eq!(words_of(&rig.claude), A_TURN);
 }
 
 /// **No record carries the credential's value**: the service is given it,
@@ -602,8 +704,9 @@ async fn no_record_carries_the_credentials_value() {
     };
     let (ada, session) = rig.admin("ada").await;
     let app = rig.surface();
-    let set = format!(r#"{{"ask":"credential_set","kind":"api_key","value":"{VALUE}"}}"#);
-    let (status, _, answer) = ask(&app, &set, &session).await;
+    let fields = [("kind", "api_key"), ("value", VALUE)];
+    let uri = "/admin/claude-code/credential/set";
+    let (status, answer) = post_form(&app, uri, &fields, &session, false).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert!(!answer.contains(VALUE));
     assert!(
@@ -871,23 +974,22 @@ async fn the_pages_stand_for_an_admin_where_the_switch_is_on_and_ask_nothing_at_
     assert_eq!(rig.rows().await.len(), 0, "a page's load records no ask");
 }
 
-/// **The panel's flow end to end against the two fakes**: send, the run
-/// and its files with a test offered for the draft alone, a file read as
-/// text and escaped, the draft's test with its output's tail, and the
-/// missing report; each drawn in the pane that asked, each one first
-/// record and its outcome; and a bare post drawn as the answer's page.
+/// **A turn's files to read are one path a line**, trimmed and the empty
+/// lines dropped, and its answer through htmx is the turn's box, a fragment.
 #[tokio::test]
-async fn the_panels_flow_runs_end_to_end_against_the_fake_services() {
-    let status = Arc::new(Mutex::new(NOT_SET.to_owned()));
-    let Some(rig) = panel_rig(&status).await else {
+async fn a_sends_files_are_one_path_a_line() {
+    use crate::claude_conversation_tests::{Turns, rigged};
+    let turns = Turns::new();
+    let Some((rig, karl)) = rigged(&turns).await else {
         return;
     };
-    let (ada_id, ada) = rig.admin("ada").await;
+    let (_, ada) = rig.admin("ada").await;
     let web = rig.surface();
 
+    let uri = format!("/agents/{}/claude/turn", karl.as_str());
     let (code, sent) = post_form(
         &web,
-        "/admin/claude-code/send",
+        &uri,
         &[
             ("message", "draft a board wire"),
             ("context", "board.py\n\n  notes.md \n"),
@@ -898,20 +1000,41 @@ async fn the_panels_flow_runs_end_to_end_against_the_fake_services() {
     .await;
     assert_eq!(code, StatusCode::OK, "{sent}");
     assert!(!sent.contains("<html"), "a fragment, not a page: {sent}");
-    assert!(sent.contains(RUN) && sent.contains("sent"), "{sent}");
-    assert!(
-        sent.contains(&format!(r#"name="run" value="{RUN}""#)),
-        "{sent}"
-    );
-    let line: serde_json::Value = serde_json::from_str(&rig.claude.seen()[0]).unwrap();
+    assert!(sent.contains("id=\"turn-ct-"), "{sent}");
+    let seen = rig.claude.seen();
+    let line = seen.iter().find(|l| is_ask(l, "send")).expect("a send");
+    let line: serde_json::Value = serde_json::from_str(line).unwrap();
+    let files: Vec<_> = line["context"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|part| part.get("file").is_some())
+        .cloned()
+        .collect();
     assert_eq!(
-        line["context"],
+        serde_json::Value::Array(files),
         serde_json::json!([{"file": "board.py"}, {"file": "notes.md"}]),
         "one path a line, trimmed, the empty lines dropped"
     );
+}
+
+/// **The panel's flow end to end against the two fakes**: a run and its
+/// files with a test offered for the draft alone, a file read as text and
+/// escaped, the draft's test with its output's tail, and the missing
+/// report; each drawn in the pane that asked, each one first record and its
+/// outcome; and a bare post drawn as the answer's page.
+#[tokio::test]
+async fn the_panels_flow_runs_end_to_end_against_the_fake_services() {
+    let status = Arc::new(Mutex::new(NOT_SET.to_owned()));
+    let Some(rig) = panel_rig(&status).await else {
+        return;
+    };
+    let (ada_id, ada) = rig.admin("ada").await;
+    let web = rig.surface();
 
     let (code, run) = post_form(&web, "/admin/claude-code/run", &[("run", RUN)], &ada, true).await;
     assert_eq!(code, StatusCode::OK, "{run}");
+    assert!(!run.contains("<html"), "a fragment, not a page: {run}");
     assert!(run.contains("done"), "{run}");
     for path in ["board.py", "test_board.py", "notes.md"] {
         assert!(
@@ -977,9 +1100,9 @@ async fn the_panels_flow_runs_end_to_end_against_the_fake_services() {
         "{page}"
     );
 
-    assert_eq!(rig.audited(&ada_id).await, (6, 6, 0, 0));
+    assert_eq!(rig.audited(&ada_id).await, (5, 5, 0, 0));
     let words: Vec<String> = rig.rows().await.into_iter().map(|r| r.0).collect();
-    assert_eq!(words, ["send", "run", "read", "test", "missing", "run"]);
+    assert_eq!(words, ["run", "read", "test", "missing", "run"]);
 }
 
 /// **A refusal or a failure is drawn in the pane that asked**, naming its
@@ -995,30 +1118,29 @@ async fn a_refusal_is_drawn_in_the_pane_that_asked() {
     let (ada_id, ada) = rig.admin("ada").await;
     let web = rig.surface();
     let long = "x".repeat(crate::claude::run::MESSAGE_BOUND + 1);
-
-    let (code, drawn) = post_form(
-        &web,
-        "/admin/claude-code/send",
-        &[("message", &long)],
-        &ada,
-        true,
-    )
-    .await;
-    assert_eq!(code, StatusCode::OK, "{drawn}");
-    assert!(
-        drawn.contains("413") && drawn.contains("at most 64 KiB"),
-        "{drawn}"
-    );
-    let (code, bare) = post_form(
-        &web,
-        "/admin/claude-code/send",
-        &[("message", &long)],
-        &ada,
-        false,
-    )
-    .await;
-    assert_eq!(code, StatusCode::PAYLOAD_TOO_LARGE, "{bare}");
-    assert!(!bare.contains("<html"), "{bare}");
+    // Of no registered agent: a message's bound is measured before one is
+    // read.
+    let turn = "/agents/ag-0123456789abcdef/claude/turn";
+    let set = "/admin/claude-code/credential/set";
+    let large = "v".repeat(crate::claude::credential::VALUE_BOUND + 1);
+    for (uri, fields, said) in [
+        (turn, vec![("message", long.as_str())], "at most 64 KiB"),
+        (
+            set,
+            vec![("kind", "api_key"), ("value", large.as_str())],
+            "at most 8 KiB",
+        ),
+    ] {
+        let (code, drawn) = post_form(&web, uri, &fields, &ada, true).await;
+        assert_eq!(code, StatusCode::OK, "{uri}: {drawn}");
+        assert!(
+            drawn.contains("413") && drawn.contains(said),
+            "{uri}: {drawn}"
+        );
+        let (code, bare) = post_form(&web, uri, &fields, &ada, false).await;
+        assert_eq!(code, StatusCode::PAYLOAD_TOO_LARGE, "{uri}: {bare}");
+        assert!(!bare.contains("<html"), "{uri}: {bare}");
+    }
 
     let (code, stopped) =
         post_form(&web, "/admin/claude-code/stop", &[("run", RUN)], &ada, true).await;
@@ -1028,14 +1150,14 @@ async fn a_refusal_is_drawn_in_the_pane_that_asked() {
         "{stopped}"
     );
 
-    let (code, unread) = post_form(&web, "/admin/claude-code/send", &[], &ada, true).await;
+    let (code, unread) = post_form(&web, "/admin/claude-code/read", &[], &ada, true).await;
     assert_eq!(code, StatusCode::BAD_REQUEST, "{unread}");
     assert!(
-        rig.claude.seen().iter().all(|l| !l.contains("send")),
+        rig.claude.seen().iter().all(|l| is_ask(l, "stop")),
         "{:?}",
         rig.claude.seen()
     );
-    // The two refused before the ask record nothing; the stop is one first
+    // Those refused before the ask record nothing; the stop is one first
     // record and its failed outcome.
     assert_eq!(rig.audited(&ada_id).await, (1, 0, 1, 0));
 }
@@ -1735,22 +1857,19 @@ async fn the_servers_additions_are_fitted_to_the_line_as_encoded() {
 
     // A quote is one byte raw and two in the line.
     let message = "\"".repeat(crate::claude::run::MESSAGE_BOUND);
-    let body = |karl: &str, context: usize| {
-        serde_json::json!({
-            "ask": "send", "message": message, "agent": karl,
-            "context": [{"text": {"name": "log", "text": "\"".repeat(context)}}],
-        })
-        .to_string()
-    };
+    // The person's own part is a file's path: a control byte is one byte of
+    // it, three in the form's post and six in the line, so a post within the
+    // body's limit fills the line.
+    let path = |bytes: usize| "\u{1}".repeat(bytes);
     let turns = Turns::new();
     // The line of a small turn, which measures what the server adds.
     let Some((measured, karl)) = rigged(&turns).await else {
         return;
     };
     let (_, session) = measured.admin("ada").await;
-    let small = body(karl.as_str(), 1);
-    let (status, _, answer) = ask(&measured.surface(), &small, &session).await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
+    let app = measured.surface();
+    let (status, _, answer) = say_with(&app, karl.as_str(), &message, &path(1), &session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
     let line = measured
         .claude
         .seen()
@@ -1767,19 +1886,20 @@ async fn the_servers_additions_are_fitted_to_the_line_as_encoded() {
     let facts = serde_json::to_vec(facts).unwrap().len() + 1;
     let without_facts = line.len() + 1 - facts;
     // Without the facts the line has half their size to spare.
-    let context = 1 + (REQUEST_BOUND - without_facts - facts / 2) / 2;
-    assert!(without_facts + 2 * (context - 1) <= REQUEST_BOUND);
-    assert!(without_facts + 2 * (context - 1) + facts > REQUEST_BOUND);
+    let context = 1 + (REQUEST_BOUND - without_facts - facts / 2) / 6;
+    assert!(without_facts + 6 * (context - 1) <= REQUEST_BOUND);
+    assert!(without_facts + 6 * (context - 1) + facts > REQUEST_BOUND);
 
     let Some((rig, karl)) = rigged(&turns).await else {
         return;
     };
     let (_, session) = rig.admin("ada").await;
-    let large = body(karl.as_str(), context);
-    let (status, _, answer) = ask(&rig.surface(), &large, &session).await;
+    let app = rig.surface();
+    let (status, _, answer) =
+        say_with(&app, karl.as_str(), &message, &path(context), &session).await;
     assert_eq!(
         status,
-        StatusCode::OK,
+        StatusCode::SEE_OTHER,
         "the person's parts fit the line, and the turn was refused for the {facts} bytes the \
          server added: {answer}"
     );

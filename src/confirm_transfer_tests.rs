@@ -785,6 +785,7 @@ fn with_reading(rig: &Rig) -> (axum::Router, tempfile::TempDir) {
         absolute: Duration::from_secs(12 * 3600),
         write_bound: Duration::from_secs(60),
         standing: None,
+        steps: Default::default(),
     };
     let cfg = crate::agents_tests::server_config(dir.path(), listener.address());
     let analysis = crate::agents_tests::analysis_seams(policy.clone(), &cfg);

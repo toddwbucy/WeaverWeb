@@ -68,7 +68,7 @@ use crate::link::register::{
 use crate::link::replay_crossing::{self, Crossings, Moved, ReplayAsk};
 use crate::link::state_install::{SchemaLay, StateInstall, TablesInstall};
 use crate::link::state_seed::StateSeed;
-use crate::store::access::{shared_hold, verbs_granted_in};
+use crate::store::access::{shared_hold_by, verbs_granted_in};
 use crate::store::alerts::{
     AlertKind, InboxRow, Quiet, Raise, STDERR_BOUND, TakenEntry, bounded as cut,
 };
@@ -5807,10 +5807,11 @@ impl Inner {
         };
         #[cfg(test)]
         self.pause_at(AskPoint::BeforeHold).await;
-        let mut hold = match tokio::time::timeout_at(deadline, shared_hold(&self.store)).await {
-            Ok(hold) => hold.map_err(|e| server("the hold", e))?,
-            Err(_) => return Err(stalled("the hold")),
-        };
+        let mut hold =
+            match tokio::time::timeout_at(deadline, shared_hold_by(&self.store, deadline)).await {
+                Ok(hold) => hold.map_err(|e| server("the hold", e))?,
+                Err(_) => return Err(stalled("the hold")),
+            };
         let principal = asker.principal();
         let stands = match tokio::time::timeout_at(deadline, async {
             match &asker.through {

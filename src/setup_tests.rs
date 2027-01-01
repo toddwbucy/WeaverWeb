@@ -184,6 +184,7 @@ pub(crate) async fn rig_tuned(
         absolute: Duration::from_secs(12 * 3600),
         write_bound: Duration::from_secs(60),
         standing: None,
+        steps: Default::default(),
     };
     let transfers = crate::confirm_transfer_tests::Stand::new(
         &fresh.store,

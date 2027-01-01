@@ -2,9 +2,8 @@
 //! conforms: web-claude-code-answers-are-drawn-in-the-pane-that-asked
 //! conforms: web-claude-code-a-tokens-check-says-it-spends-a-turn
 //!
-//! **Claude Code's two pages** (Spec 2.16), mounted with the ask's route
-//! where the switch is on and nowhere else, for a session whose person
-//! holds a live admin grant:
+//! **Claude Code's two pages** (Spec 2.16), mounted where the switch is on
+//! and nowhere else, for a session whose person holds a live admin grant:
 //!
 //! - `GET /admin/claude-code`, **the panel**: that the switch is on, read
 //!   from the config, which no page writes; that Claude Code is asked from
@@ -15,8 +14,8 @@
 //!   set, check and clear.
 //!
 //! **A page's load makes no ask and dials nothing.** Every ask is a form's
-//! post through [`super::claude_code::asked`], the one core the JSON route
-//! takes too, so each is the admin's write in section 2.13's order and is
+//! post through [`super::claude_code::asked`], the one core every ask
+//! takes, so each is the admin's write in section 2.13's order and is
 //! recorded; the credential's status is read by the page's own post at its
 //! load, which htmx makes, and by a button without it.
 //!
@@ -120,10 +119,6 @@ pub(super) fn routes(seams: Seams) -> Router<Store> {
         .route(PANEL, get(page!(Which::Panel)))
         .route(CREDENTIAL, get(page!(Which::Credential)))
         .route(
-            "/admin/claude-code/send",
-            post(posted!(SendForm, Which::Panel)),
-        )
-        .route(
             "/admin/claude-code/run",
             post(posted!(RunForm, Which::Panel)),
         )
@@ -207,15 +202,7 @@ trait Asked {
     fn ask(self) -> Result<ConsoleAsk, &'static str>;
 }
 
-#[derive(Deserialize)]
-struct SendForm {
-    message: String,
-    /// Paths of the drafts folder, one a line.
-    #[serde(default)]
-    context: String,
-}
-
-/// **A send as the strip's forms make it**: the message and the drafts
+/// **A send as the composer's form makes it**: the message and the drafts
 /// folder's files one a line; `agent` the agent whose conversation it is a
 /// turn of.
 pub(crate) fn send_ask(
@@ -238,12 +225,6 @@ pub(crate) fn send_ask(
         app_prompt: None,
         mode: crate::claude::config::Mode::App,
     }))
-}
-
-impl Asked for SendForm {
-    fn ask(self) -> Result<ConsoleAsk, &'static str> {
-        send_ask(self.message, &self.context, None)
-    }
 }
 
 #[derive(Deserialize)]

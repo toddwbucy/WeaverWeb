@@ -1283,7 +1283,7 @@ pub(crate) mod tests {
             .fetch_one(&s.pool)
             .await
             .unwrap();
-        let mut tx = s.pool.begin().await.unwrap();
+        let mut tx = s.begin().await.unwrap();
         for suffix in ["a", "b", "c", "d", "e"] {
             sqlx::query(
                 "INSERT INTO run (run_id, record_identity, sampler, boundary_set, record_session) \

@@ -166,7 +166,7 @@ pub(super) async fn verb(
 }
 
 /// [`verb`] by a person made before it, for a test that times the ask.
-async fn verb_by(
+pub(super) async fn verb_by(
     listener: &Listener,
     asker: &Asker,
     id: &AgentId,
@@ -2800,7 +2800,7 @@ async fn admin_con_sends_another_partys_line_upstream() {
     let invoker = Service::new(&["show"], "idle");
     let mut con = Running::start(config(&path), invoker.clone());
     con.wait("admitted", |s| s.admitted).await;
-    log_open(&trace).await;
+    log_open(&trace.service).await;
     let line = |verb: &str, own: bool, outcome: serde_json::Value| LogEvent::Line {
         line: json!({"wall_ms": 1, "command": format!("weaver-admin {verb} karl"), "uid": 1001,
             "verb": verb, "agent": "karl", "outcome": outcome.to_string()}),
@@ -2856,7 +2856,7 @@ async fn a_word_outside_a_kinds_shape_is_a_fixed_kind_and_the_link_stands() {
     let invoker = Service::new(&["show"], "idle");
     let mut con = Running::start(config(&path), invoker.clone());
     con.wait("admitted", |s| s.admitted).await;
-    log_open(&trace).await;
+    log_open(&trace.service).await;
     let mut line = serde_json::to_vec(&json!({"refused": super::admin_service::Refused::new(
         "Log-Unread",
         "a word outside the contract"
@@ -2934,7 +2934,7 @@ async fn a_window_whose_acks_were_dropped_is_sent_again() {
     let invoker = Service::new(&["show"], "idle");
     let mut con = Running::start(config(&path), invoker.clone());
     con.wait("admitted", |s| s.admitted).await;
-    log_open(&trace).await;
+    log_open(&trace.service).await;
     lab.listener.drop_entry_acks(crate::link::entries::WINDOW);
     let lines = crate::link::entries::WINDOW as i64 + 8;
     for n in 0..lines {
@@ -2982,7 +2982,7 @@ async fn a_steady_stream_never_postpones_the_resend() {
     let invoker = Service::new(&["show"], "idle");
     let mut con = Running::start(config(&path), invoker.clone());
     con.wait("admitted", |s| s.admitted).await;
-    log_open(&trace).await;
+    log_open(&trace.service).await;
     let window = crate::link::entries::WINDOW;
     lab.listener.drop_entry_acks(window);
     let service = &trace.service;
@@ -3436,9 +3436,9 @@ async fn every_word_refusing_a_trace_opening_is_a_closed_door() {
 }
 
 /// Wait until admin-con holds its log connection on the trace's service.
-async fn log_open(trace: &Trace) {
+pub(super) async fn log_open(service: &super::fake_service::FakeService) {
     let until = tokio::time::Instant::now() + SOON;
-    while !trace.service.with(|s| s.opened.contains(&Purpose::Log)) {
+    while !service.with(|s| s.opened.contains(&Purpose::Log)) {
         assert!(tokio::time::Instant::now() < until, "no log connection");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }

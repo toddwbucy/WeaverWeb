@@ -1146,7 +1146,7 @@ async fn download(
     repo: &RepoId,
     pull: &Pull,
     file: &RepoFile,
-    mut token: Option<Token>,
+    token: Option<Token>,
     cancel: &mut watch::Receiver<HashSet<String>>,
 ) -> Result<String, Ended> {
     // A cancel that landed during step 2's blob check, or since the loop's
@@ -1155,10 +1155,8 @@ async fn download(
     if is_cancelled(cancel, pull) {
         return Err(Ended::Cancelled);
     }
-    let id = file.blob().to_owned();
     let named = |e: &dyn std::fmt::Display| failed(format!("{}: {e}", file.path));
-    let partial = cache.incomplete(repo, &id).map_err(|e| named(&e))?;
-    let blob = cache.blob(repo, &id).map_err(|e| named(&e))?;
+    let partial = cache.incomplete(repo, file.blob()).map_err(|e| named(&e))?;
     let out = open_partial(&partial).map_err(|e| named(&e))?;
     // **One writer per partial** (the fix round of 2026-11-29): an
     // exclusive lock, never waited for, held to the rename by a descriptor
@@ -1170,7 +1168,40 @@ async fn download(
             file.path
         )));
     }
-    let _locked = out.try_clone().map_err(|e| named(&e))?;
+    let locked = out.try_clone().map_err(|e| named(&e))?;
+    let done = filled(
+        inner,
+        cache,
+        (repo, pull, file),
+        token,
+        cancel,
+        (partial, out),
+    )
+    .await;
+    // **Freed by its own word and not by the close alone** (#646): a program
+    // begun at this moment holds a copy of the open file until it runs, and
+    // the lock with it. Every read and write of this download has ended here.
+    // One that is dropped on its way closes alone, since a write of it may
+    // still be under way.
+    if let Err(e) = locked.unlock() {
+        tracing::error!("{}: its partial could not be unlocked: {e}", file.path);
+    }
+    done
+}
+
+/// **The partial `out` of `file`, filled and renamed**, by the one that holds
+/// its lock. Nothing of it is under way once this answers.
+async fn filled(
+    inner: &Inner,
+    cache: &Cache,
+    (repo, pull, file): (&RepoId, &Pull, &RepoFile),
+    mut token: Option<Token>,
+    cancel: &mut watch::Receiver<HashSet<String>>,
+    (partial, out): (PathBuf, std::fs::File),
+) -> Result<String, Ended> {
+    let id = file.blob().to_owned();
+    let named = |e: &dyn std::fmt::Display| failed(format!("{}: {e}", file.path));
+    let blob = cache.blob(repo, &id).map_err(|e| named(&e))?;
     let (size, in_git) = (file.size, file.in_git());
     let mut reading = out.try_clone().map_err(|e| named(&e))?;
     #[cfg(test)]
@@ -1250,6 +1281,7 @@ async fn download(
                     hasher.update(&chunk);
                     have += chunk.len() as u64;
                     if have - written_at >= PROGRESS_EVERY {
+                        out.flush().await.map_err(|e| named(&e))?;
                         inner
                             .store
                             .pull_progress(&pull.pull_id, &file.path, have)

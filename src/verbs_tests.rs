@@ -1122,7 +1122,14 @@ async fn asks_past_the_bound_are_shed_with_no_record() {
     for (reached, _) in &pauses {
         reached.notified().await;
     }
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    let until = tokio::time::Instant::now() + Duration::from_secs(10);
+    while beas.iter().filter(|a| a.is_finished()).count() < LIFECYCLE.len() - 4 {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "what is past bea's share is shed at once"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let (shed, admitted): (Vec<_>, Vec<_>) = beas.into_iter().partition(|a| a.is_finished());
     assert_eq!(shed.len(), LIFECYCLE.len() - 4, "bea's share is four");
     for answer in shed {
@@ -1137,7 +1144,12 @@ async fn asks_past_the_bound_are_shed_with_no_record() {
     );
 
     let caras = ask(&o.rig, &cara_session, &o.karl, "load");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let until = tokio::time::Instant::now() + Duration::from_secs(10);
+    while o.rig.listener.outstanding_asks() < 5 {
+        assert!(!caras.is_finished(), "cara is admitted within her share");
+        assert!(tokio::time::Instant::now() < until, "cara's ask came in");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     assert!(!caras.is_finished(), "cara is admitted within her share");
     assert_eq!(o.rig.listener.outstanding_asks(), 5);
 

@@ -898,6 +898,38 @@ async fn an_alert_is_seen_by_any_grant_and_acknowledged_by_an_operator_at_its_ve
     );
 }
 
+/// **The alerts' worker is past all that was raised before this**: it takes
+/// its queue in order, so once it wrote the line of a mark raised now, what was
+/// raised before has its line and its alert. The mark names an agent that the
+/// store does not know, so it stands on no agent's page.
+async fn queue_passed(o: &Operated) {
+    const MARK: &str = "the mark of a test";
+    o.rig.listener.alerts().raise(Failure {
+        raise: Raise {
+            agent: "ag-ffffffffffffffff".parse().unwrap(),
+            kind: AlertKind::Failed,
+            subject: "mark".to_owned(),
+            summary: MARK.to_owned(),
+            detail: MARK.to_owned(),
+            first: None,
+            options: Vec::new(),
+            run: None,
+            source: "server",
+            once: false,
+        },
+        plane: "admin",
+        principal: "server".to_owned(),
+        outcome: "failed",
+        reason: json!({}),
+        once_granted: false,
+    });
+    let until = tokio::time::Instant::now() + Duration::from_secs(20);
+    while !o.rig.operations_log().iter().any(|l| l["summary"] == MARK) {
+        assert!(tokio::time::Instant::now() < until, "the mark has its line");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// **An authorization refusal raises no alert**: it is the audit's, not an
 /// operational failure.
 ///
@@ -914,9 +946,9 @@ async fn an_authorization_refusal_raises_no_alert() {
     assert!(granted.ok, "{}", granted.value);
     let (status, _, _) = ask(&o.rig, &cara_session, &o.karl, "stop").await.unwrap();
     assert_eq!(status, StatusCode::FORBIDDEN);
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    queue_passed(&o).await;
     assert!(alerts(&o.rig, &o.karl).await.is_empty());
-    assert!(o.rig.operations_log().is_empty());
+    assert_eq!(o.rig.operations_log().len(), 1, "the mark's own line");
 }
 
 /// **A person holding no grant raises no alert, even where the server
@@ -945,7 +977,7 @@ async fn a_person_without_a_grant_raises_nothing_though_the_server_stalls() {
         StatusCode::SERVICE_UNAVAILABLE,
         "the stall answered"
     );
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    queue_passed(&o).await;
     // The fake admin-con, quiet past the four-second bound, is closed as
     // a silent peer meanwhile: that lost contact is the server's own
     // observation and may stand. Nothing is raised on dan's behalf.

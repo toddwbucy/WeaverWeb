@@ -876,7 +876,27 @@ async fn authority_seal_key_waits_for_the_authority_lock() {
         let (s, cfg) = (s.clone(), cfg.clone());
         async move { crate::link::verbs::authority_seal_key(&s, &cfg, None).await }
     });
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    // It stands at the lock, so what it wrote before it would be seen.
+    let until = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database \
+             WHERE d.datname = current_database() AND l.locktype = 'advisory' \
+             AND NOT l.granted",
+        )
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+        if waiting == 1 {
+            break;
+        }
+        assert!(!writing.is_finished(), "seal-key ran under a held lock");
+        assert!(
+            tokio::time::Instant::now() < until,
+            "seal-key never waited for the lock"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     assert!(!key_path.exists(), "a key was written under a held lock");
     assert!(!writing.is_finished(), "seal-key ran under a held lock");
     drop(held);

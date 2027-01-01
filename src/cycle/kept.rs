@@ -14,8 +14,10 @@ use serde_json::Value;
 use super::at;
 use crate::traceview::TraceEvent;
 
-/// The kinds no election carries.
-const NEVER: [&str; 2] = ["save_point", "admin.act"];
+/// The kinds no election carries: `distill` in `crates/weaver-trace/src/tee.rs`
+/// answers none for each, whatever was elected. `tool.files` is newer than the
+/// pin, and an agent that writes it keeps it from state there.
+const NEVER: [&str; 3] = ["save_point", "admin.act", "tool.files"];
 /// The kinds that cross with no member of their payload.
 const NO_WORDS: [&str; 2] = ["turn.path", "match"];
 /// The kinds that cross whole under every election. A `message.system` of

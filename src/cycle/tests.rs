@@ -295,6 +295,33 @@ fn an_unmarked_event_says_what_the_state_keeps() {
     );
 }
 
+/// The list of the files a call changed never reaches state: the agent's tee
+/// sends none of it, so a load that elects every kind does not have it noted.
+///
+/// Perturbation: take `tool.files` out of `NEVER`, and the card says "noted in
+/// state".
+#[test]
+fn the_list_of_changed_files_stays_in_the_trace() {
+    let load = ev(
+        0,
+        None,
+        "load",
+        0,
+        json!({ "state_member": true, "tee": { "all_kinds": true, "keys": [], "carried": [] } }),
+    );
+    let chat = Election::of(&load).expect("the election reads");
+    let files = ev(1, Some("t"), "tool.files", 0, json!({}));
+    let c = card(&files, None, &reads(), Some(&chat));
+    let Mark::Other { kept, .. } = &c.mark else {
+        panic!("tool.files is marked {:?}", c.mark);
+    };
+    assert_eq!(kept.label(), "trace only");
+    assert_eq!(
+        c.mark.said(),
+        "no rule makes a row of it; it stays in the trace only"
+    );
+}
+
 /// **A member the record lacks is none**, drawn `absent`, never a blank.
 #[test]
 fn a_member_the_record_lacks_is_absent() {

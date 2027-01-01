@@ -60,7 +60,7 @@ use crate::store::identity::is_agent_id;
 use crate::store::loop_object::{TestRun, check_step_name};
 use crate::store::{AgentId, Store};
 use crate::surfaces::admin::fault;
-use crate::surfaces::claude_code::{Seams, asked_then};
+use crate::surfaces::claude_code::{NoAnswer, Seams, asked_then};
 use crate::surfaces::cycle_loop::percent_decoded;
 use crate::surfaces::gate::Session;
 use crate::surfaces::reading::{not_found, session_of};
@@ -603,7 +603,9 @@ async fn save(
         expected: form.expected,
     });
     let (next_store, next_seams, next_headers) = (store.clone(), seams.clone(), headers.clone());
-    asked_then(store, seams, &headers, ask, move |session, _, answer| {
+    let (mine, of, named) = (form.text.clone(), id.clone(), name.clone());
+    let their_store = store.clone();
+    let answer = asked_then(store, seams, &headers, ask, move |session, _, answer| {
         Box::pin(async move {
             let text = form.text;
             let (status, yours) = match answer {
@@ -661,8 +663,36 @@ async fn save(
             kept(next_store, &next_seams, next_headers, session, id, name, status, yours).await
         })
     })
+    .await;
+    // **A save without an answer keeps the text too**, and says whether the
+    // file may have been written.
+    let Some(NoAnswer { sent }) = answer.extensions().get::<NoAnswer>().copied() else {
+        return answer;
+    };
+    let (word, why) = match sent {
+        true => ("not known to be saved", SENT_NO_ANSWER),
+        false => ("not saved", NOT_SENT),
+    };
+    let yours = Yours::new(which.path(&named), mine, word, why.to_owned());
+    let status = answer.status();
+    kept(
+        their_store,
+        seams,
+        headers,
+        admitted_as,
+        of,
+        named,
+        status,
+        yours,
+    )
     .await
 }
+
+/// A save that was sent and had no answer.
+pub(crate) const SENT_NO_ANSWER: &str = "Claude Code's service did not answer the save, so the file may have been written or not. The files are drawn below as they stand now.";
+/// A save that never left.
+pub(crate) const NOT_SENT: &str =
+    "Claude Code's service could not be reached, so nothing was saved.";
 
 /// **Both files read again, the person's text kept beside them.** Where
 /// the reads get no answer (a server error from the service's door), the

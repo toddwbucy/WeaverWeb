@@ -488,6 +488,10 @@ impl Drop for Leaving {
     }
 }
 
+/// Why a pull waits whose folder, free space or row could not be read.
+pub(crate) const CANNOT_START: &str =
+    "waits: this server could not make ready for it, and its log says why. It is tried again";
+
 /// One round of the dispatcher (its doc on [`work`]).
 async fn dispatch(inner: &Arc<Inner>) -> anyhow::Result<()> {
     let at_once = inner.settings.at_once.clamp(1, MAX_PULLS_AT_ONCE);
@@ -522,7 +526,16 @@ async fn dispatch(inner: &Arc<Inner>) -> anyhow::Result<()> {
         if inner.held.lock().unwrap().contains_key(&pull.pull_id) {
             continue;
         }
-        let why = wants_space(inner, &pull).await?;
+        // **An error of one pull is that pull's own reason to wait** (#699): its
+        // folder that cannot be made holds no other back. A store that fails
+        // here fails the write below too, which ends the round.
+        let why = match wants_space(inner, &pull).await {
+            Ok(why) => why,
+            Err(e) => {
+                tracing::warn!("the pull {} cannot start yet: {e:#}", pull.pull_id);
+                Some(CANNOT_START.to_owned())
+            }
+        };
         if why != pull.waiting_for {
             inner
                 .store

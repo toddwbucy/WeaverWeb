@@ -1765,7 +1765,8 @@ mod tests {
     /// **A role's boxes go on in the next line** and do not run past their pane
     /// (#670).
     ///
-    /// Perturbation: leave the wrap out of the rule.
+    /// Perturbations: leave the wrap out of the rule, or let another rule that
+    /// reaches a form keep its parts on one line.
     #[test]
     fn the_role_forms_checkboxes_wrap() {
         let css = css();
@@ -1775,25 +1776,34 @@ mod tests {
             .expect("the role form");
         let open = page[..at].rfind("<form").unwrap();
         let tag = &page[open..at + page[at..].find('>').unwrap()];
-        let mut selectors = vec!["td > form".to_owned()];
-        if let Some((_, rest)) = tag.split_once("class=\"") {
-            for class in rest.split('"').next().unwrap().split_whitespace() {
-                selectors.push(format!(".{class}"));
-                selectors.push(format!("form.{class}"));
-                selectors.push(format!("td > form.{class}"));
+        let classes: Vec<&str> = tag.split_once("class=\"").map_or(Vec::new(), |(_, rest)| {
+            rest.split('"').next().unwrap().split_whitespace().collect()
+        });
+        // Every rule whose last part names a form, whatever it stands in, at
+        // any width of the page.
+        let reaches = |selector: &str| {
+            let last = selector.rsplit([' ', '>', '+', '~']).next().unwrap();
+            let last = last.split([':', '[']).next().unwrap();
+            let mut parts = last.split('.');
+            ["form", "*", ""].contains(&parts.next().unwrap())
+                && !last.is_empty()
+                && parts.all(|class| classes.contains(&class))
+        };
+        let mut wraps = 0;
+        for (at_rule, selectors, body) in rules(&css) {
+            let selectors: Vec<&str> = selectors.split(',').map(str::trim).collect();
+            for (property, value) in declarations(&body) {
+                if !["flex-wrap", "flex-flow"].contains(&property.as_str())
+                    || !selectors.iter().any(|one| reaches(one))
+                {
+                    continue;
+                }
+                let whole = value.split_whitespace().any(|word| word == "wrap");
+                assert!(whole, "{at_rule} {selectors:?} {{ {property}: {value} }}");
+                wraps += usize::from(at_rule.is_empty() && selectors.contains(&"td > form"));
             }
         }
-        let found: Vec<(String, Option<String>)> = selectors
-            .into_iter()
-            .map(|s| {
-                let wrap = last_value(&css, &s, "flex-wrap");
-                (s, wrap)
-            })
-            .collect();
-        assert!(
-            found.iter().any(|(_, w)| w.as_deref() == Some("wrap")),
-            "no rule of the role form wraps it: {found:?}"
-        );
+        assert!(wraps > 0, "no rule of the role form wraps it");
     }
 }
 

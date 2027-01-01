@@ -2,8 +2,9 @@
 //! authority, the register verbs, the mutual-TLS listener with its
 //! admission, heartbeat, startup reset and epoch, presence, the landing of
 //! observations on the register of agents (section 2.12), and the live
-//! window. The client half is `client`, which gate-con (`gate_con`) and
-//! admin-con (`admin_con`) run, both building against `frames`.
+//! window. The client half, which gate-con and admin-con run, and the frames
+//! that both halves speak are WeaverAgent's (`weaver-connectors`, linked by the
+//! tests alone, and `weaver-link`).
 //!
 //! **The exclusion the Spec names is the store's own row lock.** Section 8
 //! serializes admission, teardown and revocation per credential. The

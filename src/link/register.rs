@@ -726,8 +726,27 @@ impl Store {
         let mut tx = conn.begin().await?;
         if let Some(admin) = admin {
             admin.stands(&mut tx).await?;
+        }
+        if let Some(first) = retiring {
+            crate::store::loop_request::retiring_in(&mut tx, first).await?;
+        }
+        // **The retire is ordered on the previous row's version** like every
+        // register verb (Spec 8): the live row is read under the lock and
+        // the update names the version it read.
+        let previous = sqlx::query(
+            "SELECT agent_id, version, gate_fingerprint, admin_fingerprint FROM agent \
+             WHERE box = $1 AND name = $2 AND (gate_state = 'live' OR admin_state = 'live') \
+             FOR UPDATE",
+        )
+        .bind(r#box)
+        .bind(name)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(admin) = admin {
             // **Never over a later register or retirement** of the same box
-            // and name, live or retired since.
+            // and name, live or retired since. Looked for once the live row
+            // is held, or is known to be none: the wait for it may have been
+            // for the very write that ended it.
             let moved: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM agent WHERE box = $1 AND name = $2 \
                  AND (gate_state_at > $3 OR admin_state_at > $3))",
@@ -741,22 +760,7 @@ impl Store {
                 return Err(ChangedSince.into());
             }
         }
-        if let Some(first) = retiring {
-            crate::store::loop_request::retiring_in(&mut tx, first).await?;
-        }
         let (gate_fingerprint, admin_fingerprint) = fingerprints()?;
-        // **The retire is ordered on the previous row's version** like every
-        // register verb (Spec 8): the live row is read under the lock and
-        // the update names the version it read.
-        let previous = sqlx::query(
-            "SELECT agent_id, version, gate_fingerprint, admin_fingerprint FROM agent \
-             WHERE box = $1 AND name = $2 AND (gate_state = 'live' OR admin_state = 'live') \
-             FOR UPDATE",
-        )
-        .bind(r#box)
-        .bind(name)
-        .fetch_optional(&mut *tx)
-        .await?;
         let mut retired_fingerprints = Vec::new();
         if let Some(row) = previous {
             let id: String = row.try_get("agent_id")?;

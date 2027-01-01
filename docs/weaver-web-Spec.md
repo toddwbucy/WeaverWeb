@@ -2132,7 +2132,8 @@ it decides are stated here and in section 2.8, and the reasons are there.
   was issued or revoked; a rotation, the same of its row; and a grant add,
   where that grant was revoked. Each time compared is the store's clock as that
   row is written, its locks held, and never its transaction's start, so a write
-  that waited for a lock is not taken for an earlier one. Step four runs in a task of its own, which a graceful
+  that waited for a lock is not taken for an earlier one; and a register looks
+  once it holds the live row. Step four runs in a task of its own, which a graceful
   shutdown does not wait for once its request has gone: the shutdown drops
   it where it stands, as a crash would (#162).
   Each write

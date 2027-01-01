@@ -2683,3 +2683,36 @@ async fn a_rotation_asked_before_a_revocation_landed_is_refused() {
         .unwrap();
     assert_eq!(states, ("revoked".into(), "live".into()));
 }
+
+/// **A register asked while the live row's revocation is still being written makes no
+/// new one** (#161): it waits for that row, and looks again once the wait is over. One
+/// with nothing written since it was asked lands.
+///
+/// Perturbation: in `register_agent_in`, look for a later write before the live row is
+/// held, and a new row goes live past the revocation.
+#[tokio::test]
+async fn a_register_asked_before_a_revocation_landed_is_refused() {
+    use crate::admin_tests::one_behind_the_other;
+    let Some(rig) = rig().await else { return };
+    let s = rig.store();
+    let (_, session) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    let (id, _) = rig.register(&session, "box-a", "karl").await;
+    let (status, _, page) = {
+        let (uri, ask) = revocation(&id, "gate");
+        rig.post(uri, ask, &session).await
+    };
+    assert_eq!(status, StatusCode::SEE_OTHER, "{page}");
+    let register = form(&[("box", "box-a"), ("name", "karl")]);
+    let writes = [
+        revocation(&id, "admin"),
+        ("/admin/agents/register", register),
+    ];
+    let ended = one_behind_the_other((s, &rig.app, &session), row_held(&id), writes).await;
+    assert_eq!(ended, [StatusCode::SEE_OTHER, StatusCode::CONFLICT]);
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM agent WHERE box = 'box-a'")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 1, "a new row went live past the revocation");
+    rig.register(&session, "box-a", "karl").await;
+}

@@ -72,14 +72,14 @@ async fn running(grants: &[&str]) -> Option<Run> {
 /// outcome naming it and that record's date, the answer's, if one has
 /// landed.
 #[derive(Debug, sqlx::FromRow)]
-struct Shown {
-    at: DateTime<Utc>,
-    outcome: Option<String>,
-    answered: Option<DateTime<Utc>>,
+pub(super) struct Shown {
+    pub(super) at: DateTime<Utc>,
+    pub(super) outcome: Option<String>,
+    pub(super) answered: Option<DateTime<Utc>>,
 }
 
 /// The server's own `show` asks the audit holds on `id`, oldest first.
-async fn server_shows(lab: &Lab, id: &AgentId) -> Vec<Shown> {
+pub(super) async fn server_shows(lab: &Lab, id: &AgentId) -> Vec<Shown> {
     sqlx::query_as::<_, Shown>(
         "SELECT f.at, o.outcome, o.at AS answered FROM audit f LEFT JOIN audit o \
          ON o.answers = f.audit_id WHERE f.target_id = $1 AND f.action = 'show' \
@@ -94,7 +94,7 @@ async fn server_shows(lab: &Lab, id: &AgentId) -> Vec<Shown> {
 
 /// Wait until the audit holds `n` of the server's `show` asks, each
 /// answered.
-async fn wait_shows(lab: &Lab, id: &AgentId, n: usize) -> Vec<Shown> {
+pub(super) async fn wait_shows(lab: &Lab, id: &AgentId, n: usize) -> Vec<Shown> {
     let until = tokio::time::Instant::now() + SOON;
     loop {
         let shows = server_shows(lab, id).await;

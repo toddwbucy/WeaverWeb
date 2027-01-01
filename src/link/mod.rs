@@ -68,6 +68,8 @@ mod deadline_tests;
 #[cfg(test)]
 mod faces_asks_tests;
 #[cfg(test)]
+mod feed_agent_tests;
+#[cfg(test)]
 mod feed_tests;
 #[cfg(all(test, feature = "enrollment"))]
 mod gate_enrollment_tests;
@@ -77,6 +79,8 @@ mod held_turn_tests;
 mod hold_tests;
 #[cfg(test)]
 mod loop_asks_tests;
+#[cfg(test)]
+mod on_the_feed_tests;
 #[cfg(test)]
 mod pairing_tests;
 #[cfg(test)]

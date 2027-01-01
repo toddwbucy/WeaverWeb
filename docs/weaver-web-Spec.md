@@ -3918,8 +3918,8 @@ failed check, by the fingerprint that check read, is not hashed again, the pulle
 remembering each failed check in memory. **One writer per partial**: a
 download takes an exclusive lock on its partial, never waiting for it, and holds it to
 the rename, or to the last read and write of it where it ends before, and then unlocks it and not
-only closes it, since a program begun at that moment holds a copy of the open file (#646); where another holds it, the pull stays running and is taken up again after
-a pause. A task's hold on its pull is given back however the task ends, a panic
+only closes it, since a program begun at that moment holds a copy of the open file (#646); where
+another holds it, the pull stays running and is taken up again after a pause. A task's hold on its pull is given back however the task ends, a panic
 included, and a stopped puller spawns no task. **A re-pick cancels the pull it
 replaces** where it still waits or runs and no other setup's role names it (the
 Planner's reading of 2026-11-29), in the pick's transaction, and the puller is told

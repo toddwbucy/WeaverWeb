@@ -118,8 +118,8 @@ async fn page(app: &axum::Router, uri: &str, session: &str) -> String {
 /// operator's words of 2026-11-13, and their approval of 2026-12-30 for
 /// Analysis): Agents, Analysis, Operations and IAM, each
 /// tab opening the first of its sub-tabs the person may open; then, at the
-/// right, who is signed in and the open-alert count beside it, a status
-/// and not a tab. A page without a session names Operations and
+/// right, the open-alert count, a status and not a tab, and who is signed
+/// in. A page without a session names Operations and
 /// sign-in, as it named Record and sign-in before (The Record itself
 /// answers such a reader with the way to sign in), and the sign-in page,
 /// of no tab, has no second row.
@@ -158,7 +158,7 @@ async fn the_top_row_holds_four_tabs_and_the_status_at_the_right() {
     );
 
     // An open alert on an agent the admin holds a grant on: the count
-    // stands after who, never among the tabs.
+    // stands before the settings and who, never among the tabs.
     let (karl, _) = rig.register(&ada, "box-a", "karl").await;
     let granted = host::grant_add(s, &ada_id, "observer", Some(&karl), None).await;
     assert!(granted.ok, "{}", granted.value);
@@ -184,8 +184,8 @@ async fn the_top_row_holds_four_tabs_and_the_status_at_the_right() {
             ("/analysis", "Analysis"),
             ("/record", "Operations"),
             ("/admin/persons", "IAM"),
-            ("who", ""),
             ("/agents", "1 open alert"),
+            ("who", ""),
         ]),
         "the count is a status at the right"
     );
@@ -194,17 +194,55 @@ async fn the_top_row_holds_four_tabs_and_the_status_at_the_right() {
     let (top, second) = bar(&signed_out);
     assert_eq!(
         links(&top),
-        pairs(&[
-            ("/record", "Operations"),
-            ("/sign-in", "Sign in"),
-            ("who", ""),
-        ]),
-        "the empty who takes the free width, so the theme stands at the right: {signed_out}"
+        pairs(&[("/record", "Operations"), ("/sign-in", "Sign in")]),
+        "nobody is named where nobody is signed in: {signed_out}"
     );
     assert_eq!(current(&top), ["Sign in"]);
     assert!(
         second.is_none(),
         "the sign-in page is of no tab: {signed_out}"
+    );
+}
+
+/// **Sign out stands beside the person's name, last in the bar, apart from
+/// the settings** (#669): the build-status switch and the theme come first,
+/// and the name and the button are one group of their own after them.
+///
+/// Perturbation: draw the person's group before the theme, and the theme
+/// follows it.
+#[tokio::test]
+async fn sign_out_stands_beside_the_name_at_the_bars_end() {
+    let Some(rig) = rig().await else {
+        return;
+    };
+    let (_, ada) = admin(&rig.app, rig.store(), &mut authenticator(), "ada").await;
+    let page = page(&rig.app, "/passkeys", &ada).await;
+    let top = nav(&page, r#"<nav class="masthead">"#).unwrap();
+    let at = |what: &str| top.find(what).unwrap_or_else(|| panic!("no {what}: {top}"));
+    let (switch, theme) = (at(r#"action="/build-status""#), at(r#"action="/theme""#));
+    let (person, out) = (at(r#"<span class="person">"#), at(r#"action="/sign-out""#));
+    assert!(switch < theme && theme < person && person < out, "{top}");
+    assert!(
+        top[person..out].contains(r#"<span class="who">ada &middot; admin</span>"#),
+        "the name stands beside the button: {top}"
+    );
+    assert!(!top[out..].contains("<a href"), "nothing follows: {top}");
+}
+
+/// **The bar breaks its line where the window is too narrow, at every
+/// width** (#669), so nothing of it runs past the page's edge. A browser
+/// draws it; the stylesheet's own rule is what this reads.
+///
+/// Perturbation: break the line under 760 px alone, and the bar's own rule
+/// no longer does.
+#[test]
+fn the_bar_breaks_its_line_at_every_width() {
+    let css = include_str!("../assets/surfaces/instrument.css");
+    let rule = &css[css.find("\n.masthead {").unwrap()..];
+    let rule = &rule[..rule.find('}').unwrap()];
+    assert!(
+        rule.contains("flex-wrap: wrap") && !rule.contains(" height:"),
+        "the bar breaks its line at every width: {rule}"
     );
 }
 
@@ -358,7 +396,9 @@ async fn a_retired_agent_is_in_no_working_list_and_one_line_opens_it() {
     }
     let count = async |session: &str| {
         let (top, _) = bar(&page(&rig.app, "/record", session).await);
-        links(&top).last().unwrap().1.clone()
+        // The last of the bar is who is signed in, the count before it.
+        let links = links(&top);
+        links[links.len() - 2].1.clone()
     };
     assert_eq!(count(&bea).await, "2 open alerts");
     let before = page(&rig.app, "/agents", &bea).await;
@@ -1077,8 +1117,8 @@ async fn the_theme_is_chosen_in_the_masthead_and_drawn_by_the_server() {
     let masthead = &page[page.find(r#"<nav class="masthead">"#).unwrap()..];
     let masthead = &masthead[..masthead.find("</nav>").unwrap()];
     assert!(
-        masthead.find("Sign out").unwrap() < masthead.find(r#"<select name="theme""#).unwrap(),
-        "the theme stands at the right, after sign-out: {masthead}"
+        masthead.find(r#"<select name="theme""#).unwrap() < masthead.find("Sign out").unwrap(),
+        "the theme stands at the right, before the person: {masthead}"
     );
 
     let (status, _, page) = send_as(

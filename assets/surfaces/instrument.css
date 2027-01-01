@@ -233,12 +233,18 @@ a:hover { color: var(--dim); }
 button, input, select, textarea { font: inherit; color: var(--fg); }
 
 /* ---- masthead ---- */
-.masthead { display: flex; gap: var(--space-5); align-items: center; height: var(--masthead-h);
+/* One line where it fits. Where it does not, at whatever width, what has no room goes to a line beneath, so nothing runs past the page's edge (Masthead). */
+.masthead { display: flex; flex-wrap: wrap; gap: 0 var(--space-5); align-items: center; min-height: var(--masthead-h);
   padding: 0 var(--space-5); border-bottom: 1px solid var(--line); background: var(--bg); font: var(--type-nav); }
 .masthead .brand { font-weight: 600; color: var(--fg); text-decoration: none; }
 .masthead a { color: var(--dim); text-decoration: none; padding: var(--space-2) 0; border-bottom: 2px solid transparent; }
 .masthead a.here { color: var(--fg); border-bottom-color: var(--accent); }
-.masthead .who { margin-left: auto; color: var(--faint); font-size: 15px; }
+/* The right end takes the free width before it, and goes to the line beneath whole. In it the person stands last, behind a rule, apart from the settings, with the one act that is theirs beside their name (Masthead). */
+.masthead .bar-end, .masthead .person { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; }
+.masthead .bar-end { margin-left: auto; justify-content: flex-end; gap: var(--space-1) var(--space-4); padding-block: var(--space-1); }
+.masthead .person { gap: var(--space-1) var(--space-3); padding-left: var(--space-4); border-left: 1px solid var(--line); }
+.masthead .person .status { white-space: normal; height: auto; min-height: var(--mark-h); padding-block: 3px; border-radius: var(--r-ctl); }
+.masthead .who { color: var(--fg); font-size: 15px; overflow-wrap: anywhere; }
 .masthead .sign-out button { height: var(--control-h); }
 .agent-switch { display: inline-flex; align-items: center; gap: var(--space-2); font-family: var(--font-mono); font-size: 15px;
   padding: 0 var(--space-3); height: 32px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--inset); }
@@ -521,9 +527,8 @@ label { font: var(--type-label); color: var(--dim); }
 .workspace.full { max-width: none; padding: 0; }
 /* The open-alert count is a status pill among the masthead's links, whose padding and underline would distort it (Masthead). */
 .masthead a.status { padding: 0 11px; border-bottom-width: 1px; }
-/* The brand and the sign-out button keep their one line; at phone width the masthead's row wraps, its links to a second line, rather than running past the page's edge (Masthead). */
+/* The brand and the sign-out button keep their one line (Masthead). */
 .masthead .brand, .masthead .sign-out button { white-space: nowrap; }
-@media (max-width: 760px) { .masthead { flex-wrap: wrap; height: auto; min-height: var(--masthead-h); row-gap: 0; padding-block: var(--space-1); } }
 /* The body's padding is the pane's spacing, so its first and last child carry no margin of their own (Pane). */
 .pane > .body > :first-child { margin-top: 0; }
 .pane > .body > :last-child { margin-bottom: 0; }

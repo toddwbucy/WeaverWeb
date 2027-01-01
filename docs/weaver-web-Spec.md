@@ -16094,7 +16094,10 @@ paragraph above takes. Without the binding, a dropped connection removed
 from the live set and replaced before its socket's teardown finished would
 have the replacement record connected and the old teardown then land
 disconnected with a higher arrival number, so the row would read the plane
-missing while it was relaying.
+missing while it was relaying. A disconnect that the store refused is tried
+again every second until it lands. Each try waits for its row at most a
+quarter of a second and then goes on to the next, so that one row that is
+held keeps no other agent's disconnect waiting (#163).
 
 ### 8.1 The install
 

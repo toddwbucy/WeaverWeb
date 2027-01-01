@@ -6586,11 +6586,7 @@ impl Inner {
     async fn reconcile_teardowns(&self) {
         let pending: Vec<(AgentId, Plane, i64)> = self.failed_teardowns.lock().unwrap().clone();
         for (agent, plane, incarnation) in pending {
-            match self
-                .store
-                .teardown(&agent, plane, incarnation, |_| {})
-                .await
-            {
+            match self.store.teardown_again(&agent, plane, incarnation).await {
                 Ok(landed) => {
                     tracing::info!(
                         "{agent} ({plane}) incarnation {incarnation}: the deferred teardown {}",

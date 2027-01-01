@@ -479,6 +479,44 @@ fn audited(sql: String) -> sqlx::AssertSqlSafe<String> {
     sqlx::AssertSqlSafe(sql)
 }
 
+/// How long a teardown that is tried again waits for its agent's row.
+const RETRY_WAITS: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The teardown in `tx`, whose caller has set how long it waits for the row.
+async fn torn_down(
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    agent_id: &AgentId,
+    plane: Plane,
+    incarnation: i64,
+    uninstall: impl FnOnce(bool),
+) -> anyhow::Result<bool> {
+    let p = plane_columns(plane);
+    let (live, at_rest): (Option<i64>, bool) = sqlx::query_as(audited(format!(
+        "SELECT {p}_incarnation, \
+         coalesce(load_state = 'unloaded' AND in_transition_at IS NULL, false) \
+         FROM agent WHERE agent_id = $1 FOR UPDATE"
+    )))
+    .bind(agent_id.as_str())
+    .fetch_one(&mut *tx)
+    .await?;
+    // The uninstall runs under the lock whatever the row says, so the
+    // live map never holds an entry the row no longer names.
+    uninstall(at_rest);
+    if live != Some(incarnation) {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    sqlx::query(audited(format!(
+        "UPDATE agent SET {p}_connected = false, {p}_link_at = now(), {p}_incarnation = NULL \
+         WHERE agent_id = $1"
+    )))
+    .bind(agent_id.as_str())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
 impl Store {
     /// One registered agent by identity.
     pub async fn agent(&self, id: &AgentId) -> anyhow::Result<Option<Agent>> {
@@ -1295,32 +1333,27 @@ impl Store {
         incarnation: i64,
         uninstall: impl FnOnce(bool),
     ) -> anyhow::Result<bool> {
-        let p = plane_columns(plane);
+        let tx = self.pool.begin().await?;
+        torn_down(tx, agent_id, plane, incarnation, uninstall).await
+    }
+
+    /// **A teardown tried again** (#163): as [`Self::teardown`], but a row
+    /// that another holds is not waited for past [`RETRY_WAITS`], an error
+    /// then, so that one such row holds no other's teardown back. The wait is
+    /// the store's own to end: one that was only dropped here would go on at
+    /// its connection, and each try would take one more of the pool.
+    pub async fn teardown_again(
+        &self,
+        agent_id: &AgentId,
+        plane: Plane,
+        incarnation: i64,
+    ) -> anyhow::Result<bool> {
         let mut tx = self.pool.begin().await?;
-        let (live, at_rest): (Option<i64>, bool) = sqlx::query_as(audited(format!(
-            "SELECT {p}_incarnation, \
-             coalesce(load_state = 'unloaded' AND in_transition_at IS NULL, false) \
-             FROM agent WHERE agent_id = $1 FOR UPDATE"
-        )))
-        .bind(agent_id.as_str())
-        .fetch_one(&mut *tx)
-        .await?;
-        // The uninstall runs under the lock whatever the row says, so the
-        // live map never holds an entry the row no longer names.
-        uninstall(at_rest);
-        if live != Some(incarnation) {
-            tx.rollback().await?;
-            return Ok(false);
-        }
-        sqlx::query(audited(format!(
-            "UPDATE agent SET {p}_connected = false, {p}_link_at = now(), {p}_incarnation = NULL \
-             WHERE agent_id = $1"
-        )))
-        .bind(agent_id.as_str())
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(true)
+        sqlx::query("SELECT set_config('lock_timeout', $1, true)")
+            .bind(format!("{}ms", RETRY_WAITS.as_millis()))
+            .execute(&mut *tx)
+            .await?;
+        torn_down(tx, agent_id, plane, incarnation, |_| {}).await
     }
 
     /// **The authority lock** (Spec 8): a session-level advisory lock on

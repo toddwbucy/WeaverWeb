@@ -140,16 +140,38 @@ fn write_synced(path: &Path, content: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Flush a directory's entries to disk.
+/// Flush a directory's entries to disk. Anything but a directory at the path
+/// is refused at the open, which never waits on it.
 fn sync_dir(dir: &Path) -> anyhow::Result<()> {
-    std::fs::File::open(dir)
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY)
+        .open(dir)
         .and_then(|d| d.sync_all())
         .map_err(|e| anyhow::anyhow!("syncing {}: {e}", dir.display()))
 }
 
+/// One file of the set, read without following a symbolic link and without
+/// waiting, so a FIFO at its name is refused at once.
 fn read(dir: &Path, name: &str) -> anyhow::Result<String> {
-    std::fs::read_to_string(dir.join(name))
-        .map_err(|e| anyhow::anyhow!("reading {}: {e}", dir.join(name).display()))
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = dir.join(name);
+    let failed = |e: std::io::Error| anyhow::anyhow!("reading {}: {e}", path.display());
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&path)
+        .map_err(failed)?;
+    anyhow::ensure!(
+        file.metadata().map_err(failed)?.is_file(),
+        "{} is not a regular file",
+        path.display()
+    );
+    let mut text = String::new();
+    file.read_to_string(&mut text).map_err(failed)?;
+    Ok(text)
 }
 
 /// A sibling of the authority's directory, named for its role.
@@ -832,5 +854,46 @@ mod tests {
         assert_eq!(minted.fingerprint.len(), 64);
         assert!(minted.key_pem.contains("PRIVATE KEY"));
         assert!(!minted.certificate_pem.contains("PRIVATE KEY"));
+    }
+
+    /// A FIFO at a name the authority reads is refused, never waited on (#131).
+    ///
+    /// Perturbation: drop `O_NONBLOCK` from `read`'s flags and the load still
+    /// waits on the FIFO after five seconds.
+    #[test]
+    fn a_fifo_at_the_keys_name_is_refused_without_waiting() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::OpenOptionsExt;
+        let dir = crate::test_dir::tempdir().unwrap();
+        let path = dir.path().join("authority");
+        Authority::init(&path, "weaver-web", &[]).unwrap();
+        assert!(Authority::load(&path).is_ok(), "the authority loads whole");
+        let key = path.join(AUTHORITY_KEY);
+        std::fs::remove_file(&key).unwrap();
+        let name = std::ffi::CString::new(key.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `name` is a NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let loading = std::thread::spawn(move || {
+            let loaded = Authority::load(&path)
+                .map(|_| ())
+                .map_err(|e| e.to_string());
+            let _ = tx.send(loaded);
+        });
+        let loaded = rx.recv_timeout(std::time::Duration::from_secs(5));
+        if loaded.is_err() {
+            // An open that waits for a writer returns once one opens.
+            let _writer = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&key);
+        }
+        assert!(
+            loaded.is_ok(),
+            "the load still waited on the FIFO after 5 s"
+        );
+        loading.join().unwrap();
+        let loaded = loaded.unwrap();
+        assert!(loaded.is_err(), "a FIFO was loaded as the key: {loaded:?}");
     }
 }

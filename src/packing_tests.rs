@@ -1395,3 +1395,31 @@ async fn a_removal_that_fails_reads_no_pack_again_and_waits_an_hour() {
     there.turn(late + TimeDelta::hours(1), FULL).await;
     assert_eq!(loose(), [false; 2]);
 }
+
+/// **A loose file that stays, of another length than the packed copy, asks for no
+/// right to its folder**: where the files of a pack stay so, in a folder that gives
+/// none, step 7 is done.
+///
+/// Perturbation: ask for the right to the folder of every run of the pack.
+///
+/// conforms: web-the-packs-are-looked-after-behind-the-catch
+#[tokio::test]
+async fn a_file_that_stays_asks_for_no_right_to_its_folder() {
+    use std::io::Write;
+    let Some(rig) = rig().await else { return };
+    let (alerts, _tasks) = Alerts::start(rig.fresh.store.clone(), None);
+    let sealed = rig.sealed().await;
+    for n in [2, 7] {
+        let file = std::fs::OpenOptions::new().append(true).open(rig.loose(n));
+        file.unwrap().write_all(b"more").unwrap();
+    }
+    let runs = rig.loose(2).parent().unwrap().to_owned();
+    let mode = |mode| std::fs::set_permissions(&runs, PermissionsExt::from_mode(mode)).unwrap();
+    mode(0o500);
+    let late = sealed.sealed_at.unwrap() + TimeDelta::days(8);
+    job(&rig, Kept::Stands, &alerts).turn(late, FULL).await;
+    mode(0o700);
+    assert!(rig.loose(2).exists() && rig.loose(7).exists());
+    let row = rig.row(&sealed.pack_id).await;
+    assert!(row.loose_gone_at.is_some(), "{row:?}");
+}

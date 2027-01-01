@@ -175,11 +175,20 @@ pub(crate) fn loose_length(
 
 /// **Whether the own file of a run can be removed**, asked before the pack
 /// that holds the run is read whole for it: an error where the folder of it
-/// gives this server no right to change it.
-pub(crate) fn removable(dir: &Path, agent_id: &str, feed_id: &str, run_n: u64) -> io::Result<()> {
+/// gives this server no right to change it. One that [`remove_loose`] keeps,
+/// of another length than `length`, needs none.
+pub(crate) fn removable(
+    dir: &Path,
+    agent_id: &str,
+    (feed_id, run_n): (&str, u64),
+    length: u64,
+) -> io::Result<()> {
     let path = run_file(dir, agent_id, feed_id, run_n);
-    if !path.try_exists()? {
-        return Ok(());
+    match std::fs::metadata(&path) {
+        Ok(file) if file.len() != length => return Ok(()),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
     }
     let folder = path.parent().unwrap_or(dir).as_os_str().as_bytes();
     let folder = std::ffi::CString::new(folder)?;

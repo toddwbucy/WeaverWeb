@@ -14848,6 +14848,7 @@ fault at one pack is a line of the log that holds up no other:
   gives no loose file up, and one that fails the check of step 7 is looked at in the same turn. A
   step 7 that cannot be done is tried again an hour later. Whether the runs' own files can be removed
   is asked before the pack is read whole, and that they cannot be is no reason to read it (#682).
+  A file that stays, its length another than the packed copy's, is not asked about.
 - **It reads one whole pack an hour** against its SHA-256, the one that was read longest ago
   (`checked_at`, migration `0099`). One that the drive does not give back fails the check as one
   that was changed does. A pack that nobody could read at that moment, since another hand was at

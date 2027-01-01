@@ -878,7 +878,7 @@ pub async fn free(
         let _held = held;
         let mut step = step(pace, stopping);
         for run in &runs {
-            if let Err(why) = removable(&dir, &agent, &run.feed_id, run.run_n) {
+            if let Err(why) = removable(&dir, &agent, (&run.feed_id, run.run_n), run.length) {
                 return Ok(Freed::NotRemoved { read: false, why });
             }
         }

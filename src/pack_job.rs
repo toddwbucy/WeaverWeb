@@ -21,7 +21,7 @@ use tokio::sync::watch;
 
 use crate::alerting::Alerts;
 use crate::pack_ahead::{self, Ahead};
-use crate::packing::{self, Found, Keeper, Kept, LOOSE_STAY, Made, Pace};
+use crate::packing::{self, Found, Freed, Keeper, Kept, LOOSE_STAY, Made, Pace};
 use crate::store::pack::{PackRow, PackState};
 use crate::store::{AgentId, Store};
 
@@ -48,6 +48,9 @@ pub struct Job {
     pub silent: Mutex<HashMap<String, DateTime<Utc>>>,
     /// The agents that were asked in vain for their list, and when.
     pub vain: Mutex<HashMap<String, DateTime<Utc>>>,
+    /// The packs whose loose files could not be removed, and when that was
+    /// tried last.
+    pub stuck: Mutex<HashMap<String, DateTime<Utc>>>,
 }
 
 /// The agent's admin, whose silence is an answer once it lasted a day.
@@ -233,22 +236,42 @@ impl Job {
             PackState::Sealed | PackState::Missing => {
                 let since = |at: Option<DateTime<Utc>>, of| at.is_some_and(|at| now - at >= of);
                 // Step 7, which is tried once an hour where it cannot be done.
+                let tried = self.stuck.lock().unwrap().get(&row.pack_id).copied();
                 let frees = row.state == PackState::Sealed
                     && row.loose_gone_at.is_none()
                     && since(row.sealed_at, LOOSE_STAY)
-                    && !row.checked_at.is_some_and(|at| within_the_hour(at, now));
-                let freed = frees
-                    && match packing::free(store, dir, row, pace, stopping).await {
-                        Ok(freed) => freed,
-                        Err(e) => {
-                            let (agent, count) = (&row.agent_id, row.count);
-                            tracing::error!("{agent}: pack {count}: its runs' own files: {e:#}");
-                            false
+                    && ![row.checked_at, tried]
+                        .into_iter()
+                        .flatten()
+                        .any(|at| within_the_hour(at, now));
+                // **A look follows only where the pack itself is in doubt**, or
+                // it is the hour's (#682): that a file cannot be removed says
+                // nothing of the pack.
+                let (mut read, mut look) = (false, whole);
+                if frees {
+                    let (agent, count) = (&row.agent_id, row.count);
+                    let mut stuck = None;
+                    match packing::free(store, dir, row, pace, stopping).await {
+                        Ok(Freed::Gone) => read = true,
+                        Ok(Freed::NotSealed) => look = true,
+                        Ok(Freed::NotRemoved { read: whole, why }) => {
+                            tracing::error!("{agent}: pack {count}: its runs' own files: {why}");
+                            (read, stuck) = (whole, Some(now));
                         }
+                        Err(e) => {
+                            tracing::error!("{agent}: pack {count}: its runs' own files: {e:#}");
+                            look = true;
+                        }
+                    }
+                    let mut all = self.stuck.lock().unwrap();
+                    match stuck {
+                        Some(now) => all.insert(row.pack_id.clone(), now),
+                        None => all.remove(&row.pack_id),
                     };
-                if freed {
+                }
+                if read {
                     store.pack_checked(&row.pack_id).await?;
-                } else if whole || frees {
+                } else if look {
                     let found = packing::look(store, dir, row, true, pace, stopping).await;
                     // One that nobody could read now keeps its turn. A fault
                     // does not, so that no pack holds up the others.

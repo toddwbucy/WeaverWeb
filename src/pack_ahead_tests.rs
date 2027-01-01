@@ -182,6 +182,7 @@ async fn rig() -> Option<Rig> {
         stopping: watch::channel(false).1,
         silent: Default::default(),
         vain: Default::default(),
+        stuck: Default::default(),
     };
     Some(Rig {
         agent,

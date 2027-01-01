@@ -186,7 +186,6 @@
   --type-id: 400 15px/1.55 var(--font-mono);
   --type-path: 400 14px/1.5 var(--font-mono);
   --type-pill: 400 14px/1.2 var(--font-mono);
-  --type-terminal: 400 17px/1.5 var(--font-mono);
   --type-stage-numeral: 600 14px/1 var(--font-mono);
   --space-1: 4px;
   --space-2: 8px;
@@ -197,7 +196,6 @@
   --space-8: 32px;
   --space-12: 48px;
   --gutter: 28px;
-  --grid-pitch: 24px;
   /* corners, tokens.json's radius: a control 12px, a card or a pane 20px, a floating panel 24px;
      the older names are aliases, so every rule naming them takes the new corners */
   --r-ctl: 12px;
@@ -213,16 +211,9 @@
   --mark-h: 28px;
   --text-w: 760px;
   --content-w: 1320px;
-  --loop-left-w: 360px;
   --loop-strip-h: 260px;
-  --loop-contract-w: 480px;
-  --loop-details-w: 360px;
-  --loop-left-floor: 360px;
-  --loop-contract-floor: 480px;
-  --loop-details-floor: 360px;
   --claude-floor: 892px;
   --board-floor: 1200px;
-  --rail-w: 44px;
   --gap-w: 16px;
   --claude-w: 892px;
   --ease: cubic-bezier(.16, 1, .3, 1);

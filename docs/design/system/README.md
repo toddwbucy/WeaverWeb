@@ -25,7 +25,7 @@ Weaver Web's role names stay, each an alias of a unified token, so a rule names 
 
 | Role | Unified token | What it paints |
 | --- | --- | --- |
-| `bg` | `bg` | the page, and the board's canvas with its dot grid (`grid`, 24px pitch) |
+| `bg` | `bg` | the page |
 | `panel` | `surface` | every pane |
 | `inset` | `raise` | a pane's header, a table head, a field, a soft button |
 | `line`, `line-soft` | `hair-2`, `hair` | borders and dividers, the ink at low alpha, never a fixed tint |

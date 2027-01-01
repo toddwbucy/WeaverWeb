@@ -14339,7 +14339,7 @@ loops on the data-cycle page, section 6.5) come in a later act, over the asks be
   - **A loop's install by name** (`LoopInstall::named`, the name and the cap judged when it
     is made): the frame names the loop and its cap, the install's record keeps both
     (`loop_install`'s two columns, absent on every row kept before, which reads as
-    `default` at 8, `Store::loop_install_names`), and `loop_installed` must name the
+    `default` at 8, `Store::loop_installed`), and `loop_installed` must name the
     digest, the size, the loop and the cap, 8 where none was asked. An install naming
     neither goes as before to any connection that stated `loop`.
   - **A read by name** (`Act::ReadNamedLoop`) asks `read_loop` naming the loop, by

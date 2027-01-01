@@ -373,8 +373,7 @@ impl Store {
     /// **An entry's newest `most` drafts**, newest first: the box's head
     /// with its value, and its older versions by digest and length alone,
     /// each `value` empty (CodeRabbit on #416), since the page lists them and
-    /// draws no value of theirs; [`Store::state_draft_version`] reads one's
-    /// value where a difference needs it.
+    /// draws no value of theirs.
     pub async fn state_drafts(&self, entry_id: &str, most: i64) -> anyhow::Result<Vec<Draft>> {
         let rows = sqlx::query(
             "SELECT version, CASE WHEN version = max(version) OVER () THEN value ELSE '' END \

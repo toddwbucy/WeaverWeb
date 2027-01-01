@@ -194,9 +194,6 @@ pub enum Target<'a> {
     /// An agent's setup, by its own identity (`st-`), for every write of
     /// the setup pages (Spec 6.2).
     Setup(&'a str),
-    /// An operator's SSH public key, by its own identity (`sk-`), for its
-    /// add and its removal (Spec 6.2).
-    SshKey(&'a str),
     /// An ask to Claude Code's services, by its own identity (`ca-`), its
     /// details in its `claude_ask` row (Spec 2.16, migration `0040`).
     Ask(&'a str),
@@ -277,7 +274,6 @@ impl Target<'_> {
             Target::HuggingFace => "hugging_face",
             Target::ModelPull(_) => "model_pull",
             Target::Setup(_) => "setup",
-            Target::SshKey(_) => "ssh_key",
             Target::Ask(_) => "ask",
             Target::Loop(_) => "loop",
             Target::Object(_) => "object",
@@ -315,7 +311,6 @@ impl Target<'_> {
             | Target::Declaration(id)
             | Target::ModelPull(id)
             | Target::Setup(id)
-            | Target::SshKey(id)
             | Target::Ask(id)
             | Target::Loop(id)
             | Target::Object(id)
@@ -772,19 +767,6 @@ impl Store {
             .await?
             .ok_or_else(|| anyhow::anyhow!("{first} is not a first record"))?;
         Ok(id)
-    }
-
-    /// **Whether an `ok` outcome answers `first`**: the one read-back for
-    /// every act whose `ok` outcome commits with it, where the commit's
-    /// answer was lost. The audit is append-only, so no later act can erase
-    /// what this reads.
-    pub async fn outcome_landed(&self, first: &str) -> anyhow::Result<bool> {
-        Ok(sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM audit WHERE answers = $1 AND outcome = 'ok')",
-        )
-        .bind(first)
-        .fetch_one(&self.pool)
-        .await?)
     }
 
     /// **A refusal at the first gate, as one record**, since nothing acted.

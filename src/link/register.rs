@@ -1073,15 +1073,6 @@ impl Store {
         Ok(retired)
     }
 
-    /// **Every live credential revoked**, which is what rotating the
-    /// authority means (Spec 8): each client config pinned the old
-    /// certificate, so each agent is re-registered after. Answers how many
-    /// rows were retired.
-    pub async fn revoke_every_credential(&self, author: Option<&str>) -> anyhow::Result<u64> {
-        let mut conn = self.pool.acquire().await?;
-        Self::revoke_every_credential_on(&mut conn, author, None).await
-    }
-
     /// The same on a given connection: a verb that holds the authority
     /// lock runs its store work on the lock's own session, so a lost session
     /// kills the transaction with it.

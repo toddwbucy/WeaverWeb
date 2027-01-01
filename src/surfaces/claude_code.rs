@@ -16,8 +16,9 @@
 //! **Each ask takes the admin writes' order** (Spec 2.13): the body parsed
 //! to an ask and measured against its bounds, before anything is recorded;
 //! the admin gate with its one refusal record; then, in a task a dropped
-//! request cannot cut, the ask's first record, its row written in the
-//! identity transaction that re-checks the grant (`store::claude`), the
+//! request cannot cut, the person's grant on the agent where the ask is of
+//! one ([`granted`]), the ask's first record, its row written in the
+//! identity transaction that re-checks both grants (`store::claude`), the
 //! service dialed, and the outcome: `ok` where the service answered with
 //! anything but a refusal, a `send`'s run committed with it, and `failed`
 //! where it refused or was not sent the ask. **An ask sent and given no
@@ -42,7 +43,7 @@ use crate::claude::{run, service, tester};
 use crate::config::ServerConfig;
 use crate::store::AgentId;
 use crate::store::Store;
-use crate::store::audit::Target;
+use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::claude::{AskRow, draw_ask_id, is_run_id};
 use crate::store::claude_conversation::{Awaited, OpenTurn, TurnPage, TurnRow, draw_turn_id};
 use crate::surfaces::admin::{fault, first_of, refused, step_four, writer};
@@ -225,9 +226,7 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
             ));
         }
         // **A read and a test name the agent whose folder they act in**
-        // (the Planner's round on #440, 2026-12-12), recorded as the
-        // register holds it: an agent it does not hold is recorded as none
-        // (`Store::claude_ask_row`), and the service answers it.
+        // (the Planner's round on #440, 2026-12-12).
         ConsoleAsk::Claude(Ask::Read { path, agent }) => {
             if path.len() > PATH_BOUND {
                 return Err((StatusCode::BAD_REQUEST, "a path is at most 4096 bytes"));
@@ -484,10 +483,15 @@ pub(crate) async fn asked_then_from(
     };
     let client = seams.client.clone();
     step_four(&seams.policy, async move {
+        // **An ask of an agent takes a grant on it** (Spec 2.16), before
+        // anything of the agent is read; the ask's row reads it again.
+        let of = match granted(&store, &session, &ask, &ask_id, &action).await {
+            Ok(of) => of,
+            Err(answer) => return answer,
+        };
         // **A send naming an agent is a turn of its conversation**: the
         // conversation opened at its first turn, the send carrying its
-        // latest session, begun or continued, before any record. An agent
-        // not in the register is answered as unknown.
+        // latest session, begun or continued, before any record.
         let mut ask = ask;
         // **Every send carries the mode in use at its start and that mode's
         // app prompt in use then** (Spec 2.16), the console's switch,
@@ -551,6 +555,7 @@ pub(crate) async fn asked_then_from(
                 &first,
                 &ask_id,
                 &row,
+                of.as_ref(),
             )
             .await
         {
@@ -786,6 +791,67 @@ pub(crate) async fn asked_then_from(
     .await
 }
 
+/// **The agent an ask is of, once the person holds a live grant on it**
+/// (Spec 2.16): the one it names, or the one whose turn the run it reads
+/// is. A person with no grant on it is answered as for an unknown agent,
+/// with one refusal record. `None` for an ask that is of no agent, and for
+/// a `stop`, which reads nothing of the agent's and ends the one run that
+/// every other ask waits for.
+async fn granted(
+    store: &Store,
+    session: &Session,
+    ask: &ConsoleAsk,
+    ask_id: &str,
+    action: &str,
+) -> Result<Option<AgentId>, Response> {
+    let of = match (ask.agent(), ask) {
+        (Some(agent), _) => Some(agent.parse::<AgentId>().map_err(|_| {
+            bad(
+                StatusCode::BAD_REQUEST,
+                "an agent is ag- and sixteen lowercase hex",
+            )
+        })?),
+        (None, ConsoleAsk::Claude(Ask::Run { run, .. })) => {
+            store.claude_agent_of_run(run).await.map_err(fault)?
+        }
+        (None, _) => None,
+    };
+    let Some(of) = of else {
+        return Ok(None);
+    };
+    let roles = store
+        .roles_on(&session.person_id, &of)
+        .await
+        .map_err(fault)?;
+    if !roles.is_empty() {
+        return Ok(Some(of));
+    }
+    // One that is not in the register is unknown to everybody: no record.
+    if store.agent(&of).await.map_err(fault)?.is_none() {
+        return Err(bad(StatusCode::NOT_FOUND, NO_SUCH_AGENT));
+    }
+    let principal = Principal::Person {
+        person_id: &session.person_id,
+        method: PersonMethod::Session,
+    };
+    match store
+        .audit_refusal(
+            principal,
+            Target::Ask(ask_id),
+            action,
+            "no grant on the agent",
+        )
+        .await
+    {
+        Ok(_) => Err(bad(StatusCode::NOT_FOUND, NO_SUCH_AGENT)),
+        Err(e) => Err(fault(e.context("the refusal could not be recorded"))),
+    }
+}
+
+/// What an ask of an agent answers where the register holds no such agent,
+/// and where the person holds no grant on it.
+pub(crate) const NO_SUCH_AGENT: &str = "no agent of that identity";
+
 /// **The turn a send naming an agent is**, its conversation opened at its
 /// first, and the send given the conversation's latest session: begun
 /// where no turn has run in it, continued where one has in `mode`, and the
@@ -816,7 +882,7 @@ async fn turn_of(
     };
     let conversation = match store.claude_conversation(&id).await {
         Ok(Some(conversation)) => conversation,
-        Ok(None) => return Err(bad(StatusCode::NOT_FOUND, "no agent of that identity")),
+        Ok(None) => return Err(bad(StatusCode::NOT_FOUND, NO_SUCH_AGENT)),
         Err(e) => return Err(fault(e)),
     };
     // **Under the hooks, the column sends nothing for the agent** (Spec

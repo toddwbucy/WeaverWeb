@@ -256,6 +256,38 @@ impl ConsoleAsk {
             ConsoleAsk::Test(TestAsk::Test { .. }) => "test",
         }
     }
+
+    /// **The agent the ask names**, whose folder, conversation or memory it
+    /// is of; none where it names none. Every kind is listed, so a new one
+    /// says which it is.
+    pub fn agent(&self) -> Option<&str> {
+        match self {
+            ConsoleAsk::Claude(
+                Ask::Send { agent, .. }
+                | Ask::Read { agent, .. }
+                | Ask::Missing { agent }
+                | Ask::Memory { agent },
+            )
+            | ConsoleAsk::Test(TestAsk::Test { agent, .. }) => agent.as_deref(),
+            ConsoleAsk::Claude(
+                Ask::Write { agent, .. }
+                | Ask::LayState { agent, .. }
+                | Ask::List { agent }
+                | Ask::LayReference { agent, .. }
+                | Ask::HooksOpen { agent, .. }
+                | Ask::HooksClose { agent }
+                | Ask::HooksForceClose { agent },
+            ) => Some(agent),
+            ConsoleAsk::Claude(
+                Ask::Run { .. }
+                | Ask::Stop { .. }
+                | Ask::CredentialSet { .. }
+                | Ask::CredentialCheck
+                | Ask::CredentialClear
+                | Ask::CredentialStatus,
+            ) => None,
+        }
+    }
 }
 
 /// How a draft's test ended.

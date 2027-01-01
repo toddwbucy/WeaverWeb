@@ -121,6 +121,7 @@ pub(crate) fn refused(refusal: &Refusal) -> Response {
         Refusal::Stale
         | Refusal::Taken(_)
         | Refusal::HoldsPasskey
+        | Refusal::Disabled
         | Refusal::SignsInByToken
         | Refusal::LastAdmin
         | Refusal::Already

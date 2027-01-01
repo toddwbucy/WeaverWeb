@@ -22,6 +22,13 @@ use crate::store::{AgentId, Store};
 /// and says so.
 const TEXT_BOUND: usize = 4096;
 
+/// **The tuples whose latest answered check has no row** (Spec 6.2, step
+/// 3), held in the server's memory alone.
+pub type Unkept = std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>;
+
+/// What the Build step says of a check whose row was never kept.
+pub const NOT_KEPT: &str = "The check's answer was not kept: press Check the model again.";
+
 /// **A check's outcome as its row keeps it** (Spec 6.2, step 3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckOutcome {
@@ -388,7 +395,22 @@ impl Store {
         .bind(refusal)
         .execute(&self.pool)
         .await?;
+        self.unkept_checks.lock().unwrap().remove(tuple_id);
         Ok(())
+    }
+
+    /// **A check answered and its row given up**: until a later one is kept,
+    /// no older row of the tuple is drawn as its check.
+    pub(crate) fn check_not_kept(&self, tuple_id: &str) {
+        self.unkept_checks
+            .lock()
+            .unwrap()
+            .insert(tuple_id.to_owned());
+    }
+
+    /// Whether the tuple's latest answered check has no row.
+    pub fn check_unkept(&self, tuple_id: &str) -> bool {
+        self.unkept_checks.lock().unwrap().contains(tuple_id)
     }
 
     /// **The tuple's latest check**, which stands (Spec 6.2, step 4).

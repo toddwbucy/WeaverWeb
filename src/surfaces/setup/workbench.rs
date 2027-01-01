@@ -871,6 +871,9 @@ pub(super) struct StepAsk {
 #[derive(Default)]
 struct Past {
     checked: Option<crate::store::model_check::ModelCheck>,
+    /// A later check answered and its row was not kept: `checked` is then
+    /// none, whatever older row stands.
+    unkept: bool,
     laid: Option<String>,
     /// The saved version laid.
     laid_id: Option<String>,
@@ -908,7 +911,13 @@ impl Past {
             ),
             _ => (false, None),
         };
+        let tuple = store
+            .deployment_tuple(&setup.setup_id)
+            .await?
+            .map(|c| c.tuple_id);
+        let unkept = tuple.as_deref().is_some_and(|t| store.check_unkept(t));
         Ok(Past {
+            unkept,
             started,
             laid_id,
             template,
@@ -918,9 +927,9 @@ impl Past {
             },
             loaded: row.as_ref().is_some_and(reads_loaded),
             talks: row.as_ref().is_some_and(|r| r.gate.connected),
-            checked: match store.deployment_tuple(&setup.setup_id).await? {
-                Some(c) => store.latest_model_check(&c.tuple_id).await?,
-                None => None,
+            checked: match tuple {
+                Some(tuple) if !unkept => store.latest_model_check(&tuple).await?,
+                _ => None,
             },
             laid: match agent {
                 Some(agent) => state::laid_name(store, agent).await?,
@@ -1561,6 +1570,10 @@ async fn building(
     {
         checked.state = PartState::Failed;
         checked.said = super::confirm::check_said(check);
+    }
+    if !open && running.is_none() && past.unkept {
+        checked.state = PartState::Failed;
+        checked.said = crate::store::model_check::NOT_KEPT.to_owned();
     }
     let mut agent_made = part(
         "The appliance makes the agent",

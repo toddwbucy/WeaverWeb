@@ -1405,3 +1405,96 @@ async fn a_check_whose_row_fails_to_write_is_kept_on_a_later_try() {
     .unwrap();
     assert_eq!((rows, tries), (1, 3), "one row, on the third try");
 }
+
+/// **An answered check whose row is never kept does not leave the older pass
+/// drawn** as the model's check (#409).
+///
+/// Perturbation: drop the task's `check_not_kept` after its last try, and
+/// the older pass is drawn as done.
+#[tokio::test]
+async fn an_answer_not_kept_does_not_leave_the_older_pass_drawn() {
+    let reported = Arc::new(Reported::default());
+    *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
+    let Some((rig, _fake, _, _cache)) =
+        crate::setup_models_tests::rig_boxed(true, reported.clone()).await
+    else {
+        return;
+    };
+    let s = rig.store();
+    let _identities = crate::hugging_face::base_identity::BaseIdentities::start(
+        s.clone(),
+        rig.puller.cache().clone(),
+        rig.puller.verified(),
+    );
+    let (_, ada) = crate::admin_tests::admin(
+        &rig.app,
+        s,
+        &mut crate::passkeys_tests::authenticator(),
+        "ada",
+    )
+    .await;
+    let setup = confirmed(&rig, &reported, &ada, "karl", false).await;
+    let tuple = tuple_of(s, &setup).await;
+    let (status, body, _) = post(&rig, &ada, &setup, "confirm/check", &[]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert!(kept_after(s, &tuple, &[]).await.passed());
+    let page = step_page(&rig.app, &setup, "build", &ada).await;
+    assert_eq!(parts(&page)[3], "done", "the pass is drawn: {page}");
+
+    // Every later write of a check's row is refused, and counted.
+    for sql in [
+        "CREATE SEQUENCE model_check_refusals",
+        "CREATE FUNCTION model_check_refused() RETURNS trigger AS $$ \
+         BEGIN PERFORM nextval('model_check_refusals'); \
+         RAISE EXCEPTION 'the test refuses this write'; END \
+         $$ LANGUAGE plpgsql",
+        "CREATE TRIGGER model_check_refused BEFORE INSERT ON model_check \
+         FOR EACH ROW EXECUTE FUNCTION model_check_refused()",
+    ] {
+        sqlx::query(sql).execute(&s.pool).await.unwrap();
+    }
+    rig.checks.answer(Answering::Outcome(
+        1,
+        json!({"kind": "model_unread", "path": "m-00001-of-00002.gguf",
+               "reason": "header-bound"}),
+    ));
+    // The first check gives its place up once its row is written.
+    let mut asked = post(&rig, &ada, &setup, "confirm/check", &[]).await;
+    for _ in 0..100 {
+        if asked.0 != StatusCode::CONFLICT {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        asked = post(&rig, &ada, &setup, "confirm/check", &[]).await;
+    }
+    let (status, body, _) = asked;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    // The server's five tries take 15 seconds.
+    let mut tries = 0i64;
+    for _ in 0..800 {
+        tries = sqlx::query_scalar(
+            "SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM model_check_refusals",
+        )
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+        if tries >= 5 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(tries, 5, "every try was refused");
+    let mut page = String::new();
+    for _ in 0..100 {
+        page = step_page(&rig.app, &setup, "build", &ada).await;
+        if parts(&page)[3] != "done" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_ne!(
+        parts(&page)[3],
+        "done",
+        "the older pass is drawn, though a later answer was not kept: {page}"
+    );
+}

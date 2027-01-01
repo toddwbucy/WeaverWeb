@@ -565,6 +565,9 @@ pub(super) async fn check(
                     tracing::error!(
                         "{agent}: the check {first} answered and its row was not kept after {KEEP_TRIES} tries: {e:#}"
                     );
+                    // Before the place is given up, so no read between them
+                    // draws the older row.
+                    store.check_not_kept(&tuple_id);
                     break;
                 }
             }

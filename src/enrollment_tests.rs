@@ -2022,9 +2022,7 @@ async fn the_authority_lock_is_not_taken_past_the_boxs_end() {
         .await
         .unwrap();
     drop(ready.acquire().await.unwrap());
-    let prompt = Store {
-        pool: ready.clone(),
-    };
+    let prompt = Store::of(ready.clone());
     let past = tokio::time::Instant::now() - Duration::from_millis(1);
     assert!(
         prompt.authority_lock_by(past).await.unwrap().is_none(),
@@ -2044,7 +2042,7 @@ async fn the_authority_lock_is_not_taken_past_the_boxs_end() {
         .await
         .unwrap();
     let held = one.acquire().await.unwrap();
-    let narrow = Store { pool: one.clone() };
+    let narrow = Store::of(one.clone());
     let end = tokio::time::Instant::now() + Duration::from_millis(300);
     let answered = tokio::time::timeout(SOON, narrow.authority_lock_by(end))
         .await

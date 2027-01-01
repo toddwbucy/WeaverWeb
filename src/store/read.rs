@@ -673,7 +673,7 @@ pub(crate) mod tests {
         // The guard before the migrations, so a migration that fails drops
         // the database too.
         let fresh = Fresh {
-            store: Store { pool },
+            store: Store::of(pool),
             name,
             base,
         };

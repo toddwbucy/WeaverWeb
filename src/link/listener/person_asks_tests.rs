@@ -231,4 +231,37 @@ impl Listener {
             Err(refused) => Err(TurnError::Refused(refused)),
         }
     }
+
+    /// **Wait until admin-con has taken every ask that was sent before**: it
+    /// takes its frames in their order, and answers a verb outside its own
+    /// ceiling as it takes it, whatever verb runs. The server never sends one.
+    pub async fn all_taken_by_admin_con(&self, agent: &AgentId) {
+        let verb = "no-such-line".to_owned();
+        let principal = Principal::Server;
+        let frame = |id| ToClient::Verb {
+            id,
+            verb,
+            principal,
+        };
+        let by = audit::Principal::Server;
+        let asked = self.inner.enqueue(
+            agent,
+            "no-such-line",
+            by,
+            |_| Ok(()),
+            frame,
+            Expect::Nothing,
+        );
+        let Ok(asked) = asked.await else {
+            panic!("the later verb was not sent");
+        };
+        let bound = Duration::from_secs(20);
+        let answer = tokio::time::timeout(bound, asked.reply).await;
+        match answer.expect("the later verb is answered") {
+            Ok(FromClient::Verb {
+                error: Some(fault), ..
+            }) => assert_eq!(fault.kind, VerbFault::OUTSIDE_CEILING),
+            other => panic!("expected outside_ceiling, got {other:?}"),
+        }
+    }
 }

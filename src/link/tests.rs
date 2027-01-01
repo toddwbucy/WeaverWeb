@@ -91,8 +91,11 @@ pub(super) async fn operator(store: &Store, agent: &AgentId) -> Asker {
 /// they take longer.
 ///
 /// What follows is not seen from here: the frame's way over the link, and the
-/// connector taking it. So a caller that stops the connector over a waiting
-/// ask still gives it a moment after this.
+/// connector taking it. A caller that stops the connector over a waiting ask
+/// waits for that by a later frame, which the connector answers as it takes it
+/// (#592). **Two tests give it a moment instead**, those that stop admin-con
+/// over a verb whose drain has begun: a drain reads no frame, and admin-con
+/// gives no sign as one begins (#774).
 ///
 /// Perturbation (measured 2026-12-30): wait for the first record, and hold
 /// the frame back 700 ms after it; the three tests that stop a connector over

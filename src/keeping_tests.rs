@@ -40,7 +40,7 @@ fn listed(keep: u64, cut: bool, points: &[(char, &[&str])]) -> Value {
         })
     };
     let lines: Vec<Value> = points.iter().enumerate().map(line).collect();
-    json!({"kind": "save_points", "keep": keep, "cut": cut, "lines": lines})
+    json!({"kind": "save_points", "keep": keep, "cut": 2 * u64::from(cut), "lines": lines})
 }
 
 fn kept(keep: u64, marks: &[(char, &str)]) -> Value {
@@ -485,7 +485,7 @@ async fn the_page_says_no_more_than_is_so() {
             })
         })
         .collect();
-    let many = json!({"kind": "save_points", "keep": 10, "cut": false, "lines": many});
+    let many = json!({"kind": "save_points", "keep": 10, "lines": many});
     lists(&mut o, many).await;
     let shown = page(&o, &o.bea_session, "").await;
     assert_eq!(shown.matches("Take the mark off").count(), 3);

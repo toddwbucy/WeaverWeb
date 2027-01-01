@@ -196,7 +196,7 @@ fn listing(prompt: &str) -> serde_json::Value {
              "taken": "2026-12-04T23:15:00Z", "how": "named", "prompt": prompt,
              "loadable": "its file does not digest to its line"}
         ],
-        "cut": true
+        "cut": 3
     })
 }
 
@@ -434,7 +434,10 @@ async fn a_prompt_ask_is_sent_only_where_the_ceiling_the_capability_and_the_gran
     .await;
     match tokio::time::timeout(SOON, listed).await.unwrap().unwrap() {
         Ok(SavePointsBack::Listed(listed)) => {
-            assert!(listed.lines.is_empty() && !listed.cut, "{listed:?}");
+            assert!(
+                listed.lines.is_empty() && listed.cut.is_none(),
+                "{listed:?}"
+            );
         }
         other => panic!("{other:?}"),
     }
@@ -998,7 +1001,7 @@ async fn a_read_of_the_prompt_answers_its_four_shapes_and_the_listing_its_lines(
     else {
         panic!("the listing was not read");
     };
-    assert!(listed.cut);
+    assert_eq!(listed.cut, Some(3));
     assert_eq!(listed.lines.len(), 2);
     let (older, latest) = (&listed.lines[0], &listed.lines[1]);
     assert_eq!(
@@ -1145,6 +1148,7 @@ fn what_the_server_asks_and_reads_is_judged_when_it_is_made() {
     for (path, value) in [
         (&["kind"][..], json!("loop")),
         (&["cut"][..], json!("yes")),
+        (&["cut"][..], json!(true)),
         (&["lines"][..], json!({})),
         (&["lines", "0", "name"][..], json!("")),
         (&["lines", "0", "sha256"][..], json!("short")),

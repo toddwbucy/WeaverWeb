@@ -154,11 +154,11 @@ pub struct SavePoint {
 
 /// **The save points a load can restore** (Spec 7.5): the manifest's lines
 /// in ordinal order, newest last, the last the one the next load restores;
-/// `cut` where older lines were left out.
+/// `cut` how many older lines were left out, where some were.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavePoints {
     pub lines: Vec<SavePoint>,
-    pub cut: bool,
+    pub cut: Option<u64>,
     /// How many of the newest the agent keeps, none as [`SavePoint::marks`].
     pub keep: Option<u64>,
 }
@@ -168,7 +168,7 @@ impl SavePoints {
     /// `save_points`; `lines` an array of objects, each a save point's name,
     /// a digest, an ordinal, `taken` as UTC to the second, `how` one of
     /// `published` and `named`, `prompt` a digest or null, and `loadable`
-    /// true or a reason; the ordinals rising; `cut` a boolean where it
+    /// true or a reason; the ordinals rising; `cut` a count where it
     /// stands; `keep` and each line's `marks`, where they stand, a number and
     /// owners of the contract's. Members beyond these are left unread.
     pub fn of(answer: &serde_json::Value) -> Result<Self, &'static str> {
@@ -176,8 +176,8 @@ impl SavePoints {
             return Err("its answer is not save_points");
         }
         let cut = match answer.get("cut") {
-            None => false,
-            Some(cut) => cut.as_bool().ok_or("its cut is not a boolean")?,
+            None => None,
+            Some(cut) => Some(cut.as_u64().ok_or("its cut is not a count")?).filter(|n| *n > 0),
         };
         let Some(lines) = answer.get("lines").and_then(|l| l.as_array()) else {
             return Err("its save_points carries no lines array");

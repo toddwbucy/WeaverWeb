@@ -148,7 +148,7 @@ impl Store {
                 .bind(listed.keep.map(i32::try_from).transpose()?)
                 .bind(Json(&marks))
                 .bind(Json(&points))
-                .bind(listed.cut)
+                .bind(listed.cut.is_some())
                 .execute(&self.pool)
                 .await?;
             }

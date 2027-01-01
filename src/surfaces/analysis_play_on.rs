@@ -81,7 +81,7 @@ impl Kept {
         ) {
             (true, _) => Kept::Stands,
             (false, Some(_)) => Kept::Gone(NOT_LOADABLE),
-            (false, None) if listed.cut => Kept::NotKnown,
+            (false, None) if listed.cut.is_some() => Kept::NotKnown,
             (false, None) => Kept::Gone(GONE),
         }
     }

@@ -92,7 +92,12 @@ pub const NONE_INSTALLED: &str = "No prompt is installed. The next load seats no
 /// Where no save point is kept.
 pub const NO_SAVE_POINTS: &str = "No save point is kept yet.";
 /// Where older lines were left out.
-pub const CUT: &str = "Older save points are left out.";
+fn cut_said(older: u64) -> String {
+    match older {
+        1 => "1 older save point is left out.".to_owned(),
+        n => format!("{n} older save points are left out."),
+    }
+}
 /// The last row's mark.
 pub const NEXT_LOAD: &str = "the next load restores it";
 /// **A connection whose service is before version 4** (Spec 7.5; the
@@ -487,15 +492,15 @@ pub struct BoxView {
     /// An install's or a restore's outcome, where one was asked.
     pub outcome: Option<String>,
     pub rows: Vec<Row>,
-    pub cut: bool,
+    /// The line of a list whose older lines were left out.
+    pub cut: Option<String>,
     /// What the list says in place of rows, or above them: none kept, not
     /// asked and why, or the read's refusal.
     pub list_said: Option<String>,
     pub restore_offered: bool,
     pub restore_why: &'static str,
-    /// The last row's mark and the cut's line, in their constants' words.
+    /// The last row's mark, in its constant's words.
     pub next_said: &'static str,
-    pub cut_said: &'static str,
     /// **Read the grants again**, rendered, where one of the box's reasons
     /// names the ceiling (Spec 7.2).
     pub grants_again: Option<String>,
@@ -812,22 +817,22 @@ fn drawn(
                 })
                 .collect();
             let said = rows.is_empty().then(|| NO_SAVE_POINTS.to_owned());
-            (rows, cut, said)
+            (rows, cut.map(cut_said), said)
         }
         Read::Got(SavePointsBack::Refused(outcome)) => (
             Vec::new(),
-            false,
+            None,
             Some(format!(
                 "Not listed: admin's refusal, in its words: {}",
                 in_its_words(&outcome)
             )),
         ),
-        Read::Refused(refused) => (Vec::new(), false, Some(format!("Not listed: {refused}"))),
-        Read::Pending => (Vec::new(), false, Some(READ_PENDING.to_owned())),
+        Read::Refused(refused) => (Vec::new(), None, Some(format!("Not listed: {refused}"))),
+        Read::Pending => (Vec::new(), None, Some(READ_PENDING.to_owned())),
         Read::NotOffered(_) if offers.list == Some(why::BEFORE_FOUR) => {
-            (Vec::new(), false, Some(BEFORE_FOUR_SAVE_POINTS.to_owned()))
+            (Vec::new(), None, Some(BEFORE_FOUR_SAVE_POINTS.to_owned()))
         }
-        Read::NotOffered(why) => (Vec::new(), false, Some(format!("Not listed: {why}"))),
+        Read::NotOffered(why) => (Vec::new(), None, Some(format!("Not listed: {why}"))),
     };
     let restore_why = offers
         .restore
@@ -859,7 +864,6 @@ fn drawn(
         restore_offered: restore_why.is_none(),
         restore_why: restore_why.unwrap_or(""),
         next_said: NEXT_LOAD,
-        cut_said: CUT,
     }
 }
 

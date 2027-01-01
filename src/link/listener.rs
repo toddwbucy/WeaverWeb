@@ -8408,28 +8408,49 @@ fn box_line_raised(line: &serde_json::Value) -> Option<(String, Raised)> {
 /// **The legs of a save point an unload can miss with the run left standing
 /// at rest, its gate lowered** (`weaver-admin-operator-contract` section 5,
 /// S9, at `toddwbucy/WeaverAgent` `55fbc66`), by allow-list: a miss naming
-/// any of these is the decision prompt's; `published` ends the run, and a
-/// leg on no list is a plain failure.
+/// any of these, or the agent's files ([`files_missed`]), is the decision
+/// prompt's; `published` ends the run, and a leg on no list is a plain
+/// failure.
 const LEGS_AT_REST: [&str; 3] = ["answer", "finished", "member_dead"];
 
 /// **The leg an `unload` stopped at its save point missed**, the run left
 /// standing at rest (S9): admin's refusal `save_point_not_taken` to an
-/// `unload`, naming a leg of [`LEGS_AT_REST`]. The door's prompt and the
-/// verb page read it alike.
-pub fn stopped_at_save_point<'a>(verb: &str, outcome: &'a VerbOutcome) -> Option<&'a str> {
+/// `unload`, naming a leg of [`LEGS_AT_REST`] or the agent's files. The
+/// door's prompt and the verb page read it alike.
+pub fn stopped_at_save_point(verb: &str, outcome: &VerbOutcome) -> Option<String> {
     if outcome.exit_code != Some(1) {
         return None;
     }
     missed_at_rest(verb, outcome.answer.as_ref()?)
 }
 
-/// The leg of an `unload`'s refusal object that left the run at rest.
-fn missed_at_rest<'a>(verb: &str, object: &'a serde_json::Value) -> Option<&'a str> {
-    let leg = object.get("missed").and_then(|m| m.as_str())?;
-    (verb == "unload"
-        && object.get("kind").and_then(|k| k.as_str()) == Some("save_point_not_taken")
-        && LEGS_AT_REST.contains(&leg))
-    .then_some(leg)
+/// The leg of an `unload`'s refusal object that left the run at rest, as the
+/// pages say it: the word itself, or what kept the agent's files from being
+/// saved.
+fn missed_at_rest(verb: &str, object: &serde_json::Value) -> Option<String> {
+    if verb != "unload"
+        || object.get("kind").and_then(|k| k.as_str()) != Some("save_point_not_taken")
+    {
+        return None;
+    }
+    let leg = object.get("missed").and_then(|m| m.as_str());
+    leg.filter(|leg| LEGS_AT_REST.contains(leg))
+        .map(str::to_owned)
+        .or_else(|| files_missed(object))
+}
+
+/// **Why a save point was not taken for the agent's files** (#683): admin
+/// names the leg `files` with a word, `{"files":{"word":...}}`. A word not
+/// known here is shown as it stands.
+fn files_missed(object: &serde_json::Value) -> Option<String> {
+    let word = object.pointer("/missed/files/word")?.as_str()?;
+    Some(match word {
+        "store_full" => "the agent's files, since their store is full".to_owned(),
+        "store_failed" => "the agent's files, since their store did not take them".to_owned(),
+        "time_out" => "the agent's files, since saving them took too long".to_owned(),
+        "shell_con_lost" => "the agent's files, since the program that held them ended".to_owned(),
+        other => format!("the agent's files: {}", cut(other, 64)),
+    })
 }
 
 /// **What admin's refusal of `verb` raises**, by allow-list (Spec 2.14):
@@ -8471,6 +8492,14 @@ fn refusal_raised(verb: &str, object: &serde_json::Value, stderr: &str) -> Raise
             AlertKind::DataAtRisk,
             format!(
                 "{verb} refused: a save point's boundary could not be verified; it is cleared on the box"
+            ),
+            Vec::new(),
+        ),
+        (None, "save_point_not_taken", None) if files_missed(object).is_some() => (
+            AlertKind::Failed,
+            format!(
+                "{verb} refused: no save point was taken (missed: {})",
+                files_missed(object).unwrap_or_default()
             ),
             Vec::new(),
         ),

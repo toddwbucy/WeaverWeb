@@ -6,6 +6,8 @@
 //! (Spec 7.11) says the same of its marks and of the later conversations that
 //! need it, so those words live here too.
 
+use std::path::Path;
+
 use askama::Template;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
@@ -14,6 +16,7 @@ use super::analysis;
 use super::hugging_face::bytes;
 use super::reading::{Seams, fault, not_found, session_of, when};
 use crate::link::admin_service::sha256_hex;
+use crate::link::catch::pack_file;
 use crate::packing::{Asked, LOOSE_STAY, delete as delete_pack};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::catch::{Looked, RunRow};
@@ -37,6 +40,28 @@ pub(super) struct Pane {
     packs: Vec<Line>,
     /// How many earlier ones there are.
     more: u64,
+    /// What is said of each file that stands of a pack that was not made.
+    kept: Vec<String>,
+}
+
+/// **The files that stand of packs that were not made**, each said with the
+/// room that it takes and the reason of its row.
+async fn files_kept(store: &Store, id: &AgentId, dir: &Path) -> anyhow::Result<Vec<String>> {
+    let mut kept = Vec::new();
+    for row in store.packs_kept(id, SHOWN).await? {
+        let file = pack_file(dir, id.as_str(), &row.pack_id);
+        let Ok(file) = tokio::fs::metadata(file).await else {
+            continue;
+        };
+        kept.push(format!(
+            "A pack could not be made at {}, and its file {}.tar still takes {}. Why: {}",
+            row.ended.map(when).unwrap_or_default(),
+            row.pack_id,
+            bytes(file.len()),
+            row.why.unwrap_or_default()
+        ));
+    }
+    Ok(kept)
 }
 
 struct Line {
@@ -105,10 +130,13 @@ impl Pane {
         store: &Store,
         id: &AgentId,
         operator: bool,
+        dir: &Path,
     ) -> anyhow::Result<Option<Pane>> {
         let (packs, every) = store.packs_shown(id, SHOWN).await?;
         let retired = crate::pack_ahead::retired(store, id).await?;
-        Ok((every > 0).then(|| Pane {
+        let kept = files_kept(store, id, dir).await?;
+        Ok((every > 0 || !kept.is_empty()).then(|| Pane {
+            kept,
             agent_id: id.as_str().to_owned(),
             operator,
             more: every - packs.len() as u64,

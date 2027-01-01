@@ -1753,25 +1753,31 @@ async fn a_stalled_token_never_supersedes_a_later_one() {
 
 /// The admin's writes of `action` that have an outcome are `count`, within ten seconds.
 pub(crate) async fn answered(s: &Store, admin: &str, action: &str, count: i64) {
-    let until = tokio::time::Instant::now() + Duration::from_secs(10);
-    loop {
-        let ends: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM audit WHERE principal = 'person' AND person_id = $1 \
-             AND action = $2 AND outcome IS NOT NULL",
-        )
-        .bind(admin)
-        .bind(action)
-        .fetch_one(&s.pool)
-        .await
-        .unwrap();
-        if ends == count {
-            return;
+    let seen = std::cell::Cell::new(0);
+    let polled = async {
+        loop {
+            let ends: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM audit WHERE principal = 'person' AND person_id = $1 \
+                 AND action = $2 AND outcome IS NOT NULL",
+            )
+            .bind(admin)
+            .bind(action)
+            .fetch_one(&s.pool)
+            .await
+            .unwrap();
+            if ends == count {
+                return;
+            }
+            seen.set(ends);
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        assert!(
-            tokio::time::Instant::now() < until,
-            "{action}: {ends} ended"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    // The whole poll is bounded, as `outcome_of`'s is.
+    if tokio::time::timeout(Duration::from_secs(10), polled)
+        .await
+        .is_err()
+    {
+        panic!("{action}: {} ended", seen.get());
     }
 }
 

@@ -59,10 +59,13 @@ pub fn scale_refused(scale: f64) -> Option<String> {
 /// every name beginning so, since the appliance keeps its administrative
 /// configuration in folders so named beside each agent's own (WeaverAgent's
 /// `deploy/create-agent.sh` at `623fef40`). Migration `0044` holds the same
-/// in the store's CHECK.
-const RESERVED: [(&str, &str); 3] = [
+/// in the store's CHECK, but for `pair`: the appliance's image has an account of
+/// that name for the pairing (`toddwbucy/WeaverAgent#626`), and a row that bears
+/// it from before is not touched.
+const RESERVED: [(&str, &str); 4] = [
     ("gatecon", ACCOUNT),
     ("admincon", ACCOUNT),
+    ("pair", ACCOUNT),
     ("stack", FOLDER),
 ];
 
@@ -105,8 +108,8 @@ fn reserved_past_admin() -> Vec<&'static str> {
 /// WeaverAgent's `3d54fb6d` on 2026-12-27 and the same, and refuses every
 /// character admin's name rule refuses, and neither name admin's rule
 /// reserves whole. A name either rule refuses could not stand on a box. The
-/// store's CHECK holds the same rule, so a page that took a refused name
-/// would meet a fault, never a row.
+/// store's CHECK holds the same rule but for `pair`, so a page that took another
+/// refused name would meet a fault, never a row.
 pub fn agent_name(name: &str) -> Result<&str, &'static str> {
     let mut chars = name.chars();
     match chars.next() {
@@ -845,6 +848,7 @@ mod tests {
             "admins",
             "adminx7",
             "stack",
+            "pair",
             "ad a",
             "ad\u{e9}",
         ] {
@@ -858,6 +862,7 @@ mod tests {
             "xadmin",
             "adamin",
             "stacks",
+            "pairs",
         ] {
             assert_eq!(agent_name(kept), Ok(kept));
         }

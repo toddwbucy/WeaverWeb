@@ -1,6 +1,13 @@
-{#- **The entries pane as htmx asks it**: its content, swapped into
-    `#state-entries`, and the pane's note at a turn's end cleared out of
-    band, since the entries it asked to be read again are these
-    (CodeRabbit on #431). -#}
+{#- **The entries pane as htmx asks it**: read again whole, its content
+    swapped into `#state-entries` and the pane's note at a turn's end cleared
+    out of band, since the entries it asked to be read again are these
+    (CodeRabbit on #431); after a write, its own part alone with the pane's
+    notices out of band, the turn's note left standing. -#}
 {% include "prepare_entries.html" %}
-<div id="entries-note" hx-swap-oob="true"></div>
+{% if e.whole %}<div id="entries-note" hx-swap-oob="true"></div>
+{%- else %}<div id="entries-notices" hx-swap-oob="true">{% include "prepare_entries_notices.html" %}</div>
+{%- if e.may_write && !e.declaring %}
+<button type="submit" class="verb" id="declare-go" hx-swap-oob="true"{% if !e.declare_offered %} disabled aria-describedby="declare-why"{% endif %}>Declare</button>
+<span class="why" id="declare-why" hx-swap-oob="true">{% if !e.declare_offered %}{{ e.declare_why }}{% endif %}</span>
+{%- endif %}
+{%- endif %}

@@ -9017,8 +9017,11 @@ version since moved, a revision changing nothing, an entry retired meanwhile) an
 with the record's outcome failed, and a refused declaration or revision keeps what was
 typed with the version it was read at, which only a fresh read of the page advances. Each
 answer is the entries' box where htmx asked and the page otherwise, and a write's outcome
-is said in the box alone where the page around it cannot be read. Declare is disabled with
-its reason while 32 entries are live.
+is said in the box alone where the page around it cannot be read. **To htmx a write answers
+its own part of the box alone**, the entry's box, or the declare form with the box of the
+entry it declared, and the pane's notices out of band: what is typed in another form and not
+saved stands, with the source and the version it was read at. Declare is disabled with
+its reason while 32 entries are live, and each write answers whether it is offered.
 
 **An entry's value in its box** shows the head in its indented spelling (`state_value::
 indented`, two spaces a level, its members in the order written, its strings as spelled; a

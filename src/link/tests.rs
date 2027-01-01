@@ -4332,12 +4332,8 @@ async fn audit_163_a_locked_rows_teardown_does_not_hold_back_the_next() {
     let karl_gate = lab.admit(&karl, Plane::Gate).await;
     let lena_gate = lab.admit(&lena, Plane::Gate).await;
     let mut held = lab.store.pool.begin().await.unwrap();
-    sqlx::query("SELECT 1 FROM agent WHERE agent_id = $1 FOR UPDATE")
-        .bind(karl.id.as_str())
-        .execute(&mut *held)
-        .await
-        .unwrap();
-    // Karl's teardown is deferred first, so it stands first in the list.
+    // Karl's teardown is deferred first, so it stands first in the list, and
+    // the row is locked within the second before its first retry.
     for (count, gate) in [(1, karl_gate), (2, lena_gate)] {
         lab.listener.fail_next_teardown();
         drop(gate);
@@ -4348,6 +4344,13 @@ async fn audit_163_a_locked_rows_teardown_does_not_hold_back_the_next() {
                 "teardown {count} was never deferred"
             );
             tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        if count == 1 {
+            sqlx::query("SELECT 1 FROM agent WHERE agent_id = $1 FOR UPDATE")
+                .bind(karl.id.as_str())
+                .execute(&mut *held)
+                .await
+                .unwrap();
         }
     }
     assert!(

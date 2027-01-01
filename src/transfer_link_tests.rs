@@ -878,7 +878,7 @@ async fn audit_287_a_transfers_end_cuts_its_ticketed_pull() {
     let (_, blob) = replace_part(&rig, &setup, 0, size, zeros(size)).await;
     let (agent, fingerprint, config) = the_box(s, on_box.path()).await;
     let mut con = admin_con(&config, &[capability::TRANSFER], None).await;
-    rig.listener().set_transfer_bound(Duration::from_secs(3));
+    rig.listener().shorten_transfer_bound(3000);
     let (_transfer, end) = asked(&rig, &agent, &fingerprint, &setup).await;
     let (_, ticket, _) = next_transfer(&mut con).await;
     // The transfer keeps its short bound; a connection from here on has a
@@ -915,7 +915,7 @@ async fn audit_296_a_stalled_landing_still_answers_the_waiter() {
     let s = rig.store();
     let (agent, fingerprint, config) = the_box(s, on_box.path()).await;
     let mut con = admin_con(&config, &[capability::TRANSFER], None).await;
-    rig.listener().set_transfer_bound(Duration::from_secs(3));
+    rig.listener().shorten_transfer_bound(3000);
     let (transfer, end) = asked(&rig, &agent, &fingerprint, &setup).await;
     let (_, _, described) = next_transfer(&mut con).await;
     let mut held = s.pool.begin().await.unwrap();

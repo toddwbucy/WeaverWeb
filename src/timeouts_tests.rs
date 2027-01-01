@@ -137,6 +137,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/pairing.rs", "serve", Socket),
     ("src/link/register.rs", "authority_lock_by", Reads), // the pool's checkout for the authority lock
     ("src/listen.rs", "bounded", Socket),
+    ("src/listen.rs", "serve_then_stop", Join), // the link's stop after the pages', the error said past it
     ("src/listen.rs", "serve_until_stopped", Join), // the stop's wait on the connections' tasks, abandoned past it, the warning counting them
     ("src/passkeys.rs", "from_config", NotTokio),   // the ceremony's lifetime
     ("src/surfaces/alerts.rs", "choose", Join),     // the decision, 202 pending

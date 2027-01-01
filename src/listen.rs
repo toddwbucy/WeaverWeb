@@ -498,12 +498,20 @@ pub const STOP_BOUND: std::time::Duration = std::time::Duration::from_secs(75);
 /// dropped plainly waits for it with no limit.
 pub const BLOCKING_BOUND: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// **The server unit's `TimeoutStopSec=`** (`install/units/weaver-web.service.in`):
-/// the stop's bound, the blocking tasks' bound, and a margin, so the
-/// server exits on its own rather than being aborted by its supervisor.
-pub const UNIT_STOP_SECS: u64 = 90;
+/// **How long the link's stop has** (Spec 2.13, 2.14), after the pages': its
+/// connections end, each teardown raising what it cut, and the alerts'
+/// worker writes what was queued.
+pub const LINK_STOP_BOUND: std::time::Duration = std::time::Duration::from_secs(30);
 
-const _: () = assert!(STOP_BOUND.as_secs() + BLOCKING_BOUND.as_secs() + 10 <= UNIT_STOP_SECS);
+/// **The server unit's `TimeoutStopSec=`** (`install/units/weaver-web.service.in`):
+/// the stop's bound, the link's, the blocking tasks', and a margin, so the
+/// server exits on its own rather than being aborted by its supervisor.
+pub const UNIT_STOP_SECS: u64 = 120;
+
+const _: () = assert!(
+    STOP_BOUND.as_secs() + LINK_STOP_BOUND.as_secs() + BLOCKING_BOUND.as_secs() + 10
+        <= UNIT_STOP_SECS
+);
 
 /// **Run `future` on a runtime of its own, then end the runtime within
 /// `blocking`** (#476): the runtime `#[tokio::main]` builds is dropped
@@ -609,6 +617,41 @@ impl<T: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for CountedIo<T> {
     fn is_write_vectored(&self) -> bool {
         self.io.is_write_vectored()
     }
+}
+
+/// **Serve until `signal`, then stop in the order the work flows** (Spec
+/// 2.13, 2.14): the pages first, within `bound`, since a page may wait for
+/// an agent's answer; then the link within [`LINK_STOP_BOUND`], so an act
+/// still in flight is an alert that says its outcome is unknown, and what
+/// was queued is written. A link that halts by itself, its lock lost, has
+/// done its own part, and is an error that ends the process.
+pub async fn serve_then_stop<L>(
+    listener: L,
+    app: axum::Router,
+    signal: impl std::future::Future<Output = ()> + Send + 'static,
+    link: crate::link::listener::Listener,
+    bound: std::time::Duration,
+) -> anyhow::Result<()>
+where
+    L: axum::serve::Listener,
+    L::Addr: std::fmt::Debug + Clone + Into<Peer>,
+{
+    let windows = link.windows().clone();
+    let served = tokio::select! {
+        served = serve_until_stopped(listener, app, signal, windows, bound) => served,
+        why = link.halted() => anyhow::bail!("the listener halted: {why}"),
+    };
+    if tokio::time::timeout(LINK_STOP_BOUND, link.stop())
+        .await
+        .is_err()
+    {
+        tracing::error!(
+            "the link's stop passed its bound of {}s: what it had still to write is not written",
+            LINK_STOP_BOUND.as_secs()
+        );
+    }
+    served?;
+    Ok(())
 }
 
 /// **Serve until `signal`, then stop within `bound`** (#476): at the

@@ -563,7 +563,7 @@ mod entry {
             let store = store.clone();
             let setup_id = setup_id.clone();
             let person = session.person_id.clone();
-            let session_id = session.session_id;
+            let (session_id, asked) = (session.session_id, session.read_at);
             let first = first.clone();
             let mut taken = taken;
             tokio::spawn(async move {
@@ -606,6 +606,7 @@ mod entry {
                                 person: &person,
                                 first: &first,
                                 store: &store,
+                                asked,
                             },
                             begun_by: begun.then_some(person.as_str()),
                         },

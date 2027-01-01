@@ -1161,3 +1161,69 @@ async fn a_dropped_grant_add_never_lands_after_its_retry_and_a_removal() {
         1
     );
 }
+
+/// **A grant add dropped and stalled**, let go inside its bound after its retry and
+/// the grant's removal, does not grant the role again (#161).
+/// Perturbation: drop the store's look for a revocation since the session's read, and
+/// bea holds observer again.
+#[tokio::test]
+async fn a_stalled_grant_add_never_lands_after_a_later_removal() {
+    use crate::admin_tests::{dropped_and_held, pool_settled};
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    let app = app(s, Some(passkeys()));
+    let (ada, session) = admin(&app, s, &mut authenticator(), "ada").await;
+    let (bea, _) = person_with_token(s, "bea").await;
+    let k = agent(s, "karl").await;
+    let ask = form(&[("person", &bea), ("role", "observer"), ("agent", &k)]);
+
+    let release = dropped_and_held(&app, &ada, &session, "/admin/grants/grant", ask.clone()).await;
+    let (status, _, page) = send_as(&app, "POST", "/admin/grants/grant", Some(ask), &session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "the retry lands: {page}");
+    let (granted, _) = s
+        .live_grant(&bea, "observer", Some(&k))
+        .await
+        .unwrap()
+        .expect("the retry's grant");
+    let v = grant_version(s, &granted).await;
+    let (status, _, page) = send_as(
+        &app,
+        "POST",
+        "/admin/grants/revoke",
+        Some(form(&[("grant", &granted), ("version", &v)])),
+        &session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "the removal lands: {page}");
+
+    release.notify_one();
+    // Both adds have ended once each has an outcome or a refusal.
+    let ended = async {
+        loop {
+            let ends: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM audit WHERE principal = 'person' AND person_id = $1 \
+                 AND action = 'grant add' AND (outcome IS NOT NULL OR refusal IS NOT NULL)",
+            )
+            .bind(&ada)
+            .fetch_one(&s.pool)
+            .await
+            .unwrap();
+            if ends >= 2 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), ended)
+        .await
+        .expect("the held add ran to its end");
+    pool_settled(s).await;
+    let again = s.live_grant(&bea, "observer", Some(&k)).await.unwrap();
+    assert!(
+        again.is_none(),
+        "the earlier add granted observer again after its removal: {:?}",
+        again.map(|(id, _)| id)
+    );
+}

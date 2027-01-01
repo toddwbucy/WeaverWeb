@@ -303,8 +303,7 @@ async fn grant(store: Store, policy: &Policy, headers: HeaderMap, ask: GrantAsk)
         };
         let written = store
             .admin_grant(
-                &session.person_id,
-                session.session_id,
+                &session,
                 &first,
                 &grant_id,
                 &ask.person,

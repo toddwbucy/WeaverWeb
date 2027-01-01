@@ -609,13 +609,7 @@ async fn token(store: Store, seams: &Seams, headers: HeaderMap, ask: PersonAsk) 
             Err(answer) => return answer,
         };
         let written = store
-            .admin_issue_token(
-                &session.person_id,
-                session.session_id,
-                &first,
-                &ask.person,
-                token_hours,
-            )
+            .admin_issue_token(&session, &first, &ask.person, token_hours)
             .await;
         settled(&store, &first, &written).await;
         match written {

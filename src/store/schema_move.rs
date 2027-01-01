@@ -132,7 +132,7 @@ impl Store {
             entries.len() <= ENTRIES_MOST,
             "an install sends at most {ENTRIES_MOST} entries"
         );
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         sqlx::query(
             "INSERT INTO state_install (first_record, agent_id, person_id, laid_version_id, \
              prompt_version, prompt_sha256, prompt_bytes, entries) \

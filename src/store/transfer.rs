@@ -213,7 +213,7 @@ impl Store {
         setup_id: &str,
         person: &str,
     ) -> anyhow::Result<Result<(), AlreadyRunning>> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         let begun = Self::begin_transfer_in(&mut tx, transfer_id, setup_id, person).await?;
         tx.commit().await?;
         Ok(begun)
@@ -246,7 +246,7 @@ impl Store {
             state: "failed".to_owned(),
             reason: Some("the box's report could not be recorded".to_owned()),
         };
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         let ended = end_row(&mut tx, transfer_id, &refused).await?;
         // The listener's landing bound ends here (`deadline::until_commit`).
         crate::deadline::commit_sent();
@@ -260,7 +260,7 @@ impl Store {
         landed: &Landed,
         files: &[TransferFile],
     ) -> anyhow::Result<bool> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         if !end_row(&mut tx, transfer_id, landed).await? {
             return Ok(false);
         }
@@ -319,7 +319,7 @@ impl Store {
         if end_refused(transfer_id) {
             anyhow::bail!("the test's lever refused the end of {transfer_id}");
         }
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         let ended = end_row(
             &mut tx,
             transfer_id,

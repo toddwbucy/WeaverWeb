@@ -254,7 +254,7 @@ impl Store {
     /// and the count a person reads. Each run's row is locked, so a drop of
     /// it either came first and is seen here, or finds the pack.
     pub async fn begin_pack(&self, new: &NewPack<'_>) -> anyhow::Result<Result<u32, NotBegun>> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         sqlx::query("SELECT 1 FROM agent WHERE agent_id = $1 FOR UPDATE")
             .bind(new.agent.as_str())
             .execute(&mut *tx)
@@ -321,7 +321,7 @@ impl Store {
     /// **Whether a pack was begun after all**, once the transaction that was to
     /// begin it has ended, whose answer was lost.
     pub(crate) async fn pack_began(&self, agent: &AgentId, pack_id: &str) -> anyhow::Result<bool> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         sqlx::query("SELECT 1 FROM agent WHERE agent_id = $1 FOR UPDATE")
             .bind(agent.as_str())
             .execute(&mut *tx)
@@ -468,7 +468,7 @@ impl Store {
         runs: &[PackedAs],
     ) -> anyhow::Result<bool> {
         let begun = self.runs_of_pack(pack_id).await?.len();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         let record: Option<String> = sqlx::query_scalar(
             "UPDATE trace.pack SET state = 'sealed', bytes = $2, sha256 = $3, \
              sealed_at = clock_timestamp() WHERE pack_id = $1 AND state = 'making' \
@@ -518,7 +518,7 @@ impl Store {
         why: &str,
         remove: impl FnOnce() -> std::io::Result<()>,
     ) -> anyhow::Result<bool> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         let record: Option<String> = sqlx::query_scalar(
             "UPDATE trace.pack SET state = 'not_made', why = $2, \
              not_made_at = clock_timestamp() \
@@ -609,7 +609,7 @@ impl Store {
         why: &str,
         remove: impl FnOnce() -> std::io::Result<()>,
     ) -> anyhow::Result<bool> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         let taken = sqlx::query(
             "UPDATE trace.pack SET state = 'not_made', why = $2, missing_since = NULL, \
              not_made_at = clock_timestamp() \
@@ -754,7 +754,7 @@ impl Store {
     /// and the audit has its outcome. Answers false where the pack was not
     /// being deleted.
     pub async fn pack_deleted(&self, pack_id: &str) -> anyhow::Result<bool> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         let record: Option<String> = sqlx::query_scalar(
             "UPDATE trace.pack SET state = 'deleted', deleted_at = clock_timestamp() \
              WHERE pack_id = $1 AND state = 'deleting' RETURNING deleted_record",

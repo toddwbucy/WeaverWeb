@@ -838,7 +838,7 @@ impl Store {
         agent_id: &AgentId,
         plane: Option<Plane>,
     ) -> anyhow::Result<Vec<String>> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         admin.stands(&mut tx).await?;
         lock_row(&mut tx, agent_id).await?;
         // **A retirement names its first record** (Spec 2.17; migration
@@ -935,7 +935,7 @@ impl Store {
             return Err(NotEnrolled.into());
         };
         let p = plane_columns(plane);
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         lock_row(&mut tx, &agent.agent_id).await?;
         if let Some(first) = first {
             crate::store::loop_request::retiring_in(&mut tx, first).await?;
@@ -1272,7 +1272,7 @@ impl Store {
     /// plane's date alone. Unconditional and not an observation. Answers
     /// the epoch this process lands under.
     pub async fn listener_start(&self) -> anyhow::Result<i64> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         let epoch: i64 = sqlx::query_scalar(
             "UPDATE listener SET epoch = epoch + 1, started_at = now() RETURNING epoch",
         )
@@ -1314,7 +1314,7 @@ impl Store {
         install: impl FnOnce() -> Result<(), Refusal>,
     ) -> anyhow::Result<Result<(), Refusal>> {
         let p = plane_columns(plane);
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         // **The recheck is of the credential this connection presented**,
         // its fingerprint as well as the plane's state: after a rotation the
         // plane is live again for the new fingerprint, and a connection on
@@ -1432,7 +1432,7 @@ impl Store {
         incarnation: i64,
         uninstall: impl FnOnce(bool),
     ) -> anyhow::Result<bool> {
-        let tx = self.pool.begin().await?;
+        let tx = self.begin().await?;
         torn_down(tx, agent_id, plane, incarnation, uninstall).await
     }
 
@@ -1447,7 +1447,7 @@ impl Store {
         plane: Plane,
         incarnation: i64,
     ) -> anyhow::Result<bool> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         sqlx::query("SELECT set_config('lock_timeout', $1, true)")
             .bind(format!("{}ms", RETRY_WAITS.as_millis()))
             .execute(&mut *tx)
@@ -1460,9 +1460,17 @@ impl Store {
     /// when the guard drops, held by every verb that mints a credential or
     /// replaces the authority across its store transaction and its file
     /// switch. Blocks until the lock is free, so such verbs run one at a
-    /// time.
+    /// time. Inside a bounded step every wait for a lock on this connection,
+    /// this one and those of the write that follows on it, ends when the
+    /// step does, so a step that is cut leaves no session waiting (#162).
     pub async fn authority_lock(&self) -> anyhow::Result<AuthorityLock> {
         let mut connection = self.pool.acquire().await?.detach();
+        if let Some(limit) = crate::deadline::lock_limit() {
+            sqlx::query("SELECT set_config('lock_timeout', $1, false)")
+                .bind(limit)
+                .execute(&mut connection)
+                .await?;
+        }
         sqlx::query("SELECT pg_advisory_lock($1)")
             .bind(crate::link::listener::AUTHORITY_LOCK_KEY)
             .execute(&mut connection)
@@ -1518,7 +1526,7 @@ impl Store {
     /// installed, so the live map is mutated under the same exclusion as
     /// every other path.
     pub async fn with_row_lock(&self, agent_id: &AgentId, f: impl FnOnce()) -> anyhow::Result<()> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         lock_row(&mut tx, agent_id).await?;
         f();
         tx.commit().await?;

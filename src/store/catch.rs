@@ -1039,7 +1039,7 @@ impl Store {
         agent: &AgentId,
         instance: &str,
     ) -> anyhow::Result<(FeedRow, Vec<(u64, bool)>, Option<String>)> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         sqlx::query("SELECT 1 FROM agent WHERE agent_id = $1 FOR UPDATE")
             .bind(agent.as_str())
             .execute(&mut *tx)
@@ -1155,7 +1155,7 @@ impl Store {
     /// commit's are, once each.
     /// Answers how many it added: a break already kept is not added again.
     pub async fn keep_breaks(&self, feed_id: &str, breaks: &[BreakRow]) -> anyhow::Result<u64> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         let mut added = 0;
         for b in breaks {
             added += sqlx::query(
@@ -1190,7 +1190,7 @@ impl Store {
         feed_bytes: u64,
         runs: &[RunRow],
     ) -> anyhow::Result<()> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         let (n, hash, body) = match last {
             Some((n, hash, body)) => (n, Some(hash), Some(body)),
             None => (0, None, None),
@@ -1288,7 +1288,7 @@ impl Store {
         points: &[Point],
         follows: bool,
     ) -> anyhow::Result<bool> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         let update = format!(
             "UPDATE trace.run SET ({FACT_COLUMNS}, facts_read, follows) = \
              ($5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, true, $19) \
@@ -1322,7 +1322,7 @@ impl Store {
     /// touched and its breaks. Once it is committed the lines it names are
     /// stored, and the server acknowledges them.
     pub async fn commit_catch(&self, feed_id: &str, commit: &Commit) -> anyhow::Result<()> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         if let Some((n, hash, body, at)) = &commit.last {
             sqlx::query(
                 "UPDATE trace.feed SET last_n = $2, last_hash = $3, last_body = $4, last_at = $5 \

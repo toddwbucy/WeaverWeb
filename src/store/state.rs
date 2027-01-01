@@ -748,7 +748,7 @@ impl Store {
             entries.len() <= ENTRIES_MOST,
             "a seed sends at most {ENTRIES_MOST} entries"
         );
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         sqlx::query(
             "INSERT INTO state_seed (first_record, agent_id, person_id, prompt_version, \
              prompt_sha256, prompt_bytes, entries) VALUES ($1, $2, $3, $4, $5, $6, $7)",

@@ -148,7 +148,7 @@ impl Store {
         turn: Option<&TurnRow>,
         written: Option<&DraftWritten>,
     ) -> anyhow::Result<Option<String>> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         if let Some(written) = written {
             sqlx::query(
                 "INSERT INTO draft_write (ask_id, agent_id, path, sha256, previous, bytes, \

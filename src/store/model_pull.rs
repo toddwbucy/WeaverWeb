@@ -280,7 +280,7 @@ impl Store {
     /// row is still queued, so a cancel that lands first is never undone.
     /// Whether it was taken.
     pub async fn start_pull(&self, pull_id: &str, at_once: usize) -> anyhow::Result<bool> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(PULL_SLOTS_LOCK_KEY)
             .execute(&mut *tx)

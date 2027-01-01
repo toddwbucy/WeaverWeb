@@ -354,7 +354,7 @@ where
             }
         }
     };
-    match tokio::spawn(bounded).await {
+    match policy.steps.spawn(bounded).await {
         Ok(said) => said,
         Err(e) => Err(fault(anyhow::Error::new(e))),
     }

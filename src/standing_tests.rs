@@ -25,6 +25,7 @@ fn standing_policy(name: &str) -> gate::Policy {
     config.no_sign_in_as = Some(name.to_owned());
     gate::Policy {
         standing: gate::Policy::from_config(&config).standing,
+        steps: Default::default(),
         ..policy()
     }
 }

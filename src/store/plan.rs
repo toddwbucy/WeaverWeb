@@ -147,7 +147,7 @@ const SELECT_ENTRIES: &str = "SELECT e.arm_id, e.member, e.disposition, e.held_v
 impl Store {
     /// Read one plan whole, per section 4's sixth read.
     pub async fn plan(&self, plan: &PlanId) -> anyhow::Result<Option<Plan>> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin().await?;
         // **A transaction is not a snapshot at read committed**, which is
         // this server's default: there, every statement takes a new one, so
         // three statements in one transaction are still three snapshots and
@@ -460,7 +460,7 @@ mod tests {
             .await
             .unwrap();
 
-        let mut tx = s.pool.begin().await.unwrap();
+        let mut tx = s.begin().await.unwrap();
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             .execute(&mut *tx)
             .await

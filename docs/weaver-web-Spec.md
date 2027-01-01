@@ -2107,11 +2107,18 @@ it decides are stated here and in section 2.8, and the reasons are there.
   true. No outcome is sent past the deadline, so its first record stands
   with none, as a crash leaves one, save a `failed` outcome whose own
   statement went out before the deadline and answers after it, one
-  statement's flight (section 10), beside a 503 that is still true. The
-  connection a dropped step held goes
-  back to the pool once the statement it had in flight answers, so a step
-  dropped while it waits for the exclusion holds its connection until the
-  exclusion is let go (#162). The COMMIT is marked sent in the poll that
+  statement's flight (section 10), beside a 503 that is still true. **A
+  dropped step holds nothing past its bound** (#162): the connection it held
+  goes back to the pool once the statement it had in flight answers, so the
+  store gives up a wait for a lock too. Each transaction begins through
+  `Store::begin`, which inside a bounded step sets `lock_timeout` to what the
+  step has left and a tenth of a second, so the step's own deadline is always
+  met first. It is a `SET`, which takes no snapshot, so the act may still choose its
+  isolation level. It is set as the transaction begins, so a later wait of the same
+  transaction can end after the deadline, by no more than the one bound. The
+  authority lock's session takes the same limit, and an ask's hold takes its
+  own from the ask's deadline. A statement that runs outside a transaction
+  has no such limit. The COMMIT is marked sent in the poll that
   writes it, never after: the act's last statement has answered, so the
   store's client writes the COMMIT in that poll, entered before the
   deadline, or one turn of the scheduler later where the socket's write
@@ -2133,9 +2140,11 @@ it decides are stated here and in section 2.8, and the reasons are there.
   where that grant was revoked. Each time compared is the store's clock as that
   row is written, its locks held, and never its transaction's start, so a write
   that waited for a lock is not taken for an earlier one; and a register looks
-  once it holds the live row. Step four runs in a task of its own, which a graceful
-  shutdown does not wait for once its request has gone: the shutdown drops
-  it where it stands, as a crash would (#162).
+  once it holds the live row. Step four runs in a task of its own, and **the server's
+  stop waits for it though its request has gone** (#162): each is counted
+  (`gate::Steps`) until it ends, and the stop waits for the count within the
+  bound it has for its connections. One still under way at that bound is
+  logged and left, and ends as a crash would end it.
   Each write
   lands in one transaction under the exclusion below that first re-checks
   its authority, the session standing and its person still holding a live
@@ -2713,8 +2722,9 @@ it decides are stated here and in section 2.8, and the reasons are there.
   it. The stop then waits at most `listen::STOP_BOUND`, 75 seconds, for the
   connections still open, which covers the ordinary requests: a held ask's
   page waits at most the silence bound (60 seconds by default) and a
-  session's write in step four the same. **What is still open at the bound
-  is abandoned, not closed**: each connection runs in a task of its own,
+  session's write in step four the same. A step four whose request has gone
+  is waited for within the same 75 seconds (#162). **What is still open at
+  the bound is abandoned, not closed**: each connection runs in a task of its own,
   the stop stops waiting for it, logs how many it left, and the task ends
   with the runtime. No outcome is written for what it was doing: a Claude
   Code ask still waiting on its service (a test's wait runs to about 147
@@ -3184,6 +3194,16 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-a-bounded-write-is-never-sent-once-its-deadline-has-come
+```
+
+```graph
+node: web-a-cut-write-holds-nothing-past-its-bound
+kind: assertion
+tag: perturbation
+
+edge: asserts
+from: weaver-web
+to: web-a-cut-write-holds-nothing-past-its-bound
 ```
 
 ```graph
@@ -16227,8 +16247,8 @@ one-privileged-invocation rule, are the operator's, named in section 10.
 
 **Four units.** `weaver-web.service` runs the
 server, with `TimeoutStopSec=120` (`listen::UNIT_STOP_SECS`): the server's
-own stop takes at most 75 seconds for its pages' connections, 30 for the
-link and 5 for its blocking tasks (section 2.13, #476), so it exits on its own before the
+own stop takes at most 75 seconds for its pages' connections and writes, 30
+for the link and 5 for its blocking tasks (section 2.13, #476), so it exits on its own before the
 service manager's timeout. **It lays the directories the data stands in**
 (section 8.5): `StateDirectory=weaver/trace weaver/state
 weaver/state/authority weaver/state/database weaver/models`, so the service
@@ -18490,6 +18510,7 @@ ran.
 | every check of the audit is false, never unknown, on a missing value | perturbation in `src/store/audit_tests.rs`, one row per check with its guarded member missing, each in a transaction rolled back: drop the guard on the outcome, and an outcome record with no outcome lands and takes its first record's one outcome; drop it on an agent target's identity, and an agent target naming no row lands; drop it on a person's identity, and a person nobody can name lands |
 | the admin role grants no action on any agent | perturbation, in `src/verbs_tests.rs`: let the server-wide admin grant carry verbs on every agent, and an admin holding no grant on an agent asks `show` of it |
 | reading an agent takes a grant on it | perturbation in `src/reading_tests.rs`, against a real listener: drop the list's grant filter, and a person sees an agent they hold no grant on; drop the page's grant check, and a person holding no grant on an agent reads its row and its live window; answer the agent without a grant differently from an unknown one, and the page is an oracle for agent identities; give the admin's register view the door and the load state, and an admin with no grant reads an agent's state |
+| a write that is cut holds nothing at the store past its bound, and the server's stop waits for a write whose request has gone (section 2.13, #162) | perturbations in `src/cut_write_tests.rs`, each measured 2027-01-01, every lock held from a session beside the pool: `a_cut_admin_write_gives_its_connection_back_at_its_bound`: begin a bounded step's transaction with no limit on its waits for a lock, and three connections stay lent; `a_cut_register_leaves_no_session_waiting_for_the_authority`: take the authority lock with no limit, and the session goes on waiting; `a_cut_ask_gives_its_connection_back_at_its_bound`: take the ask's hold with no limit, and three sessions wait on; `the_stop_waits_for_a_write_whose_request_has_gone`: let the stop wait for its connections alone, and it ends with the write under way; `the_stop_leaves_a_write_at_its_bound`: wait for the writes with no bound, and the stop goes on; `a_bounded_step_may_still_choose_its_isolation_level`: set the limit by a `SELECT`, and the store refuses the level; `no_transaction_begins_on_the_pool_itself` reads the server's own code; and in `src/deadline.rs`, `the_waits_of_a_step_end_with_it_until_its_commit`: give the limit whether or not the COMMIT was sent |
 | the server's stop ends within its bound: an open live view closes at the stop's signal with its reason; a connection that never ends no longer holds the stop past its bound and is counted as abandoned; a blocking task does not hold the runtime's end past its bound; an act in flight is an alert that its outcome is unknown before the stop ends; and the server unit's stop timeout is above every bound (#476) | perturbations in `src/stop_tests.rs`, each measured 2026-12-18, over a real socket: `an_open_live_view_does_not_hold_the_stop`: leave the windows unstopped at the signal, or drop the view's watch on the stop, and the stop waits on the open view; `a_connection_that_never_ends_is_abandoned_at_the_bound`: wait for the graceful stop with no bound, and the stop never ends; in `src/surfaces/reading.rs`, the view built directly: `a_send_stuck_on_a_full_channel_closes_at_the_stop`: drop the stop from `View::deliver`'s race, and a delivery on a full channel is still pending at the stop; `a_recheck_stalled_on_the_store_closes_at_the_stop`: drop the stop from the re-check's race, and a re-check on a store that never answers is still waiting at the stop; `a_blocking_task_does_not_hold_the_runtimes_end`: drop the runtime plainly, and its end waits for the task; `an_act_in_flight_at_the_stop_is_an_alert_before_the_stop_ends`: end with no stop of the link, and no alert stands; and `the_units_stop_timeout_covers_the_stop` reads the unit's `TimeoutStopSec=` |
 | an open live view ends within its bound of what ended its session or grant | perturbation in `src/reading_tests.rs`, the re-check's interval set short: drop the stream's re-check, and a view stays open after its grant is revoked by the host, its person disabled, or its session signed out; drop the grant from the re-check, and the revocation alone leaves it open; drop the view's watch on its viewer, and a view dropped on a quiet agent keeps its task and its subscription to the window until its session or grant ends; send plainly instead of racing each send against the re-check, fill the channel with a reader that never reads, and revoke the grant, and the view stays open past its interval; drop the body's gate, and the events queued before the cut drain to a reader resuming after it |
 | a trace kind or content block this repository does not know passes through the relay, the window and the live view, and raises nothing | perturbation in `src/reading_tests.rs`, karl's admin-con run on its real config against a fake relay and the real listener, relaying a `model.unrecovered_call` record and a `message.assistant` record whose content holds an `unrecovered_call` block (`toddwbucy/WeaverAgent#136`): refuse at the listener a kind outside the ones it reads, and the window and the live view never hold the record; turn a record holding a content block of a type admin-con does not know into a mark where it parses the record, and the window and the view carry the mark in place of the record |

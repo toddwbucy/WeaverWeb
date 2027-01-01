@@ -461,7 +461,7 @@ fn did(steps: &[Value], output: Option<&str>, rows: &HashSet<u64>) -> Vec<Act> {
             ))),
             "refusal" => Some(Act::Line(format!(
                 "The agent refused something here: {}.",
-                name_of(text(step, "case").or_else(|| text(step, "seam")))
+                turned_away(step)
             ))),
             kind => {
                 let came = match text(step, "landing") {
@@ -475,6 +475,21 @@ fn did(steps: &[Value], output: Option<&str>, rows: &HashSet<u64>) -> Vec<Act> {
         acts.extend(act);
     }
     acts
+}
+
+/// **What was turned away at a seam, and why** where the record says it: its
+/// own `case`, or the seam with the `kind` or the `case` of its `refusal`.
+/// Each word stands as the record has it.
+fn turned_away(step: &Value) -> String {
+    if let Some(case) = text(step, "case") {
+        return plain(case);
+    }
+    let refusal = step.get("refusal");
+    let why = refusal.and_then(|r| text(r, "kind").or_else(|| text(r, "case")));
+    match (text(step, "seam"), why) {
+        (Some(seam), Some(why)) => format!("{}, {}", plain(seam), plain(why)),
+        (seam, why) => name_of(seam.or(why)),
+    }
 }
 
 /// The sequences of the changed rows among `steps`.
@@ -764,6 +779,30 @@ mod tests {
             }
         }
         said
+    }
+
+    /// **A refusal says why as well as where**: a decoder's, a lifecycle's
+    /// and a plan's `refusal` name the reason, a case stands by itself, and a
+    /// seam with neither is named alone.
+    ///
+    /// Perturbation: read the `case`, else the seam, and no more.
+    #[test]
+    fn a_refusal_says_why_as_the_record_has_it() {
+        let said = |step: Value| lines(&did(&[step], None, &HashSet::new())).remove(0);
+        let of = |why: &str| format!("The agent refused something here: {why}.");
+        let decode = json!({"kind": "refusal", "seam": "decode", "asked": {"ask": "open"},
+            "refusal": {"kind": "overflow", "resident": 9, "requested": 9, "capacity": 9}});
+        assert_eq!(said(decode), of("decode, overflow"));
+        let lifecycle = json!({"kind": "refusal", "seam": "lifecycle",
+            "asked": {"ask": "unload"}, "refusal": {"kind": "activity_not_at_rest"}});
+        assert_eq!(said(lifecycle), of("lifecycle, activity_not_at_rest"));
+        let plan = json!({"kind": "refusal", "seam": "plan_operation",
+            "refusal": {"case": "a_later_case", "detail": "d"}});
+        assert_eq!(said(plan), of("plan_operation, a_later_case"));
+        let input = json!({"kind": "refusal", "seam": "input", "case": "non_ste100"});
+        assert_eq!(said(input), of("non_ste100"));
+        let placement = json!({"kind": "refusal", "seam": "placement"});
+        assert_eq!(said(placement), of("placement"));
     }
 
     /// **The page says no more than the record does**: nobody chose to give

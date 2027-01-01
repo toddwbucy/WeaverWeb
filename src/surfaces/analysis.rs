@@ -929,12 +929,13 @@ async fn draw(
                 });
                 let ran = conversation.ran(&seams.trace_store, id, &turn.turn).await;
                 beside.taken_anew(Some(&exchange));
+                let operates = store.operates(&person.person_id, id).await?;
                 opened = Some(Open {
                     heading: match wall(turn.started_wall_ms) {
                         Some(at) => at.format("%-d %B %Y, %H:%M UTC").to_string(),
                         None => "A turn with no time".to_owned(),
                     },
-                    turn: exchange.view(ran),
+                    turn: exchange.view(ran, operates),
                     standing,
                 });
             }

@@ -551,6 +551,47 @@ async fn what_was_turned_away_and_what_came_after_the_answer_are_said() {
     assert!(at("After the answer:") < at("notes"), "{drawn}");
 }
 
+/// **What may hold a path of the operator's machine is shown to an operator of the
+/// agent alone** (Spec 6.7). Who may only read it is told that there is more.
+///
+/// Perturbation: in `analysis::draw`, take every reader for an operator.
+#[tokio::test]
+async fn what_may_hold_a_path_is_shown_to_an_operator_alone() {
+    let Some(o) = talked("what_may_hold_a_path").await else {
+        return;
+    };
+    let run = "2026-12-29T09:00:00.000Z-a1-0000000000000003";
+    let event = |n: usize, kind: &str, payload: &str| {
+        let turn = if n == 0 { "null" } else { r#""t-1""# };
+        format!(
+            r#"{{"session":"garden","run":"{run}","turn":{turn},"sequence":"{n}","kind":"{kind}","subsystem":"harness","wall_ms":1798617600000,"monotonic_ns":"{n}","causal_parent":null,"payload":{payload}}}"#
+        )
+    };
+    let refused = r#"{"seam":"decode","asked":{"ask":"open"},"refusal":{"kind":"overflow","resident":9,"requested":8,"capacity":7}}"#;
+    let of_run = [
+        event(0, "load", r#"{"declaration":"d"}"#),
+        event(1, "turn.started", r#"{"request":"q","loop":"l"}"#),
+        event(2, "refusal", refused),
+        event(3, "turn.closed", r#"{"close":"clean"}"#),
+    ];
+    let trace = chained(run, &of_run.each_ref().map(String::as_str), true);
+    laid(&o, 3, run, &trace, "").await;
+    let more = "More is recorded of it, and a person who operates this agent can read it here.";
+    let said = "The agent refused something here: decode, overflow.";
+    let operated = page(&o, "").await;
+    holds(&operated, &[said, "capacity 7"]);
+    lacks(&operated, &[more]);
+
+    let store = o.rig.store().clone();
+    let (cal, cals) = signed_in(&o.rig.app, &store, &mut authenticator(), "cal").await;
+    let granted = host::grant_add(&store, &cal, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let (status, read) = asked(&o, "", &cals).await;
+    assert_eq!(status, StatusCode::OK);
+    holds(&read, &[said, more]);
+    lacks(&read, &["capacity"]);
+}
+
 /// **The list is 20 to a page**: one that is older opens on a page that
 /// begins with it, and the main button goes on to that page.
 #[tokio::test]

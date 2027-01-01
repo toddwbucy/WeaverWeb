@@ -18,6 +18,7 @@ use super::analysis::{Seams, WAITS, address, marks_listed, no_place, play_on, re
 use super::analysis_home::{stands, to_do};
 use super::analysis_turn::{Act, TurnView};
 use super::benchmark_board::{Board, Known};
+use super::gate::Session;
 use super::reading::{fault, readable, readable_in_background};
 use super::setup::workbench::Go;
 use super::unshown::plain;
@@ -205,7 +206,7 @@ async fn first(
 ) -> Result<Response, Response> {
     let (session, id, _) = readable(&store, &seams.policy, &headers, &agent).await?;
     let row = kept(&store, &id, &run).await?;
-    let g = drawn(&store, seams, &id, &run, &row, &ask).await?;
+    let g = drawn(&store, seams, &session, &id, &run, &row, &ask).await?;
     let read = async {
         Ok::<_, anyhow::Error>(GamePage {
             here: "benchmarks",
@@ -228,12 +229,12 @@ async fn again(
     run: String,
     ask: Ask,
 ) -> Result<Response, Response> {
-    let (_, id) = readable_in_background(&store, &seams.policy, &headers, &agent).await?;
+    let (session, id) = readable_in_background(&store, &seams.policy, &headers, &agent).await?;
     let row = kept(&store, &id, &run).await?;
     if ask.drawn.as_deref() == Some(&stand(&row)) {
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
-    let g = drawn(&store, seams, &id, &run, &row, &ask).await?;
+    let g = drawn(&store, seams, &session, &id, &run, &row, &ask).await?;
     if g.list_alone {
         return Ok(answered(List { g }.render()));
     }
@@ -281,6 +282,7 @@ impl Told<'_> {
 async fn drawn(
     store: &Store,
     seams: &Seams,
+    person: &Session,
     id: &AgentId,
     run: &str,
     row: &RunRow,
@@ -366,7 +368,8 @@ async fn drawn(
                 let ran = conversation.ran(&seams.trace_store, id, turn).await;
                 typed = exchange.typed().is_some();
                 answering &= !exchange.is_over();
-                view = Some(exchange.view(ran));
+                let operates = store.operates(&person.person_id, id).await;
+                view = Some(exchange.view(ran, operates.map_err(fault)?));
             }
             Err(failed) => said.push(failed.said()),
         }

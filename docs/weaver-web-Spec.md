@@ -35,12 +35,13 @@ src/
                 identities, the audit and the alerts
   surfaces/     the browser surfaces of sections 6, 2.13 and 2.14, one module
                 each
-  link/         the link of section 8, both halves: the listener and the
-                register verbs the server runs, and the client each
-                connector runs, admin-con's client of the weaver-admin
-                service among them. The link of this entry is a connection and
-                not the seam kind the clause below names
-  adapters/     gate.rs, gate-con's client of the gate (section 7.1)
+  link/         the server's half of the link of section 8: the listener, the
+                register verbs, the trace's catch and the asks. The frames are
+                WeaverAgent's `weaver-link`, and the connectors' half its
+                `weaver-connectors`, which the tests alone link. The link of
+                this entry is a connection and not the seam kind the clause
+                below names
+  adapters/     the gate's vocabulary, WeaverAgent's (section 7.1)
   claude/       weaver-claude, Claude Code beside the console (sections 2.16
                 and 8.4): its socket, its asks, the drafts folder, the one
                 credential and the run; and weaver-wire-test's runner, a
@@ -75,15 +76,15 @@ src/
 
 **The box-bound reaches are linked by the two connector binaries and never
 by the server**, which is how the server's never reaching an agent is a
-build fact rather than a sentence. The reaches live in `adapters/gate.rs`,
-gate-con's client of the gate socket per section 7.1, and in
-`link/relay.rs` and `link/service_invoker.rs`, admin-con's reader of the
-trace relay and its client of the weaver-admin service for admin's verbs
-per section 7.2, and `link/feed.rs` and `link/feed_door.rs`, its client of
-the trace's feed per section 7.11. The two connectors are named as binaries under `bin/`
-because the split between them is a split of posture and not of module:
-admin-con runs as a service user the weaver-admin service admits on its
-socket, and gate-con as one the gate admits, and a module tree cannot say
+build fact rather than a sentence. The connectors and the link's language
+stand in WeaverAgent alone, by the operator's ruling of 2026-12-29: its crate
+`weaver-connectors` holds gate-con's client of the gate socket per section
+7.1, and admin-con's reader of the trace relay, its client of the weaver-admin
+service per section 7.2 and its client of the trace's feed per section 7.11.
+This crate links that one for its tests and never in the server. The two are
+binaries apart because the split between them is a split of posture and not of
+module: admin-con runs as a service user the weaver-admin service admits on
+its socket, and gate-con as one the gate admits, and a module tree cannot say
 which process carries which. Below version 11 of the operator contract
 admin-con reads the trace relay, which that contract's section 8.5 retires;
 whom the relay admits is the contract's to say.
@@ -93,13 +94,13 @@ hold no module. The authored writes of section 3.2 that are built are
 section 2.13's identity writes, which are `store/`'s, and section 2.12's
 register writes, which are `link/register.rs`'s.
 
-**This crate links no crate of the agent** and reaches it exactly as an
+**This crate links no crate of the agent's interior** and reaches it exactly as an
 outside consumer does: a socket dialed by path, a binary run by the
 operator's verb, and a record read where the operator keeps it. **The party
 that does each of those is one of the two connectors of section 8 and never
 the server**, per the design session of 2026-09-30 and the operator's ruling
-of 2026-10-01: the connectors are this crate's, they stand on the agent's
-box, they reach the server, and the server reaches nothing past them. That
+of 2026-10-01: the connectors stand on the agent's box, they reach the
+server, and the server reaches nothing past them. That
 property is load-bearing and is not spent by the seam of section 7.3, which is a stream
 this crate reads rather than a crate it links.
 

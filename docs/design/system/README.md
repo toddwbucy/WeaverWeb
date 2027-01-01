@@ -6,7 +6,7 @@ Teach the difference, never hide it. A local developer arrives from LM Studio, O
 
 - Name the agent first, everywhere: the masthead's switcher, a page's `title`, a pane's header. The model appears as a field inside the decoder, in `id`, and never as the thing being managed.
 - Say what kind of thing a word is: a verb is a verb (`load`, `unload`, `stop`), a state is a state (`unloaded`, `in transition`), a plane is a plane (gate, admin), a connector is a connector (gate-con, admin-con). Set each in `id`.
-- There is no endpoint. The gate and admin are Unix sockets on the agent's edge, off the network. The network belongs to the two connectors outside the edge and to nothing else. Declare's board will draw this when it is designed; every other surface keeps the words.
+- There is no endpoint. The gate and admin are Unix sockets on the agent's edge, off the network. The network belongs to the two connectors outside the edge and to nothing else. Every surface keeps the words.
 
 ## Standing positions, kept on every surface
 
@@ -34,7 +34,7 @@ Weaver Web's role names stay, each an alias of a unified token, so a rule names 
 | `ok`, `hold`, `fail` | `ok`, `sev-medium`, `sev-high` | status, each beside its word |
 | (none) | `blocked` | a blocker, beside the word "Blocked" |
 
-There is no brand hue. The solid action color is the ink itself: a primary button is `on` with `on-text`, `on-hover` under the pointer. Hue carries meaning only. `ok`, `hold` and `fail` belong to status and each always stands beside its word: `connected` in `ok`, `in transition` in `hold`, `revoked` in `fail`. `blocked` is for a blocker and never a failure or a health result: a step waiting on another, as a setup page's pane that waits on a pick, is `Blocked`, not `hold` and not `fail`. A status word is drawn in its word role (`ok-word`, `hold-word`, `fail-word`): the status color in dark, its text color (`ok-text`, `warn-text`, `err-text`) in light, where the status colors sit under 4.5:1 on `surface`. Green and red are never the only difference between two things. On the Loop board hue also carries a part's kind (`n-`) and a line's kind (`k-`), the Floorplan design's colours, strokes only and never text, each beside its word: the gate `n-route`, the SPU and its connectors `n-service` (STE100's, built and not launched, dashed in `dim`), state `n-data`, an object `n-script`; an object's call `k-rpc`, and a write's line to the tee in it dotted, the prompt at load `k-data`, legended in the Pieces box; the harness is a band on `inset`, and the tee, its split of the trace toward state, a small box on `inset` too (child 8 of the board as the agent's business process: no line of the trace is drawn), each seam to it a plain `fg` line, since the harness is the hub and has no kind. A selected part or line is drawn in `ring` over its kind, 3px wide, with a halo and its label bold. A thing in flight (a turn running, Claude Code replying, an install, a download, an ask being placed) is its `hold` mark with a `hold` border and a dot that breathes, still under reduced motion; no new hue. `text-3` holds 5.2:1 in dark and may carry text; a test computes every text and status word at 4.5:1 or above in both themes from `tokens.json`.
+There is no brand hue. The solid action color is the ink itself: a primary button is `on` with `on-text`, `on-hover` under the pointer. Hue carries meaning only. `ok`, `hold` and `fail` belong to status and each always stands beside its word: `connected` in `ok`, `in transition` in `hold`, `revoked` in `fail`. `blocked` is for a blocker and never a failure or a health result: a step waiting on another, as a setup page's pane that waits on a pick, is `Blocked`, not `hold` and not `fail`. A status word is drawn in its word role (`ok-word`, `hold-word`, `fail-word`): the status color in dark, its text color (`ok-text`, `warn-text`, `err-text`) in light, where the status colors sit under 4.5:1 on `surface`. Green and red are never the only difference between two things. A thing in flight (a turn running, Claude Code replying, an install, a download, an ask being placed) is its `hold` mark with a `hold` border and a dot that breathes, still under reduced motion; no new hue. `text-3` holds 5.2:1 in dark and may carry text; a test computes every text and status word at 4.5:1 or above in both themes from `tokens.json`.
 
 ## Type
 
@@ -64,15 +64,7 @@ Every surface is composed from panes in a grid, never from detached windows. A p
 
 Compose with `.grid.two` (a main column and a side stack) for a stage's working view, `.grid.three` for a row of equal panes, and `.stack` inside a column. Nothing floats, nothing overlaps, and the pane that owns a fact is the one whose header names its source.
 
-The Loop page is the one surface with a grid of its own (`components/LoopPage`, act J1, 2026-12-02). It has five regions:
-
-- a head;
-- a left column of boxes;
-- the board, the only region that pans and zooms (`components/Board`);
-- a bottom strip;
-- Details, one side column on the right for the objects and the selection: the objects list with nothing selected, the selected thing's card under "All objects" otherwise.
-
-A panel is a whole column and a card a box inside one. Each side column is one pane, its title and its Fold in its header, its boxes nested cards `space-3` apart in a body that scrolls on its own, each card at its full height and never squeezed to the body's; a box's header is the pane's header, and it folds to that header. The panes float 16px from each other and from the window's edge, with no rule between columns (the look of 2026-12-07). Each side column, the left column and Details, folds whole to a 44px rail, and each column resizes by the 16px gap beside it. Where the page is narrower than its wide grid, each side column is its rail and opens as a drawer over the board's edge, the one place a region overlaps another, and the Claude column is the bottom strip. At 760px the page is one column, as every page is.
+The Prepare state page has a grid of its own (`.prepare-grid`): the panes, and beside them the Claude Code panel, which the 16px gap resizes (`assets/surfaces/columns.js`). The Loop page with its board left on 2026-12-30, and `components/LoopPage` and `components/Board` keep their drawings.
 
 ## Navigation across the eight stages
 
@@ -105,7 +97,7 @@ A mark is a word in a pill, never a bare color and never a blank: `pill` type (1
 - Status (`.status`), a dot and its word on the status tint: `connected`, `live`, `ready`, `loaded`, `answered`, `read` (a box's report the reader read) in `ok`; `not connected` (nobody can tell a machine that is off from one that cannot be reached or whose connectors stopped), `admin-con down`, `gate-con down`, `in transition`, `waiting`, `replayed`, `decision standing`, `in flight` (an ask past the page's wait), `not asked` (an ask the console refused or held) in `hold`; `revoked`, `retired`, `failed`, `lost contact`, `refused` and `misfiled` (a box's report the reader refused, or kept under the other stage) in `fail`; `Blocked` (`.status.blocked`), a step that waits on another, in `blocked` with a 1px `blocked` edge. A directory's judgments on the directories and models pages are marks too: `mounted`, `at least 9 GiB` and `room` in `ok`, `warning` in `hold`, `not mounted` and `under 9 GiB` in `fail`, and a kept card a later report lacks is `lacking` in `fail`. The class `warn`, which the code names for a state in progress (a run, a download, an aging credential), is drawn as `hold`.
 - Backing (`.backing`): `built` (solid, filled), `partly` (half filled), `unbuilt` (dashed). These say whether a pane's backing exists today and nothing about the agent.
 - Query (`.pill.query`): a chip on The Record is a query clause; clearing it widens the list in place.
-- A discontinuity in a stream is a hatched row (`.stream li.mark`) carrying the mark's reason as admin-con or the server wrote it, a sentence naming what was not relayed and why: a record past the relay's bound, a backfill begun inside the file, a file truncated, rewritten or replaced, admin-con reconnected, the link to admin-con lost (`src/link/admin_con.rs`, `src/link/listener.rs`).
+- A discontinuity in a stream is a hatched row (`.stream li.mark`) carrying the mark's reason as admin-con or the server wrote it, a sentence naming what was not relayed and why: a record past the relay's bound, a backfill begun inside the file, a file truncated, rewritten or replaced, admin-con reconnected, the link to admin-con lost (admin-con in WeaverAgent, and `src/link/listener.rs`).
 
 A zero, a blank cell and an empty string are values. None of them stands in for an absence.
 
@@ -117,7 +109,7 @@ A field on the declaration screen carries, beside its label, when a mistake ther
 
 ## Iconography
 
-None: words, not icons. No icon font, no emoji, no glyphs. The non-text marks are the stage numeral, the status dot, the hatch, and on the board the flow vocabulary, each shape with its word beside it: the staged part, state, the three flow symbols and the folded library box (`components/Board`). That is the whole set.
+None: words, not icons. No icon font, no emoji, no glyphs. The non-text marks are the stage numeral, the status dot and the hatch. That is the whole set.
 
 ## Voice
 

@@ -1,9 +1,8 @@
-//! TOML configuration, one file per process (Spec section 8). Box
-//! facts live in the box's config, and a connector's config is written
-//! by the server's register verb at registration and carried to the box
-//! by a person; nothing of it enters a repository.
-//! The connectors' configs are read by `link::client` and
-//! `link::gate_con`, which hold their own trust rule.
+//! The server's TOML configuration (Spec section 8). Box facts live in
+//! the box's config, and a connector's config is written by the server's
+//! register verb at registration and carried to the box by a person;
+//! nothing of it enters a repository. The connectors read their own, by a
+//! trust rule of theirs, in WeaverAgent.
 //! The server's config names where its authority stands and the one
 //! tunable of the link, the silence bound.
 

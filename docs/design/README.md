@@ -54,10 +54,10 @@ the HeroBench deposits of 2026-09-29 and 2026-09-30. None is a reading from the 
   is drawn as a hatched column, not a zero bar.
 - **Dark mode, both ways.** The header of every surface carries an auto / light / dark
   control. Auto follows the browser's `prefers-color-scheme`; light or dark is an
-  override persisted on the session row, so a page never flashes the wrong theme on
-  load. The dark palette keeps each color's role and lightness order: the two series
-  still differ in lightness, primary buttons flip to a light fill with dark text, and
-  the absence pill keeps its dashed outline. The hex values are in
+  override kept in a cookie of the browser's own, which the server reads as it draws, so a
+  page never flashes the wrong theme on load. The dark palette keeps each color's role and
+  lightness order: the two series still differ in lightness, primary buttons flip to a light
+  fill with dark text, and the absence pill keeps its dashed outline. The hex values are in
   `system/palettes.md`.
 - **A chip is a query.** Record's filter chips are clauses; clearing one widens the
   list in place. No surface exists only as a pre-applied chip.
@@ -123,7 +123,7 @@ and sit under `system/`, laid out as the artifact keeps them:
 | `system/palettes.md` | the palette of 2026-12-04, every role's values and every measured contrast pair |
 | `system/stages.md` | the eight stages pane by pane, each with its backing on 2026-11-07 |
 | `system/declare.md` | Declare's two screens (rulings of 2026-11-11): the declaration screen's rules, and what the board will be |
-| `system/components/` | the pane grammar's stylesheet (`bundle.css`, served with `tokens.css` as `assets/surfaces/instrument.css`) and one preview with guidelines per piece: Cover, Masthead, StageRail, Marks, Controls, Pane, Workspace, ObservePane, Board, LoopPage. A preview opened from the tree draws in the system's fallback faces, since the fonts are served at `/assets/fonts/` |
+| `system/components/` | the pane grammar's stylesheet (`bundle.css`, served with `tokens.css` as `assets/surfaces/instrument.css`) and one preview with guidelines per piece: Cover, Masthead, StageRail, Marks, Controls, Pane, Workspace, ObservePane, Board (gone from the pages since 2026-12-30), LoopPage. A preview opened from the tree draws in the system's fallback faces, since the fonts are served at `/assets/fonts/` |
 
 The working copies are two private artifacts, shared from their own pages:
 

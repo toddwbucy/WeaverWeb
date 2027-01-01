@@ -12,7 +12,7 @@
 //! an edit that the compiler will accept. The two assertions are one pin
 //! because the question is a member of the row and the row is what freezes.
 //!
-//! ```compile_fail
+//! ```compile_fail,E0594
 //! use weaver_web::store::Registered;
 //!
 //! fn edit(r: &mut Registered) {

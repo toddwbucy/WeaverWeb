@@ -790,6 +790,8 @@ mod tests {
         if unsafe { libc::geteuid() } != 0 {
             let why = format!("{:#}", shut.unwrap_err());
             assert!(why.contains("cannot create a file in trace_store"), "{why}");
+        } else {
+            eprintln!("skipped: root may write in a folder that is shut");
         }
         if !Path::new(DATA_ROOT).exists() {
             let only_models = load(&format!("model_cache = \"{}\"\n", models.display()));
@@ -798,6 +800,8 @@ mod tests {
             let only_trace = load(&format!("trace_store = \"{}\"\n", trace.display()));
             let why = format!("{:#}", only_trace.storage().unwrap_err());
             assert!(why.contains(DEFAULT_MODEL_CACHE), "{why}");
+        } else {
+            eprintln!("skipped: {DATA_ROOT} stands here, so no default is missing");
         }
     }
 

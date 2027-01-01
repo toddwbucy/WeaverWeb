@@ -987,7 +987,16 @@ async fn pulls_left_running_resume_no_more_than_at_once() {
         1,
         "the older is held"
     );
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // **Another round has passed the younger by** once a pull asked now ends: a
+    // round takes up what runs before it checks what was asked, and this one's
+    // file is in the cache already, so it is checked and never fetched.
+    let other = RepoId::parse("org/other").unwrap();
+    let blobs = rig.root().join("models--org--other").join("blobs");
+    std::fs::create_dir_all(&blobs).unwrap();
+    std::fs::write(blobs.join(config_file().blob_id), CONFIG).unwrap();
+    let (found, asked) = rig.ask_of(&puller, &other, &[config_file()]).await;
+    asked.unwrap();
+    assert_eq!(rig.ended(&found).await, ("verified".into(), None));
     let config = |seen: &[Seen]| seen.iter().any(|s| s.path.ends_with("config.json"));
     assert!(!config(&rig.hub()), "the younger waits: {:?}", rig.hub());
     rig.fakes.release.notify_one();

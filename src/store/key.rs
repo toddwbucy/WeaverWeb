@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 /// An arm's identity does not resolve to a plan's, and the compiler says so
 /// rather than the database:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0308
 /// use weaver_web::store::{ArmId, Store};
 /// # async fn f(store: Store, arm: ArmId) {
 /// store.plan(&arm).await.unwrap();
@@ -111,7 +111,7 @@ impl std::fmt::Display for ArmId {
 /// A plan's identity does not resolve to an agent's, and the compiler says so
 /// rather than the database:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0308
 /// use weaver_web::store::{PlanId, Store};
 /// # async fn f(store: Store, plan: PlanId) {
 /// store.agent(&plan).await.unwrap();

@@ -1424,8 +1424,12 @@ pub async fn rotate(
     };
     // **A rotation never enrolls a plane** (Spec 2.12): a row whose gate is
     // not enrolled is refused before any record; the store refuses it again.
+    // A paired one is told the reason that stays so.
     if agent.gate.state == CredentialState::None {
-        return refused("rotate", crate::link::register::NotEnrolled);
+        return match store.is_paired(&agent.agent_id).await {
+            Ok(true) => refused("rotate", crate::link::register::Paired),
+            _ => refused("rotate", crate::link::register::NotEnrolled),
+        };
     }
     if let Err(e) = well_formed(&agent.r#box, &agent.name) {
         return refused("rotate", e);
@@ -1471,6 +1475,13 @@ pub async fn rotate(
         }
         Err(e) => return refused("rotate", format!("{e:#}")),
     };
+    // **After a pair that was already committed is published**, and before any
+    // record; the store refuses it again.
+    match store.is_paired(&agent.agent_id).await {
+        Ok(false) => {}
+        Ok(true) => return refused("rotate", crate::link::register::Paired),
+        Err(e) => return refused("rotate", format!("{e:#}")),
+    }
     let target = Target::Agent(agent.agent_id.as_str());
     let first = match first_record(store, "rotate", author, target).await {
         Ok(first) => first,

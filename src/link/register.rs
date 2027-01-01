@@ -285,6 +285,33 @@ impl std::fmt::Display for NotEnrolled {
 
 impl std::error::Error for NotEnrolled {}
 
+/// **A paired agent is not rotated** (the operator's ruling of 2027-01-01): its
+/// appliance made its own keys and cannot take the new ones, so a rotation would
+/// cut it off.
+#[derive(Debug)]
+pub struct Paired;
+
+impl std::fmt::Display for Paired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "a paired agent is not rotated: its appliance cannot take new credentials and would \
+             be cut off; to replace them, retire the agent and pair its appliance as a new one",
+        )
+    }
+}
+
+impl std::error::Error for Paired {}
+
+async fn paired(conn: &mut sqlx::PgConnection, agent: &AgentId) -> anyhow::Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM agent_setup \
+         WHERE agent_id = $1 AND paired_as IS NOT NULL)",
+    )
+    .bind(agent.as_str())
+    .fetch_one(conn)
+    .await?)
+}
+
 impl AdminWrite<'_> {
     /// The identity exclusion taken shared for the rest of the
     /// transaction, then the admin's authority re-checked under it.
@@ -980,6 +1007,22 @@ impl Store {
         .await
     }
 
+    /// **Whether an appliance holds the agent's credentials by its pairing**, made
+    /// as a new agent or in another's place, and so cannot take a rotation's.
+    pub async fn is_paired(&self, agent: &AgentId) -> anyhow::Result<bool> {
+        paired(&mut *self.pool.acquire().await?, agent).await
+    }
+
+    /// The agents that [`Store::is_paired`] holds of.
+    pub async fn paired_agents(&self) -> anyhow::Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT DISTINCT agent_id FROM agent_setup \
+             WHERE agent_id IS NOT NULL AND paired_as IS NOT NULL",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     async fn rotate_credentials_in(
         conn: &mut sqlx::PgConnection,
         admin: Option<AdminWrite<'_>>,
@@ -1009,6 +1052,9 @@ impl Store {
             |col: &str| -> anyhow::Result<bool> { Ok(row.try_get::<String, _>(col)? == "live") };
         if !live("gate_state")? && !live("admin_state")? {
             return Err(Retired.into());
+        }
+        if paired(&mut tx, &agent.agent_id).await? {
+            return Err(Paired.into());
         }
         // **A rotation never enrolls a plane** (Spec 2.12): a row whose gate
         // is not enrolled gains gate-con at the loop's install alone.

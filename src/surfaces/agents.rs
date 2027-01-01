@@ -41,7 +41,8 @@ use crate::config::ServerConfig;
 use crate::link::authority::{Authority, ClientCredential};
 use crate::link::frames::Plane;
 use crate::link::register::{
-    AdminWrite, AuthorityGone, ChangedSince, CredentialState, NotEnrolled, PlaneRevoked, Retired,
+    AdminWrite, AuthorityGone, ChangedSince, CredentialState, NotEnrolled, Paired, PlaneRevoked,
+    Retired,
 };
 use crate::link::verbs::{
     authority_still_stands, client_config, mint_pair, name_agrees, well_formed,
@@ -260,6 +261,8 @@ struct AgentRow {
     admin_live: bool,
     /// **"Admin alone"** (Spec 8): the gate plane not enrolled.
     admin_alone: bool,
+    /// A paired agent, which is not rotated.
+    paired: bool,
     /// The row's status (Spec 2.14), the same words and hues as the Agents
     /// list's.
     presence: Option<super::Presence>,
@@ -316,6 +319,10 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, ask: Prefill) -> 
         Ok(agents) => agents,
         Err(e) => return fault(e),
     };
+    let paired = match store.paired_agents().await {
+        Ok(paired) => paired,
+        Err(e) => return fault(e),
+    };
     let (rows, retired): (Vec<_>, Vec<_>) = agents
         .iter()
         .map(|a| AgentRow {
@@ -326,6 +333,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, ask: Prefill) -> 
             gate_live: a.gate.state == CredentialState::Live,
             admin_live: a.admin.state == CredentialState::Live,
             admin_alone: a.admin_alone(),
+            paired: paired.iter().any(|id| id == a.agent_id.as_str()),
             presence: super::presence(a),
             registered: a.registered_at.format("%Y-%m-%d %H:%M UTC").to_string(),
             live: !a.retired(),
@@ -660,6 +668,11 @@ async fn rotate(store: Store, seams: &Seams, headers: HeaderMap, ask: RotateAsk)
         Ok(None) => return refused(&Refusal::NoSuchAgent),
         Err(e) => return fault(e),
     };
+    match store.is_paired(&id).await {
+        Ok(false) => {}
+        Ok(true) => return refused(&Refusal::Paired),
+        Err(e) => return fault(e),
+    }
     // **A rotation never enrolls a plane** (Spec 2.12): refused at step
     // three, and again inside the rotation's transaction.
     if agent.gate.state == CredentialState::None {
@@ -709,6 +722,7 @@ async fn rotate(store: Store, seams: &Seams, headers: HeaderMap, ask: RotateAsk)
                 (Ok(_), None) => anyhow::bail!("a rotation landed with no credentials minted"),
                 (Err(e), _) if e.is::<AuthorityGone>() => Ok(Err(Refusal::AuthorityGone)),
                 (Err(e), _) if e.is::<Retired>() => Ok(Err(Refusal::Retired)),
+                (Err(e), _) if e.is::<Paired>() => Ok(Err(Refusal::Paired)),
                 (Err(e), _) if e.is::<NotEnrolled>() => Ok(Err(Refusal::NotEnrolled)),
                 (Err(e), _) if e.is::<ChangedSince>() => Ok(Err(Refusal::Stale)),
                 // As the register's: a write that did not land, or an

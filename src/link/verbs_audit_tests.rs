@@ -506,6 +506,73 @@ async fn a_register_verb_asked_by_an_identitys_shape_does_not_act() {
     );
 }
 
+/// **The host's `rotate` refuses a paired agent** (Spec 2.13), before any record and
+/// with no config written, and so does the store beneath it.
+///
+/// Perturbations: drop the host's check, and a record stands; drop the store's, and
+/// the rotation lands.
+#[tokio::test]
+async fn the_hosts_rotation_of_a_paired_agent_is_refused() {
+    let Some(lab) = Lab::open().await else { return };
+    let cfg = lab_config(&lab);
+    let authority = Authority::load(lab.authority.dir()).unwrap();
+    let karl = lab.register("karl").await;
+    let person = super::tests::operator(&lab.store, &karl.id).await;
+    let setup = lab.store.mint_key("st").await.unwrap();
+    sqlx::query(
+        "INSERT INTO agent_setup (setup_id, name, begun_by, agent_id, paired_as, paired_at) \
+         VALUES ($1, 'karl', $2, $3, 'replace box', now())",
+    )
+    .bind(&setup)
+    .bind(&person.person_id)
+    .bind(karl.id.as_str())
+    .execute(&lab.store.pool)
+    .await
+    .unwrap();
+    let before = lab.agent(&karl.id).await;
+    let out = crate::test_dir::tempdir().unwrap();
+    let (spec, by) = (karl.id.as_str(), Some("lab"));
+    let answer = super::verbs::rotate(&lab.store, &cfg, &authority, spec, out.path(), by).await;
+    assert!(!answer.ok, "{}", answer.value);
+    let why = answer.value["error"].as_str().unwrap();
+    assert!(why.starts_with("a paired agent is not rotated"), "{why}");
+    assert!(answer.value.get("audit").is_none(), "{}", answer.value);
+    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+
+    let mut lock = lab.store.authority_lock().await.unwrap();
+    let (gate, admin) = ("a".repeat(64), "b".repeat(64));
+    let authority = authority.fingerprint();
+    let beneath = crate::store::Store::rotate_credentials_on(
+        lock.connection(),
+        &before,
+        by,
+        &gate,
+        &admin,
+        &authority,
+    )
+    .await
+    .unwrap_err();
+    assert!(beneath.is::<super::register::Paired>(), "{beneath:#}");
+    let after = lab.agent(&karl.id).await;
+    assert_eq!(after.version, before.version);
+    assert_eq!(after.gate.fingerprint, before.gate.fingerprint);
+
+    // One whose gate no loop's install enrolled yet is told the same.
+    drop(lock);
+    sqlx::query(
+        "UPDATE agent SET gate_fingerprint = NULL, gate_authority = NULL, gate_state = 'none' \
+         WHERE agent_id = $1",
+    )
+    .bind(spec)
+    .execute(&lab.store.pool)
+    .await
+    .unwrap();
+    let authority = Authority::load(lab.authority.dir()).unwrap();
+    let answer = super::verbs::rotate(&lab.store, &cfg, &authority, spec, out.path(), by).await;
+    let why = answer.value["error"].as_str().unwrap();
+    assert!(why.starts_with("a paired agent is not rotated"), "{why}");
+}
+
 /// **A plane that is not enrolled is neither revoked nor rotated, and
 /// retiring the row leaves it not enrolled** (Spec 2.12, section 9): on a
 /// row whose gate is `none`, as a pairing writes it, the host's `revoke`

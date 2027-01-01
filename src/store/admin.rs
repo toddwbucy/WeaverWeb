@@ -79,6 +79,8 @@ pub enum Refusal {
     /// The plane asked for is not enrolled (Spec 2.12): neither revoked nor
     /// rotated until the loop's install enrolls it.
     NotEnrolled,
+    /// A paired agent takes no rotation (`link::register::Paired`).
+    Paired,
     /// No such declaration row.
     NoSuchDeclaration,
     /// The row saved from is not its lineage's head (Spec 2.4).
@@ -218,6 +220,7 @@ impl std::fmt::Display for Refusal {
             ),
             Refusal::Authority(why) => write!(f, "{why}"),
             Refusal::PlaneRevoked => write!(f, "that plane's credential is revoked already"),
+            Refusal::Paired => write!(f, "{}", crate::link::register::Paired),
             Refusal::NotEnrolled => write!(
                 f,
                 "not_enrolled: the gate plane is not enrolled; gate-con is created at the loop's install"

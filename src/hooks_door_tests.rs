@@ -1,6 +1,7 @@
 //! conforms: web-the-hooks-door-admits-the-configured-uids-alone
 //! conforms: web-a-hooks-session-is-paired-by-its-agents-folder
 //! conforms: web-one-path-holds-an-agent-column-or-hooks
+//! conforms: web-an-agents-folder-is-set-from-its-path-at-the-start
 //! conforms: web-a-hooks-session-asks-only-the-listed-asks
 //! conforms: web-a-hooks-ask-is-audited-as-its-person
 //! conforms: web-a-hooks-turns-provenance-is-the-servers-own-listing
@@ -14,7 +15,7 @@
 //! operator's account in the folder's access lists is any uid but the
 //! test's. No test reaches an agent or Claude Code.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use axum::http::StatusCode;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -3830,4 +3831,432 @@ async fn the_last_listing_is_read_from_what_moved() {
     let (last, since) = whole.split_last().unwrap();
     assert_eq!(*last, 1);
     assert!(since[since.len() - WHOLE_EVERY..].iter().all(|n| *n == 0));
+}
+
+/// What the page says where a folder could not be set from its path.
+const NOT_SET: &str = "not known whether the folder is as this path says";
+
+/// How soon these tests look again.
+const AGAIN: std::time::Duration = std::time::Duration::from_millis(50);
+
+impl Rig {
+    /// A client of the rig's own two services.
+    fn client(&self) -> Client {
+        Client::new(self.claude_socket.clone(), self._wire_test.socket.clone())
+    }
+
+    /// A client whose `weaver-claude` stands at `socket`, if any does.
+    fn client_at(&self, socket: &Path) -> Client {
+        Client::new(socket.to_owned(), self._wire_test.socket.clone())
+    }
+
+    /// `weaver-claude` takes connections at `socket` from now on, until what
+    /// this answers is dropped.
+    fn service_comes(&self, socket: &Path) -> watch::Sender<bool> {
+        let (stop, stopped) = watch::channel(false);
+        tokio::spawn(service::serve(
+            service::bind(socket).unwrap(),
+            Service::new(self.cfg.clone(), Bounds::default()),
+            stopped,
+        ));
+        stop
+    }
+
+    /// Waits until the page says that karl's folder is not set, with `why`.
+    async fn says(&self, why: &str) {
+        let until = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let page = self.page().await;
+            assert!(page.contains(NOT_SET), "{page}");
+            if page.contains(why) {
+                return;
+            }
+            assert!(tokio::time::Instant::now() < until, "{page}");
+            tokio::time::sleep(AGAIN).await;
+        }
+    }
+
+    /// The admin's Claude Code page.
+    async fn page(&self) -> String {
+        let (status, _, page) = crate::admin_tests::send_as(
+            &self.app,
+            "GET",
+            "/admin/claude-code",
+            None,
+            &self.o.ada_session,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        page
+    }
+
+    /// **A switch that a stop cut** after the service had acted and before
+    /// the path's row: its first record stands with no outcome, and the
+    /// folder is as the service left it, which the store does not say.
+    async fn cut_by_a_stop(&self, to: HeldPath) {
+        use crate::claude::asks::{Answer as ServiceAnswer, Ask, ConsoleAsk};
+        use crate::store::audit::{Principal, Target};
+        let store = self.o.rig.store();
+        store
+            .audit_first(
+                Principal::Server,
+                Target::Agent(&self.o.karl),
+                crate::store::hooks::PATH_ACTION,
+            )
+            .await
+            .unwrap();
+        let agent = self.o.karl.clone();
+        let ask = match to {
+            HeldPath::Hooks => Ask::HooksOpen {
+                agent,
+                services: Vec::new(),
+            },
+            HeldPath::Column => Ask::HooksClose { agent },
+        };
+        let answer = self.client().ask(&ConsoleAsk::Claude(ask)).await.unwrap();
+        assert!(
+            matches!(answer, ServiceAnswer::HooksFolder { .. }),
+            "{answer:?}"
+        );
+    }
+
+    /// The server's start, its first look at what it has to set done.
+    async fn starts(&self, client: Client) -> tokio::task::JoinHandle<()> {
+        let store = self.o.rig.store().clone();
+        crate::surfaces::agent_path::folders_at_start(store, client).await
+    }
+}
+
+async fn ends(setting: tokio::task::JoinHandle<()>) {
+    tokio::time::timeout(std::time::Duration::from_secs(10), setting)
+        .await
+        .expect("the start set every folder")
+        .unwrap();
+}
+
+/// **A folder that a stop left otherwise than its path says is set as the
+/// server starts** (#511, Spec 2.17), both ways: left open where the column
+/// holds the agent, it is closed, and left closed where the hooks hold it, it
+/// is open again. Until it is set the page says that it is not, and from then
+/// on nothing of it.
+///
+/// Perturbation: set no folder as the server starts, and the first stays
+/// open to the operator's account under the column.
+#[tokio::test]
+async fn a_folder_that_a_stop_left_is_set_from_its_path_at_the_start() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.cut_by_a_stop(HeldPath::Hooks).await;
+    let held = rig.o.rig.store().agent_path(&rig.karl()).await.unwrap();
+    assert_eq!(held.path, HeldPath::Column);
+    assert!(opened(&rig), "the stop left the folder open");
+    // The agent's reservation is held, so the folder is not set before the
+    // page is read.
+    let held = crate::surfaces::claude_code::reserved(&rig.o.karl)
+        .lock_owned()
+        .await;
+    let setting = rig.starts(rig.client()).await;
+    let page = rig.page().await;
+    assert!(page.contains(NOT_SET), "{page}");
+    drop(held);
+    ends(setting).await;
+    assert!(!opened(&rig), "the column holds karl: closed");
+    assert!(!rig.page().await.contains(NOT_SET));
+
+    rig.hooks().await;
+    rig.cut_by_a_stop(HeldPath::Column).await;
+    assert!(!opened(&rig), "the stop left the folder closed");
+    ends(rig.starts(rig.client()).await).await;
+    assert!(opened(&rig), "the hooks hold karl: open");
+    assert!(!rig.page().await.contains(NOT_SET));
+}
+
+/// **A service that is away keeps no server from starting** (#511): the
+/// start answers, the page says that the folder is not set and why, and once
+/// the service takes connections the folder is set and the page says nothing
+/// more of it.
+///
+/// Perturbation: ask each folder once, and it stays open though the service
+/// came.
+#[tokio::test]
+async fn a_folder_is_set_once_the_service_that_was_away_comes() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.cut_by_a_stop(HeldPath::Hooks).await;
+    let sockets = crate::test_dir::socket_dir().unwrap();
+    let away = sockets.path().join(crate::test_dir::SOCKET);
+    let setting = rig.starts(rig.client_at(&away)).await;
+    rig.says("weaver-claude did not answer").await;
+    assert!(opened(&rig) && !setting.is_finished());
+    let _stop = rig.service_comes(&away);
+    ends(setting).await;
+    assert!(!opened(&rig));
+    assert!(!rig.page().await.contains(NOT_SET));
+}
+
+/// **An agent retired while the service was away is left alone** (#511): the
+/// hooks held it and the start could not open its folder, and once the
+/// service comes nothing is asked of it.
+///
+/// Perturbation: read no more whether the agent stands, and the folder of a
+/// retired agent is opened to the operator's account.
+#[tokio::test]
+async fn a_folder_of_an_agent_retired_meanwhile_is_not_opened() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    rig.cut_by_a_stop(HeldPath::Column).await;
+    let sockets = crate::test_dir::socket_dir().unwrap();
+    let away = sockets.path().join(crate::test_dir::SOCKET);
+    let setting = rig.starts(rig.client_at(&away)).await;
+    rig.says("weaver-claude did not answer").await;
+    sqlx::query(
+        "UPDATE agent SET gate_state = 'revoked', admin_state = 'revoked' WHERE agent_id = $1",
+    )
+    .bind(&rig.o.karl)
+    .execute(&rig.o.rig.store().pool)
+    .await
+    .unwrap();
+    let _stop = rig.service_comes(&away);
+    ends(setting).await;
+    assert!(!opened(&rig));
+}
+
+/// **A switch that sets the folder settles what the start still owed it**
+/// (#511): the page says nothing more of it, and nothing more is asked.
+///
+/// Perturbation: ask again for a folder that a switch has set, and the page
+/// says of a folder that is set that it is not.
+#[tokio::test]
+async fn a_switch_that_set_the_folder_settles_what_the_start_owed() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.cut_by_a_stop(HeldPath::Hooks).await;
+    let sockets = crate::test_dir::socket_dir().unwrap();
+    let away = sockets.path().join(crate::test_dir::SOCKET);
+    let setting = rig.starts(rig.client_at(&away)).await;
+    rig.says("weaver-claude did not answer").await;
+    rig.hooks().await;
+    ends(setting).await;
+    assert!(opened(&rig));
+    assert!(!rig.page().await.contains(NOT_SET));
+}
+
+/// **The server never opens what a force-close with no mark closed** (#511,
+/// Spec 2.17): `weaver-claude` closed the folder and its answer was lost, so
+/// no mark stands. A switch to the column is then refused for the link in the
+/// folder, and neither its setting back nor the next start opens the folder.
+/// It is left closed, and the page says why.
+///
+/// Perturbation: set it from its path all the same, and it is opened to the
+/// operator's account again.
+#[tokio::test]
+async fn the_server_never_sets_back_a_force_close_with_no_mark() {
+    use std::sync::atomic::Ordering;
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    rig.leave_a_link();
+    let relay = Relay::before(&rig);
+    relay.lose.store(true, Ordering::SeqCst);
+    let (status, body) = rig.force_closing(&relay, 1).await.unwrap();
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(!opened(&rig));
+    let (status, body) = rig.switch("column", 1).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("not_a_file"), "{body}");
+    assert!(!opened(&rig), "the refused switch left the folder closed");
+    ends(rig.starts(rig.client()).await).await;
+    assert!(!opened(&rig), "the start left the folder closed");
+    let page = rig.page().await;
+    assert!(
+        page.contains(NOT_SET) && page.contains("ended with no mark"),
+        "{page}"
+    );
+}
+
+/// **A folder that could not be set back after a refused switch is asked
+/// again** (#511): `weaver-claude` opened it and went away before it
+/// answered, so the switch is refused and the folder stands open under the
+/// column. The page says so, and once the service is there again the folder
+/// is closed. A switch that never reached the service changed nothing, and
+/// the page says nothing of it.
+///
+/// Perturbations: ask no more after the one try, and the folder stays open;
+/// say it of every refused switch, and the page names a folder that nothing
+/// was done to.
+#[tokio::test]
+async fn a_folder_a_refused_switch_left_is_set_back_once_the_service_comes() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let sockets = crate::test_dir::socket_dir().unwrap();
+    let away = sockets.path().join(crate::test_dir::SOCKET);
+    let app = rig.o.rig.with_claude_code(rig.client_at(&away));
+    let switch = async || {
+        let fields = [
+            ("agent", rig.o.karl.as_str()),
+            ("path", "hooks"),
+            ("read", "0"),
+        ];
+        let uri = crate::surfaces::agent_path::SWITCH;
+        post_form(&app, uri, &fields, &rig.o.ada_session, false).await
+    };
+    let (status, body) = switch().await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(
+        !rig.page().await.contains(NOT_SET),
+        "nothing was done to it"
+    );
+
+    // One ask goes through and its answer is lost, the socket gone with it.
+    let listener = tokio::net::UnixListener::bind(&away).unwrap();
+    let goes = tokio::spawn({
+        let (away, service) = (away.clone(), rig.claude_socket.clone());
+        async move {
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut line = String::new();
+                // The probe of the service's account sends no line.
+                if BufReader::new(stream).read_line(&mut line).await.unwrap() == 0 {
+                    continue;
+                }
+                let mut service = UnixStream::connect(&service).await.unwrap();
+                service.write_all(line.as_bytes()).await.unwrap();
+                let mut answer = String::new();
+                BufReader::new(service)
+                    .read_line(&mut answer)
+                    .await
+                    .unwrap();
+                std::fs::remove_file(&away).unwrap();
+                return answer;
+            }
+        }
+    });
+    let (status, body) = switch().await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    let answer = goes.await.unwrap();
+    assert!(answer.contains("hooks_folder"), "{answer}");
+    assert!(opened(&rig), "the service opened it");
+    rig.says("weaver-claude did not answer").await;
+    let _stop = rig.service_comes(&away);
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while opened(&rig) || rig.page().await.contains(NOT_SET) {
+        assert!(tokio::time::Instant::now() < until, "it was never set back");
+        tokio::time::sleep(AGAIN).await;
+    }
+}
+
+/// **A folder that the service refuses to set is said with the service's
+/// words** (#511): a link stands in it, so it is not closed. The start goes
+/// on and asks no more, the folder is left as it is, and the page says so
+/// beside the path. Once the link is gone a switch sets the folder, and the
+/// page says nothing more of it.
+///
+/// Perturbation: keep what the start could not do in the log alone, and the
+/// page shows the column's path as if the folder were closed.
+#[tokio::test]
+async fn a_folder_that_cannot_be_set_at_the_start_is_said_on_the_page() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.cut_by_a_stop(HeldPath::Hooks).await;
+    let link = rig.folder().join("there");
+    std::os::unix::fs::symlink("/", &link).unwrap();
+    ends(rig.starts(rig.client()).await).await;
+    assert!(opened(&rig), "nothing was closed");
+    let page = rig.page().await;
+    assert!(
+        page.contains(NOT_SET) && page.contains("weaver-claude refused it (not_a_file)"),
+        "{page}"
+    );
+    std::fs::remove_file(&link).unwrap();
+    rig.hooks().await;
+    assert!(!rig.page().await.contains(NOT_SET));
+}
+
+/// **A folder that no switch left otherwise is asked nothing at the start**
+/// (#511, Spec 2.17): one that was never switched, and one whose last switch
+/// ended well, though the outside session left in it what the service would
+/// refuse to set.
+///
+/// Perturbations: set the folder of every standing agent, and the page doubts
+/// karl's though no switch was ever asked of it; of every agent that a switch
+/// was ever asked of, and it doubts a folder that is open as its path says.
+#[tokio::test]
+async fn the_start_leaves_a_folder_that_no_switch_touched() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let held = crate::surfaces::claude_code::reserved(&rig.o.karl)
+        .lock_owned()
+        .await;
+    let setting = rig.starts(rig.client()).await;
+    assert!(!rig.page().await.contains(NOT_SET));
+    drop(held);
+    ends(setting).await;
+
+    rig.hooks().await;
+    std::fs::write(rig.folder().join("CLAUDE.md"), "the session's own").unwrap();
+    ends(rig.starts(rig.client()).await).await;
+    assert!(opened(&rig));
+    assert!(!rig.page().await.contains(NOT_SET));
+}
+
+/// **A start that cannot read which folders it has to set says so and reads
+/// again** (#511): the store refuses the read, every agent's row says that
+/// its folder may differ, and once the store answers the folder is set.
+///
+/// Perturbation: take a failed read for no folder to set, and the page says
+/// nothing and the folder stays open.
+#[tokio::test]
+async fn a_start_that_cannot_read_the_folders_to_set_reads_again() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.cut_by_a_stop(HeldPath::Hooks).await;
+    let mut beside = rig.o.rig.store().pool.acquire().await.unwrap();
+    let renamed = "ALTER TABLE audit RENAME COLUMN action TO action_away";
+    sqlx::query(renamed).execute(&mut *beside).await.unwrap();
+    let setting = rig.starts(rig.client()).await;
+    let page = rig.page().await;
+    assert!(
+        page.contains(NOT_SET) && page.contains("has not read yet which folders"),
+        "{page}"
+    );
+    let back = "ALTER TABLE audit RENAME COLUMN action_away TO action";
+    sqlx::query(back).execute(&mut *beside).await.unwrap();
+    ends(setting).await;
+    assert!(!opened(&rig));
+    assert!(!rig.page().await.contains(NOT_SET));
+}
+
+/// **A store that does not answer keeps no server from starting** (#511): the
+/// audit is held by another, the start goes on all the same, and the page
+/// says that it has not read which folders it has to set. Once it is let go
+/// the folder is set.
+///
+/// Perturbation: wait for the read however long it takes, and the start never
+/// answers.
+#[tokio::test]
+async fn a_store_that_does_not_answer_keeps_no_server_from_starting() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.cut_by_a_stop(HeldPath::Hooks).await;
+    let mut beside = rig.o.rig.store().pool.begin().await.unwrap();
+    let holds = "LOCK TABLE audit IN ACCESS EXCLUSIVE MODE";
+    sqlx::query(holds).execute(&mut *beside).await.unwrap();
+    let starts = tokio::time::timeout(std::time::Duration::from_secs(10), rig.starts(rig.client()));
+    let setting = starts.await.expect("the start went on");
+    let page = rig.page().await;
+    assert!(page.contains("has not read yet which folders"), "{page}");
+    beside.rollback().await.unwrap();
+    ends(setting).await;
+    assert!(!opened(&rig));
 }

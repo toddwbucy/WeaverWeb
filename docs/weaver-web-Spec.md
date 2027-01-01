@@ -2130,7 +2130,9 @@ it decides are stated here and in section 2.8, and the reasons are there.
   since the request's session was read: a token, where one was issued or ended
   for the person; a register, where a credential of a row of that box and name
   was issued or revoked; a rotation, the same of its row; and a grant add,
-  where that grant was revoked. Step four runs in a task of its own, which a graceful
+  where that grant was revoked. Each time compared is the store's clock as that
+  row is written, its locks held, and never its transaction's start, so a write
+  that waited for a lock is not taken for an earlier one. Step four runs in a task of its own, which a graceful
   shutdown does not wait for once its request has gone: the shutdown drops
   it where it stands, as a crash would (#162).
   Each write

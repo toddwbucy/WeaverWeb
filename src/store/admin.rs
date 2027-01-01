@@ -675,7 +675,7 @@ async fn admins_besides(tx: &mut Transaction<'_, Postgres>, person: &str) -> any
 /// at an enable, so neither crosses from one state to the other.
 async fn revoke_tokens(tx: &mut Transaction<'_, Postgres>, person: &str) -> anyhow::Result<()> {
     sqlx::query(
-        "UPDATE enrollment_token SET ended_at = now(), ended = 'revoked' \
+        "UPDATE enrollment_token SET ended_at = clock_timestamp(), ended = 'revoked' \
          WHERE person_id = $1 AND ended_at IS NULL",
     )
     .bind(person)

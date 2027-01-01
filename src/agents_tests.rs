@@ -2647,3 +2647,39 @@ async fn a_stalled_register_or_rotation_never_undoes_a_later_one() {
     answered(s, &ada, "rotate", 2).await;
     assert_eq!(live().await, rotated);
 }
+
+/// The row's lock, which a revocation, a register and a rotation of it wait for.
+fn row_held(agent: &str) -> String {
+    format!("SELECT 1 FROM agent WHERE agent_id = '{agent}' FOR UPDATE")
+}
+
+/// The ask that revokes one plane of `agent`.
+fn revocation(agent: &str, plane: &str) -> (&'static str, String) {
+    let ask = form(&[("agent", agent), ("plane", plane)]);
+    ("/admin/agents/revoke", ask)
+}
+
+/// **A rotation asked while a revocation is still being written never brings the
+/// credential back** (#161), though the revocation's transaction began first.
+///
+/// Perturbation: write a revocation's time as its transaction's start, and the gate's
+/// plane is live again.
+#[tokio::test]
+async fn a_rotation_asked_before_a_revocation_landed_is_refused() {
+    use crate::admin_tests::one_behind_the_other;
+    let Some(rig) = rig().await else { return };
+    let s = rig.store();
+    let (_, session) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    let (id, _) = rig.register(&session, "box-a", "karl").await;
+    let rotation = ("/admin/agents/rotate", form(&[("agent", &id)]));
+    let writes = [revocation(&id, "gate"), rotation];
+    let ended = one_behind_the_other((s, &rig.app, &session), row_held(&id), writes).await;
+    assert_eq!(ended, [StatusCode::SEE_OTHER, StatusCode::CONFLICT]);
+    let states = "SELECT gate_state, admin_state FROM agent WHERE agent_id = $1";
+    let states: (String, String) = sqlx::query_as(states)
+        .bind(&id)
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(states, ("revoked".into(), "live".into()));
+}

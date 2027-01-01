@@ -23,7 +23,7 @@ use crate::store::Store;
 use crate::store::admin::{INSIDE_HOLD, Refusal};
 use crate::store::commit::{lose_the_commits_answer, the_answer_was_lost};
 use crate::store::identity;
-use crate::store::read::tests::fresh_store;
+use crate::store::read::tests::{fresh_store, wait_behind};
 use crate::surfaces::admin::READ_HOLD;
 
 /// A request under a session's cookie, a form's body or none.
@@ -1773,4 +1773,54 @@ pub(crate) async fn answered(s: &Store, admin: &str, action: &str, count: i64) {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// **Two of an admin's writes, the second asked while the first waits**: `hold` is a
+/// statement whose lock the first waits for, so its transaction began before the second
+/// was asked and ends after it. Answers how each ended.
+pub(crate) async fn one_behind_the_other(
+    (s, app, session): (&Store, &axum::Router, &str),
+    hold: String,
+    writes: [(&str, String); 2],
+) -> [StatusCode; 2] {
+    let mut ahead = s.pool.begin().await.unwrap();
+    let hold = sqlx::query(sqlx::AssertSqlSafe(hold));
+    hold.execute(&mut *ahead).await.unwrap();
+    let mut asked = Vec::new();
+    for (uri, body) in writes {
+        let (app, session, uri) = (app.clone(), session.to_owned(), uri.to_owned());
+        asked.push(tokio::spawn(async move {
+            send_as(&app, "POST", &uri, Some(body), &session).await.0
+        }));
+        wait_behind(s, &mut ahead, asked.len() as i64).await;
+    }
+    ahead.rollback().await.unwrap();
+    let second = asked.pop().unwrap();
+    [asked.pop().unwrap().await.unwrap(), second.await.unwrap()]
+}
+
+/// What holds back every write that takes the identity exclusion, and no read under it.
+pub(crate) fn exclusion_shared() -> String {
+    let key = crate::store::identity::IDENTITY_LOCK_KEY;
+    format!("SELECT pg_advisory_xact_lock_shared({key})")
+}
+
+/// **A token asked while another is still being issued never supersedes it** (#161),
+/// though the earlier one's transaction began first.
+///
+/// Perturbation: write a token's time as its transaction's start.
+#[tokio::test]
+async fn a_token_asked_before_another_landed_never_supersedes_it() {
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    let app = app(s, Some(passkeys()));
+    let (_, session) = admin(&app, s, &mut authenticator(), "ada").await;
+    let (bea, _) = person_with_token(s, "bea").await;
+    let token = || ("/admin/persons/token", form(&[("person", &bea)]));
+    let ended =
+        one_behind_the_other((s, &app, &session), exclusion_shared(), [token(), token()]).await;
+    assert_eq!(ended, [StatusCode::OK, StatusCode::CONFLICT]);
+    assert_eq!(unended_tokens(s, &bea).await.len(), 1);
 }

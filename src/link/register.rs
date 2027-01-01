@@ -226,7 +226,9 @@ impl std::error::Error for AuthorityGone {}
 
 /// **A credential of the row was issued or revoked since the admin asked**
 /// (Spec 2.13, #161): the write stalled, and landing
-/// now it would undo the later one. Nothing was written.
+/// now it would undo the later one. Nothing was written. **Each time that is
+/// compared is `clock_timestamp()` at its write**, its locks held: `now()` is
+/// its transaction's start, which a wait for those locks leaves behind.
 #[derive(Debug)]
 pub struct ChangedSince;
 
@@ -763,8 +765,8 @@ impl Store {
                 // A gate plane not enrolled stays `none` (Spec 2.12).
                 "UPDATE agent SET \
                    gate_state = CASE gate_state WHEN 'none' THEN 'none' ELSE 'revoked' END, \
-                   gate_state_at = CASE gate_state WHEN 'none' THEN gate_state_at ELSE now() END, \
-                   admin_state = 'revoked', admin_state_at = now(), \
+                   gate_state_at = CASE gate_state WHEN 'none' THEN gate_state_at ELSE clock_timestamp() END, \
+                   admin_state = 'revoked', admin_state_at = clock_timestamp(), \
                    gate_link_at = CASE WHEN gate_connected THEN now() ELSE gate_link_at END, \
                    admin_link_at = CASE WHEN admin_connected THEN now() ELSE admin_link_at END, \
                    gate_connected = false, admin_connected = false, \
@@ -874,7 +876,7 @@ impl Store {
             .map(|plane| {
                 let p = plane_columns(*plane);
                 format!(
-                    "{p}_state = 'revoked', {p}_state_at = now(), \
+                    "{p}_state = 'revoked', {p}_state_at = clock_timestamp(), \
                      {p}_link_at = CASE WHEN {p}_connected THEN now() ELSE {p}_link_at END, \
                      {p}_connected = false, {p}_incarnation = NULL"
                 )
@@ -936,7 +938,7 @@ impl Store {
         }
         let affected = sqlx::query(audited(format!(
             "UPDATE agent SET \
-               {p}_state = 'revoked', {p}_state_at = now(), \
+               {p}_state = 'revoked', {p}_state_at = clock_timestamp(), \
                {p}_link_at = CASE WHEN {p}_connected THEN now() ELSE {p}_link_at END, \
                {p}_connected = false, {p}_incarnation = NULL, \
                author = $3, version = version + 1 \
@@ -1101,8 +1103,8 @@ impl Store {
         let (gate_fingerprint, admin_fingerprint) = fingerprints()?;
         let affected = sqlx::query(
             "UPDATE agent SET \
-               gate_fingerprint = $3, gate_state = 'live', gate_state_at = now(), \
-               admin_fingerprint = $4, admin_state = 'live', admin_state_at = now(), \
+               gate_fingerprint = $3, gate_state = 'live', gate_state_at = clock_timestamp(), \
+               admin_fingerprint = $4, admin_state = 'live', admin_state_at = clock_timestamp(), \
                gate_authority = $6, admin_authority = $6, \
                gate_link_at = CASE WHEN gate_connected THEN now() ELSE gate_link_at END, \
                admin_link_at = CASE WHEN admin_connected THEN now() ELSE admin_link_at END, \
@@ -1153,8 +1155,8 @@ impl Store {
             // A gate plane not enrolled stays `none` (Spec 2.12).
             "UPDATE agent SET \
                gate_state = CASE gate_state WHEN 'none' THEN 'none' ELSE 'revoked' END, \
-               gate_state_at = CASE gate_state WHEN 'none' THEN gate_state_at ELSE now() END, \
-               admin_state = 'revoked', admin_state_at = now(), \
+               gate_state_at = CASE gate_state WHEN 'none' THEN gate_state_at ELSE clock_timestamp() END, \
+               admin_state = 'revoked', admin_state_at = clock_timestamp(), \
                gate_link_at = CASE WHEN gate_connected THEN now() ELSE gate_link_at END, \
                admin_link_at = CASE WHEN admin_connected THEN now() ELSE admin_link_at END, \
                gate_connected = false, admin_connected = false, \
@@ -1198,7 +1200,7 @@ impl Store {
         for plane in ["gate", "admin"] {
             let rows = sqlx::query(audited(format!(
                 "UPDATE agent SET \
-                   {plane}_state = 'revoked', {plane}_state_at = now(), \
+                   {plane}_state = 'revoked', {plane}_state_at = clock_timestamp(), \
                    {plane}_link_at = CASE WHEN {plane}_connected THEN now() ELSE {plane}_link_at END, \
                    {plane}_connected = false, {plane}_incarnation = NULL, \
                    author = $2, version = version + 1 \
@@ -1658,7 +1660,7 @@ impl Store {
         }
         let affected = sqlx::query(
             "UPDATE agent SET \
-               gate_fingerprint = $2, gate_state = 'live', gate_state_at = now(), \
+               gate_fingerprint = $2, gate_state = 'live', gate_state_at = clock_timestamp(), \
                gate_authority = $3, author = $4, version = version + 1 \
              WHERE agent_id = $1 AND gate_state = 'none'",
         )
@@ -1724,9 +1726,10 @@ async fn insert_row(
 ) -> anyhow::Result<String> {
     Ok(sqlx::query_scalar(
         "INSERT INTO agent (agent_id, name, box, author, gate_fingerprint, admin_fingerprint, \
-         gate_authority, admin_authority, setup_running, gate_state) \
+         gate_authority, admin_authority, setup_running, gate_state, gate_state_at, admin_state_at) \
          VALUES ($7, $1, $2, $3, $4, $5, CASE WHEN $4::text IS NULL THEN NULL ELSE $6 END, $6, $8, \
-           CASE WHEN $4::text IS NULL THEN 'none' ELSE 'live' END) RETURNING agent_id",
+           CASE WHEN $4::text IS NULL THEN 'none' ELSE 'live' END, clock_timestamp(), clock_timestamp()) \
+         RETURNING agent_id",
     )
     .bind(row.name)
     .bind(row.r#box)
@@ -2014,8 +2017,8 @@ impl Store {
                     .await?;
                 let affected = sqlx::query(
                     "UPDATE agent SET box = $3, \
-                       gate_fingerprint = NULL, gate_state = 'none', gate_state_at = now(), \
-                       admin_fingerprint = $4, admin_state = 'live', admin_state_at = now(), \
+                       gate_fingerprint = NULL, gate_state = 'none', gate_state_at = clock_timestamp(), \
+                       admin_fingerprint = $4, admin_state = 'live', admin_state_at = clock_timestamp(), \
                        gate_authority = NULL, admin_authority = $5, \
                        gate_link_at = CASE WHEN gate_connected THEN now() ELSE gate_link_at END, \
                        admin_link_at = CASE WHEN admin_connected THEN now() ELSE admin_link_at END, \

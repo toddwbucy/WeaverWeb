@@ -1227,3 +1227,32 @@ async fn a_stalled_grant_add_never_lands_after_a_later_removal() {
         again.map(|(id, _)| id)
     );
 }
+
+/// **A grant asked while its removal is still being written is not granted again**
+/// (#161), though the removal's transaction began first.
+///
+/// Perturbation: write the removal's time as its transaction's start.
+#[tokio::test]
+async fn a_grant_asked_before_its_removal_landed_is_refused() {
+    use crate::admin_tests::{exclusion_shared, one_behind_the_other};
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    let app = app(s, Some(passkeys()));
+    let (_, session) = admin(&app, s, &mut authenticator(), "ada").await;
+    let (bea, _) = person_with_token(s, "bea").await;
+    let k = agent(s, "karl").await;
+    let granted = host_grant(s, &bea, "observer", Some(&k)).await;
+    let v = grant_version(s, &granted).await;
+    let removal = form(&[("grant", &granted), ("version", &v)]);
+    let add = form(&[("person", &bea), ("role", "observer"), ("agent", &k)]);
+    let writes = [
+        ("/admin/grants/revoke", removal),
+        ("/admin/grants/grant", add),
+    ];
+    let ended = one_behind_the_other((s, &app, &session), exclusion_shared(), writes).await;
+    assert_eq!(ended, [StatusCode::SEE_OTHER, StatusCode::CONFLICT]);
+    let again = s.live_grant(&bea, "observer", Some(&k)).await.unwrap();
+    assert!(again.is_none());
+}

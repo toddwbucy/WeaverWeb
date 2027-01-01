@@ -352,7 +352,6 @@ impl Seen {
                     _ => Box::new(Heard {
                         run: run.clone(),
                         closed: BTreeSet::new(),
-                        unheard: stands.done,
                     }),
                 };
                 Named::Stands(Stands { heard, ..stands })
@@ -425,9 +424,6 @@ pub struct Heard {
     pub run: Option<String>,
     /// The turns that its lines have said closed, by their numbers.
     pub closed: BTreeSet<u64>,
-    /// The turns that the agent had counted as this server first heard of it,
-    /// whose lines it did not hear.
-    pub unheard: u64,
 }
 
 impl Stands {
@@ -463,19 +459,34 @@ impl Stands {
         match kind? {
             // **Counted, and not read off the turn's number**: `turns` and `done`
             // are counts, and a turn that never reached the model holds a number
-            // that neither counts. The greater of the two counts stands, since a
-            // line that lands late may be of a turn that `show` has counted.
+            // that neither counts. What is known to be fed stands, the greatest of
+            // three counts: the agent's own word, the turns whose lines were heard,
+            // and **what the turn's place before the cut leaves**. The turns are fed
+            // in their order, and those still to come are at most the numbers after
+            // this one, up to the cut, so the rest were fed. A line that lands late,
+            // of a turn that the agent had counted, adds nothing to any of them
+            // (#769). Where turns without a model's call stand after this one, fewer may
+            // be said than were fed. The turn at which a replay ends otherwise than
+            // certified closes too, and stands here until the agent's next word.
             "turn.closed" => {
                 let turn = raw.get("turn")?.as_str()?.strip_prefix("t-")?;
-                if !told.heard.closed.insert(turn.parse().ok()?) {
+                let turn = turn.parse().ok()?;
+                if !told.heard.closed.insert(turn) {
                     return None;
                 }
-                let lines = (told.heard.unheard).saturating_add(told.heard.closed.len() as u64);
-                told.done = told.done.max(lines.min(told.turns));
+                let after = told.source.through.saturating_sub(turn);
+                let by_place = told.turns.saturating_sub(after);
+                let heard = (told.heard.closed.len() as u64).min(told.turns);
+                told.done = told.done.max(heard).max(by_place);
             }
             "replay.closed" => {
                 let outcome = raw.pointer("/payload/outcome")?;
-                told.outcome = Some(Outcome::deserialize(outcome).ok()?);
+                let outcome = Outcome::deserialize(outcome).ok()?;
+                // Every turn up to the cut came out again, so each was fed.
+                if outcome.kind == "certified" {
+                    told.done = told.turns;
+                }
+                told.outcome = Some(outcome);
             }
             _ => return None,
         }
@@ -605,8 +616,9 @@ mod tests {
     /// them, and a line of a turn that `show` has counted adds nothing.
     ///
     /// Perturbations: take the turn's number for the count, count each closed
-    /// turn as one more, keep no line over the agent's next `show`, or count
-    /// from nothing a replay that was under way when it was first heard of.
+    /// turn as one more, keep no line over the agent's next `show`, count from
+    /// nothing a replay that was under way when it was first heard of, or add
+    /// each line to what the agent had counted by then.
     #[test]
     fn a_replays_lines_are_counted_and_not_read_off_their_numbers() {
         let stands = |done: u64| {
@@ -639,6 +651,61 @@ mod tests {
         // One turn was fed before this server heard of the replay.
         let shown = Seen::after(None, stands(1), run());
         assert_eq!(done(&closed(&shown, "t-3").unwrap()), 2);
+
+        // That turn's own line lands after the first word (#769), and the turn
+        // after it is still one more.
+        let late = closed(&shown, "t-2").unwrap();
+        assert_eq!(done(&late), 1);
+        assert_eq!(done(&closed(&late, "t-3").unwrap()), 2);
+    }
+
+    /// **No line of a turn that was fed makes the count greater than that** (#769),
+    /// whichever turns never reached the model, whatever the agent had counted
+    /// as it was first heard of, and however late the lines land. Once it is
+    /// certified, every turn is counted.
+    ///
+    /// Perturbations: add each line to what the agent had counted by then; take a
+    /// turn's number for the count; or leave the count at the certified end.
+    #[test]
+    fn no_late_line_counts_a_turn_that_the_agent_had_counted() {
+        const THROUGH: u64 = 5;
+        for reached in 1..1u64 << THROUGH {
+            let fed: Vec<u64> = (1..=THROUGH)
+                .filter(|n| reached & (1 << (n - 1)) != 0)
+                .collect();
+            for (known, landed) in
+                (0..=fed.len()).flat_map(|k| (0..=k).map(move |landed| (k, landed)))
+            {
+                let source = json!({"session": "s-a1", "run": "r", "through": THROUGH});
+                let stands = json!({"session": "s", "turns": fed.len(), "done": known,
+                    "outcome": null, "source": source});
+                let stands = Named::Stands(serde_json::from_value(stands).unwrap());
+                let mut seen = Seen::after(None, stands, Some("r-replay".to_owned()));
+                // The lines of the turns from `landed` on are heard after it.
+                for (before, turn) in fed.iter().enumerate().skip(landed) {
+                    let line = json!({"session": "s", "run": "r-replay",
+                        "turn": format!("t-{turn}")});
+                    seen = seen.told(Some("turn.closed"), &line).unwrap();
+                    let Named::Stands(told) = &seen.replay else {
+                        panic!("{seen:?}");
+                    };
+                    let truly = known.max(before + 1) as u64;
+                    let said = format!("{fed:?} {known} {landed} {turn}");
+                    assert!((known as u64..=truly).contains(&told.done), "{said}");
+                    // Exact where every later turn reached the model.
+                    if fed.len() - before - 1 == (THROUGH - turn) as usize {
+                        assert_eq!(told.done, truly, "{said}");
+                    }
+                }
+                let end = json!({"session": "s", "run": "r-replay",
+                    "payload": {"outcome": {"kind": "certified"}}});
+                let ended = seen.told(Some("replay.closed"), &end).unwrap();
+                let Named::Stands(told) = &ended.replay else {
+                    panic!("{ended:?}");
+                };
+                assert_eq!(told.done, told.turns, "{fed:?} {known} {landed}");
+            }
+        }
     }
 
     /// **An agent's answers say whether a replay stands**, by the contract's

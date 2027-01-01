@@ -3,20 +3,19 @@
 //! conforms: web-the-devices-are-a-non-empty-set-of-the-surveys-cards-by-ordinal
 //! conforms: web-an-admin-write-runs-from-its-first-record-to-its-outcome-in-a-task-the-request-cannot-cancel
 //!
-//! **The placement page** (Spec 6.2), a child of the setup pages' module.
-//! `GET /setup/{setup}/placement` draws five things:
+//! **The placement** (Spec 6.2), a child of the setup pages' module: what
+//! the Workbench's Place step draws and saves (Spec 6.6). `/setup/{setup}/placement`,
+//! the page this was, leads to that step. What the step is drawn from:
 //!
 //! - the context length, bounded below by the box's max-tokens-per-turn and
 //!   above by the decoder's header, held where no maximum was read, and
 //!   drawn as no fit where the maximum is below the floor
-//! - the turn context, neither word checked until one is kept
+//! - the turn context
 //! - the devices, the survey's cards by ordinal, held until the survey's
 //!   report brings them
-//! - the model's layers, from the decoder's header and pick
-//! - another shard order and the fit, unbuilt
 //!
-//! **The placement's save** (`POST /setup/{setup}/placement`) takes the
-//! admin writes' order (Spec 2.13):
+//! **The placement's save** ([`save`]) takes the admin writes' order (Spec
+//! 2.13):
 //!
 //! 1. The form is parsed to its shape. A field the page does not take, a
 //!    field given twice, a context length out of its shape, a missing or
@@ -29,18 +28,14 @@
 //!    Each refusal records nothing.
 //! 4. The audited write of the three, a held field none.
 
-use askama::Template;
 use axum::Router;
-use axum::extract::rejection::FormRejection;
-use axum::extract::{Form, Path, State};
+use axum::extract::Path;
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 
-use super::refusal::{Here, on_the_page};
-use super::{
-    Frame, MALFORMED_SETUP, Page, Seams, declaration_read, declaration_state, frame, landed,
-};
+use super::workbench::Step;
+use super::{MALFORMED_SETUP, Seams, declaration_state, landed_at, onward_href, step_moved};
 use crate::box_report::{Report, Reports};
 use crate::gguf::Header;
 use crate::store::Store;
@@ -60,44 +55,14 @@ const FIELDS: [&str; 4] = ["version", "context_length", "turn_context", "device"
 /// The two turn contexts.
 const TURN_CONTEXTS: [&str; 2] = ["continuous", "independent"];
 
-/// **What each turn context means, in plain words** (the Planner's brief
-/// of 2026-11-28, part 4), beside its word on the page, in the order of
-/// `TURN_CONTEXTS`.
-const TURN_MEANINGS: [&str; 2] = [
-    "the conversation carries over from turn to turn",
-    "each turn starts fresh from the starting prompt",
-];
-
-pub(super) fn routes(seams: &Seams) -> Router<Store> {
-    let page_seams = seams.clone();
-    let save_seams = seams.clone();
-    Router::new().route(
-        "/setup/{setup}/placement",
-        get(
-            move |State(store): State<Store>, headers: HeaderMap, Path(setup): Path<String>| {
-                let seams = page_seams.clone();
-                async move { page(store, &seams, headers, &setup).await }
-            },
-        )
-        .post(
-            move |State(store): State<Store>,
-                  headers: HeaderMap,
-                  Path(setup): Path<String>,
-                  fields: Result<Form<Vec<(String, String)>>, FormRejection>| {
-                let seams = save_seams.clone();
-                async move {
-                    let answer = match fields {
-                        Ok(Form(fields)) => {
-                            save(store.clone(), &seams, headers.clone(), &setup, fields).await
-                        }
-                        Err(rejected) => rejected.into_response(),
-                    };
-                    let here = Here::Setup(Page::Placement);
-                    on_the_page(store, &seams, headers, &setup, here, answer).await
-                }
-            },
-        ),
-    )
+pub(super) fn routes() -> Router<Store> {
+    // **The placement's page is the Workbench's Place step** (Spec 6.6; the
+    // operator's word of 2026-12-31): its address leads there, and an old
+    // page's save writes nothing and leads there too.
+    let moved = |Path(setup): Path<String>, headers: HeaderMap| async move {
+        step_moved(&setup, &headers, Step::Place)
+    };
+    Router::new().route("/setup/{setup}/placement", get(moved).post(moved))
 }
 
 /// **The decoder's maximum context**: none where no decoder is picked,
@@ -136,7 +101,6 @@ pub(super) struct ContextView {
     pub(super) above: bool,
     /// What the held field waits on.
     pub(super) waits: &'static str,
-    pub(super) status: &'static str,
 }
 
 impl ContextView {
@@ -149,8 +113,7 @@ impl ContextView {
                 none_fits: None,
                 kept: None,
                 above: false,
-                waits: "a decoder picked on the models page",
-                status: "blocked",
+                waits: "a model picked on the Model step",
             },
             Some(None) => ContextView {
                 min: MAX_TOKENS_PER_TURN,
@@ -159,7 +122,6 @@ impl ContextView {
                 kept: None,
                 above: false,
                 waits: "the decoder's maximum context, which its header does not carry",
-                status: "blocked",
             },
             Some(Some(max)) if none_fits(max).is_some() => ContextView {
                 min: MAX_TOKENS_PER_TURN,
@@ -168,7 +130,6 @@ impl ContextView {
                 kept: None,
                 above: false,
                 waits: "",
-                status: "fail",
             },
             Some(Some(max)) => {
                 let above = setup
@@ -181,7 +142,6 @@ impl ContextView {
                     kept: setup.context_length,
                     above,
                     waits: "",
-                    status: if above { "fail" } else { "ok" },
                 }
             }
         }
@@ -195,177 +155,48 @@ pub(super) struct CardView {
     pub(super) checked: bool,
 }
 
-/// **The devices pane's status** (Spec 6.2): read from the report, which
-/// brings the cards, else refused or waiting, named where it does not read;
-/// and each kept device the cards lack.
+/// **What is said of the devices** (Spec 6.2): why no card is offered,
+/// where the report brings none, and each kept device the cards lack.
 pub(super) struct DevicesView {
-    pub(super) class: &'static str,
-    pub(super) word: &'static str,
-    pub(super) source: &'static str,
     pub(super) notes: Vec<String>,
     pub(super) lacking: Vec<i32>,
 }
 
 impl DevicesView {
-    /// The devices pane's status from `reports`, the cards' ordinals where
-    /// the report reads, and the devices `kept`. The cards are the report's,
-    /// as the box's members are, so where it does not read no card is
-    /// offered and the pane names why.
+    /// From `reports`, the cards' ordinals where the report reads, and the
+    /// devices `kept`. The cards are the report's, as the box's members
+    /// are, so where it does not read no card is offered and the step names
+    /// why.
     fn of(reports: &Reports, ordinals: Option<&[i32]>, kept: &[i32]) -> DevicesView {
-        match ordinals {
-            Some(ordinals) => DevicesView {
-                class: "ok",
-                word: "read",
-                source: "the report",
+        if let Some(ordinals) = ordinals {
+            return DevicesView {
                 notes: Vec::new(),
                 lacking: kept
                     .iter()
                     .copied()
                     .filter(|n| !ordinals.contains(n))
                     .collect(),
-            },
-            None => {
-                let (class, word, unread) = match &reports.report {
-                    Report::Refused { refused, .. } => (
-                        "fail",
-                        "refused",
-                        Some(format!(
-                            "The report is refused for cause {}: {}, so no card is offered.",
-                            refused.cause.number(),
-                            refused.cause.words()
-                        )),
-                    ),
-                    Report::Waiting | Report::Read { .. } => ("blocked", "Blocked", None),
-                };
-                let kept_stand = (!kept.is_empty()).then(|| {
-                    format!(
-                        "The kept devices, card{} {}, stand as stored, and a save here leaves them; Confirm checks them once a report reads.",
-                        if kept.len() == 1 { "" } else { "s" },
-                        kept.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", ")
-                    )
-                });
-                DevicesView {
-                    class,
-                    word,
-                    source: "the box's report",
-                    notes: unread.into_iter().chain(kept_stand).collect(),
-                    lacking: Vec::new(),
-                }
-            }
-        }
-    }
-}
-
-/// The model's layers, from the decoder's header and pick.
-struct LayersView {
-    blocks: String,
-    parts: Vec<String>,
-}
-
-#[derive(Template)]
-#[template(path = "setup_placement.html")]
-struct PlacementPage {
-    here: &'static str,
-    who: String,
-    admin: bool,
-    chrome: crate::surfaces::Chrome,
-    frame: Frame,
-    version: i64,
-    open: bool,
-    context: ContextView,
-    /// The turn context kept, and empty where none is.
-    turn: String,
-    turn_contexts: [(&'static str, &'static str); 2],
-    /// The survey's cards, where the survey has reported.
-    cards: Option<Vec<CardView>>,
-    devices: DevicesView,
-    layers: Option<LayersView>,
-}
-
-pub(super) async fn page(
-    store: Store,
-    seams: &Seams,
-    headers: HeaderMap,
-    setup_id: &str,
-) -> Response {
-    let (session, setup) = match declaration_read(&store, seams, &headers, setup_id).await {
-        Ok(read) => read,
-        Err(answer) => return answer,
-    };
-    let (chrome, rows) = match async {
-        Ok::<_, anyhow::Error>((
-            crate::surfaces::Chrome::for_setup(&store, &session.person_id, &setup).await?,
-            store.setup_models(setup_id).await?,
-        ))
-    }
-    .await
-    {
-        Ok(read) => read,
-        Err(e) => return fault(e),
-    };
-    let layers = match rows.iter().find(|r| r.role == "decoder") {
-        None => None,
-        Some(decoder) => {
-            let files = match store.pull_files(&decoder.pull_id).await {
-                Ok(files) => files,
-                Err(e) => return fault(e),
             };
-            Some(LayersView {
-                blocks: serde_json::from_value::<Header>(decoder.header.clone())
-                    .ok()
-                    .and_then(|h| h.block_count)
-                    .map_or_else(|| "not read".to_owned(), |n| n.to_string()),
-                parts: files.into_iter().map(|f| f.file.path).collect(),
-            })
         }
-    };
-    let context = ContextView::of(&rows, &setup);
-    let kept = setup.devices.clone().unwrap_or_default();
-    let reports = match store.reports(seams.boxes.as_ref(), setup_id).await {
-        Ok(reports) => reports,
-        Err(e) => return fault(e),
-    };
-    let from = reports.cards();
-    let ordinals: Option<Vec<i32>> = from
-        .as_ref()
-        .map(|cards| cards.iter().map(|c| c.ordinal).collect());
-    let devices = DevicesView::of(&reports, ordinals.as_deref(), &kept);
-    let cards = from.map(|cards| {
-        cards
-            .into_iter()
-            .map(|c| CardView {
-                checked: kept.contains(&c.ordinal),
-                ordinal: c.ordinal,
-                model: c.model,
-            })
-            .collect()
-    });
-    let agent_open = match super::agent_open(&store, &session.person_id, &setup).await {
-        Ok(open) => open,
-        Err(e) => return fault(e),
-    };
-    let rendered = PlacementPage {
-        here: "declarations",
-        who: session.name.clone(),
-        admin: true,
-        chrome,
-        frame: frame(&setup, Page::Placement, agent_open),
-        version: setup.version,
-        open: setup.state == "open",
-        context,
-        turn: setup.turn_context.clone().unwrap_or_default(),
-        turn_contexts: [
-            (TURN_CONTEXTS[0], TURN_MEANINGS[0]),
-            (TURN_CONTEXTS[1], TURN_MEANINGS[1]),
-        ],
-        cards,
-        devices,
-        layers,
-    }
-    .render();
-    match rendered {
-        Ok(html) => Html(html).into_response(),
-        Err(e) => fault(e),
+        let unread = match &reports.report {
+            Report::Refused { refused, .. } => Some(format!(
+                "The report is refused for cause {}: {}, so no card is offered.",
+                refused.cause.number(),
+                refused.cause.words()
+            )),
+            Report::Waiting | Report::Read { .. } => None,
+        };
+        let kept_stand = (!kept.is_empty()).then(|| {
+            format!(
+                "The kept devices, card{} {}, stand as stored, and a save here leaves them; the build checks them once a report reads.",
+                if kept.len() == 1 { "" } else { "s" },
+                kept.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", ")
+            )
+        });
+        DevicesView {
+            notes: unread.into_iter().chain(kept_stand).collect(),
+            lacking: Vec::new(),
+        }
     }
 }
 
@@ -511,7 +342,7 @@ fn held_to_sources(
     let floor = MAX_TOKENS_PER_TURN;
     match (ask.context_length, maximum) {
         (Some(_), None) => {
-            return Err("the context length waits on a decoder picked on the models page".into());
+            return Err("the context length waits on a model picked on the Model step".into());
         }
         (Some(_), Some(None)) => {
             return Err(
@@ -630,7 +461,7 @@ pub(super) async fn save(
             )
             .await;
         settled(&store, &first, &written).await;
-        landed(written, &setup_id, Page::Placement)
+        landed_at(written, &onward_href(&setup_id))
     })
     .await
 }

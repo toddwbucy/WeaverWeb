@@ -1,14 +1,13 @@
 {% extends "setup_frame.html" %}
 {% block panes %}
-{#- The models page and the adapter's page (Spec 6.2), in the order of
-    the work: Models picks the decoder, the rest of the roster drawn
-    unbuilt; Adapter, the step after it, picks an adapter or none. Each
-    asks a repository at a branch and lists its choices by name, each a
-    <details> opening to its parts and its header, a fragment read when
-    the choice is first opened, with the pick's form for the page's role.
-    The downloads, each file's bytes done of its size with a percentage
-    and a bar and the same in all, and the base's identity, are a fragment
-    both pages re-fetch every 3 s. No inline script. -#}
+{#- The adapter's page (Spec 6.2), which the Workbench's Model step links:
+    an adapter or none for the model picked there. It asks a repository at
+    a branch and lists its choices by name, each a <details> opening to its
+    parts and its header, a fragment read when the choice is first opened,
+    with the adapter's pick. The downloads, each file's bytes done of its
+    size with a percentage and a bar and the same in all, and the base's
+    identity, are a fragment the page re-fetches every 3 s. No inline
+    script. -#}
 {#- The adapter is optional: its pane is ok with none picked, the agent
     then loading its base alone, and a picked one is dropped by its own
     form while the setup is open. -#}
@@ -20,18 +19,18 @@
     2026-11-29, grammar item 4): the picks, the downloads and the need as
     they stand, and no form, browse or pick, since a confirmed setup never
     changes. -#}
-{%- if adapter_step && frame.state == "open" %}
+{%- if frame.state == "open" %}
 <section class="pane">
   <header><h2>Choose an adapter for this model, or none</h2><span class="backing built">built</span><span class="status ok">ok</span><span class="source">the decoder's pick</span></header>
   <div class="body">
   {%- if let Some(model) = decoder_line %}
   <p>The model picked: <span class="mono">{{ model }}</span>.</p>
   {%- else %}
-  <p>No model is picked yet: Models picks it, and an adapter is chosen for it here.</p>
+  <p>No model is picked yet: the Workbench's Model step picks it, and an adapter is chosen for it here.</p>
   {%- endif %}
   <p>An adapter is optional: without one the agent loads its base alone.</p>
   {%- if !adapter_picked %}
-  <form method="get" action="/setup/{{ frame.setup_id }}/placement"><button type="submit">No adapter, go on</button></form>
+  <form method="get" action="/workbench/make/{{ frame.setup_id }}"><button type="submit">No adapter, go on</button></form>
   {%- endif %}
   </div>
 </section>
@@ -68,9 +67,8 @@
 </section>
 {%- endif %}
 {%- endif %}
-{%- for role in roles %}
 <section class="pane">
-  <header><h2>{{ role.title }}</h2><span class="backing built">built</span>{% if role.picked.is_some() || role.optional %}<span class="status ok">ok</span>{% else %}<span class="status blocked">Blocked</span>{% endif %}<span class="source">the pick, and its header</span></header>
+  <header><h2>The adapter</h2><span class="backing built">built</span><span class="status ok">ok</span><span class="source">the pick, and its header</span></header>
   <div class="body">
   {%- if let Some(picked) = role.picked %}
   <table>
@@ -92,40 +90,33 @@
   {%- if let Some(version) = role.drop %}
   <form method="post" action="/setup/{{ frame.setup_id }}/models/drop" hx-post="/setup/{{ frame.setup_id }}/models/drop" hx-target="#refusal" hx-swap="innerHTML">
     <input type="hidden" name="version" value="{{ version }}">
-    <button type="submit">Drop the {{ role.name }}</button>
+    <button type="submit">Drop the adapter</button>
   </form>
   {%- endif %}
-  {%- else if role.optional && frame.state != "open" %}
-  <p>No {{ role.name }} was picked: the agent loads its base alone.</p>
-  {%- else if role.optional %}
-  <p>No {{ role.name }} is picked: the agent loads its base alone. Pick one from a repository below, or go on to Placement with none.</p>
+  {%- else if frame.state != "open" %}
+  <p>No adapter was picked: the agent loads its base alone.</p>
   {%- else %}
-  <p>No {{ role.name }} is picked.</p>
+  <p>No adapter is picked: the agent loads its base alone. Pick one from a repository below, or go on to Place with none.</p>
   {%- endif %}
   </div>
   {%- if frame.state != "open" %}
   <footer>The setup is {{ frame.state }}, and a confirmed setup never changes.</footer>
-  {%- else if role.picked.is_none() && role.optional %}
-  <footer>A pick from a repository below adds one, and none is needed.</footer>
   {%- else if role.picked.is_none() %}
-  <footer>Waits on a pick from a repository below.</footer>
-  {%- else if role.optional %}
-  <footer>A pick of this role again replaces this row, and a drop removes it. The files the earlier pick pulled stay in the cache either way.</footer>
+  <footer>A pick from a repository below adds one, and none is needed.</footer>
   {%- else %}
-  <footer>A pick of this role again replaces this row, and the files the earlier pick pulled stay in the cache.</footer>
+  <footer>A pick of this role again replaces this row, and a drop removes it. The files the earlier pick pulled stay in the cache either way.</footer>
   {%- endif %}
 </section>
-{%- endfor %}
 {%- if frame.state == "open" %}
 <section class="pane">
   <header><h2>A repository</h2><span class="backing built">built</span><span class="status ok">ok</span><span class="source">Hugging Face's listing</span></header>
   <div class="body">
-  <form method="get" action="/setup/{{ frame.setup_id }}/{{ step }}" class="field">
+  <form method="get" action="/setup/{{ frame.setup_id }}/adapter" class="field">
     <label>Repository <input type="text" name="repository" placeholder="owner/name" required{% if let Some(l) = listing %} value="{{ l.repository }}"{% endif %}></label>
     <label>Branch <input type="text" name="revision" placeholder="main" required{% if let Some(l) = listing %} value="{{ l.revision }}"{% endif %}></label>
     <button type="submit">List its choices</button>
   </form>
-  <p>A tag or a 40-hex commit is taken in the branch's place too.{% if adapter_step %} The adapter's pick is offered here alone, after the model's.{% else %} The model's pick is offered here, and the adapter's step follows it.{% endif %}</p>
+  <p>A tag or a 40-hex commit is taken in the branch's place too. The adapter's pick is offered here alone, after the model's.</p>
   {%- if let Some(why) = no_pick %}
   <p><span class="status fail">no pick</span> {{ why }}</p>
   {%- endif %}
@@ -208,14 +199,4 @@
   <footer>The models directory holds at least this, in Hugging Face's layout. Free space short of it is a warning, and nothing is refused for it alone.</footer>
   {%- endif %}
 </section>
-{% endblock %}
-{% block not_in_version %}
-{%- if !adapter_step && frame.state == "open" %}
-<aside class="not-in-version" aria-label="Not in this version">
-  <h2>Not in this version</h2>
-  <ul>
-    <li>Extra models, adapter roles beyond the one decoder adapter, a classifier-only agent, and placement on the CPU. A pick that names any of these is refused, saving nothing. They wait on a ruling that widens the roster beyond one decoder and at most one adapter.</li>
-  </ul>
-</aside>
-{%- endif %}
 {% endblock %}

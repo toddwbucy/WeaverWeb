@@ -446,6 +446,38 @@ async fn every_workbench_step_has_one_main_button_at_its_foot() {
     one_main_button(&kept, "Model");
 }
 
+/// **"The agent so far" leads to what the appliance reported** (Spec 6.2,
+/// 6.6): every step of a paired setup links its Pair page there, which
+/// answers. The Pair step of a new agent, with no setup, links none.
+///
+/// Perturbation: name no setup to the panel, and no step links the page.
+#[tokio::test]
+async fn the_agent_so_far_links_what_the_appliance_reported() {
+    let Some((rig, reported, _cache)) = reporting_rig().await else {
+        return;
+    };
+    let s = rig.store();
+    let _identities =
+        BaseIdentities::start(s.clone(), rig.puller.cache().clone(), rig.puller.verified());
+    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    const SAID: &str = "What the appliance reported</a>";
+    let first = drawn(&rig.app, "/workbench/make", &ada).await;
+    assert!(!first.contains(SAID), "{first}");
+    let setup = confirmed(&rig, &reported, &ada, "karl", false).await;
+    let link = format!(r#"<a href="/pair/{setup}">{SAID}"#);
+    for step in ["model", "place", "build"] {
+        let page = drawn(
+            &rig.app,
+            &format!("/workbench/make/{setup}?step={step}"),
+            &ada,
+        )
+        .await;
+        assert_eq!(page.matches(&link).count(), 1, "{step}: {page}");
+    }
+    let page = drawn(&rig.app, &format!("/pair/{setup}"), &ada).await;
+    assert!(page.contains("The directories"), "{page}");
+}
+
 #[cfg(feature = "enrollment")]
 mod pairing {
     use axum::http::{StatusCode, header};
@@ -453,7 +485,7 @@ mod pairing {
     use super::{drawn, open_step};
     use crate::admin_tests::{admin, form, send_as, signed_in};
     use crate::enrollment_tests::{
-        Box as Does, Enrolling, box_keys, dial, finalize, handle_of, rig, the_box,
+        Box as Does, Enrolling, box_keys, dial, handle_of, rig, the_box,
     };
     use crate::link::pair_client::LastWord;
     use crate::passkeys_tests::authenticator;
@@ -470,11 +502,10 @@ mod pairing {
     /// **A pairing from the Workbench leads to its Model step** (Spec 6.6,
     /// 8.2): a waiting appliance is listed on Pair. A malformed name is
     /// drawn on the Workbench to a plain post, and alone to htmx. A right
-    /// code leads to the new setup's Workbench address, which opens Model,
-    /// while the older New agent's post still leads to its Pair page.
+    /// code leads to the new setup's Workbench address, which opens Model.
     ///
-    /// Perturbation: in `pair_route`, pass `Face::NewAgent` to `finalize`,
-    /// and a refused name draws the older New agent page.
+    /// Perturbation: in `pair_route`, hand on the finalize's answer as it
+    /// stands, and the right code leads to the setup's Pair page.
     #[tokio::test]
     async fn a_pairing_from_the_workbench_leads_to_its_model_step() {
         let Some(rig) = rig().await else { return };
@@ -537,17 +568,6 @@ mod pairing {
         let to = format!("/workbench/make/{}", setup_named(s, "karl").await);
         assert_eq!(headers[header::LOCATION], to.as_str());
         assert_eq!(open_step(&drawn(rig.app(), &to, &ada).await), "Model");
-
-        let keys = box_keys("box-b");
-        let dialed = dial(&rig, &keys.claim).await;
-        let code = dialed.code().to_string();
-        let handle = handle_of(&rig, "box-b").await;
-        let appliance = tokio::spawn(the_box(dialed, Does::Whole));
-        let (status, headers, body) = finalize(&rig, &ada, "lena", &handle, &code).await;
-        assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-        assert_eq!(appliance.await.unwrap().1, Some(LastWord::Paired));
-        let to = format!("/pair/{}", setup_named(s, "lena").await);
-        assert_eq!(headers[header::LOCATION], to.as_str());
     }
 
     /// **A name taken is said as it is typed, and at the press beside it**

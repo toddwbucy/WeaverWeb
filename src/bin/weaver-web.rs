@@ -599,8 +599,8 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
                 puller: puller.clone(),
             }),
         ))
-        // **New agent and the setup pages** (Spec 6.2, 8.2): an admin's. New
-        // agent's entry asks the link listener's waiting connections, each a
+        // **The Pair step and the setup pages** (Spec 6.2, 8.2): an admin's. That
+        // step's entry asks the link listener's waiting connections, each a
         // box that dialed this server, and runs the pairing's exchange over
         // the chosen one. The other pages are drawn from the store and the
         // config alone, reaching no agent and no box.

@@ -248,7 +248,7 @@ impl DrivesBody {
     /// being the operator's to set; a models directory whose free space
     /// is under the picks' need is a warning and not a hold, and one with
     /// room says so. No judgment names the models disk's margin, which the
-    /// New agent states as guidance (the operator's ruling of
+    /// The Pair step states as guidance (the operator's ruling of
     /// 2026-11-24: "No page warns").
     pub(crate) fn of(survey: &Survey, need: Option<NeedOf<'_>>) -> DrivesBody {
         let drives = survey
@@ -261,7 +261,7 @@ impl DrivesBody {
                         vec![Judgment::of(
                             "fail",
                             "not mounted",
-                            "Confirm holds until the box mounts it.",
+                            "The build holds until the box mounts it.",
                         )],
                     ),
                     Mount::Mounted {

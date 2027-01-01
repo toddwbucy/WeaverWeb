@@ -1,6 +1,6 @@
 //! conforms: web-three-misses-close-the-chosen-connection-alone-the-box-told-code-missed
 //! conforms: web-a-chosen-appliance-whose-wait-ended-is-said-so-apart-from-one-gone-with-no-record
-//! conforms: web-every-compared-miss-new-agent-learns-of-leaves-its-record
+//! conforms: web-every-compared-miss-a-pairing-learns-of-leaves-its-record
 //! conforms: web-a-chosen-appliance-that-does-not-answer-is-said-so-and-never-called-gone
 //! conforms: web-misses-on-one-chosen-connection-leave-anothers-tries-whole
 //!
@@ -25,7 +25,7 @@
 //! exporter and compare; the task that matches answers with the box's claim
 //! and leaves the table, so a code is spent with its connection.
 //!
-//! **New agent asks one connection** (Spec 8.2, the brief of 2026-11-25):
+//! **The Pair step asks one connection** (Spec 8.2, the brief of 2026-11-25):
 //! each listed connection carries a handle this process mints from the
 //! operating system's random source, the page names the appliance chosen by
 //! it, and `Waiting::take_chosen` asks that connection alone. Its code is
@@ -66,7 +66,7 @@ const PROBE_SECS: u64 = 5;
 /// anew.
 pub const TRIES: u8 = 3;
 
-/// **The handles whose wait ended kept, newest last**, so New agent says
+/// **The handles whose wait ended kept, newest last**, so the Pair step says
 /// the wait ended rather than gone (Spec 8.2): a handle is 16 hex, so the
 /// list holds at most 64 such in memory alone.
 const ENDED_KEPT: usize = 64;
@@ -108,7 +108,7 @@ impl Default for Bounds {
 }
 
 /// A waiting box as the Pair page lists it: what the box claims, its
-/// peer address and how long it has waited, and the handle New agent
+/// peer address and how long it has waited, and the handle the Pair step
 /// chooses it by. Never its code.
 #[derive(Debug, Clone)]
 pub struct WaitingBox {
@@ -156,7 +156,7 @@ impl std::fmt::Debug for Taken {
 struct Probe {
     code: Code,
     answer: oneshot::Sender<Answer>,
-    /// Asked by New agent, which chose this connection by its handle: a
+    /// Asked by the Pair step, which chose this connection by its handle: a
     /// miss counts on it, the `TRIES`th closing it, the box told
     /// `code_missed`. The old code entry, `Waiting::take`, counts none.
     chosen: bool,
@@ -185,7 +185,7 @@ pub enum Chosen {
     /// It is still listed, and whether the code was compared is not known.
     Silent,
     /// No listed connection carries the handle, or the connection ended
-    /// without answering: gone, its wait ended, or never listed. New agent
+    /// without answering: gone, its wait ended, or never listed. The Pair step
     /// tells an ended wait apart by `Waiting::wait_ended`.
     Gone,
 }
@@ -350,7 +350,7 @@ impl Waiting {
     }
 
     /// **The wait of the connection `handle` named ended lately** (Spec
-    /// 8.2): its ten minutes passed, so New agent says so.
+    /// 8.2): its ten minutes passed, so the Pair step says so.
     pub fn wait_ended(&self, handle: &str) -> bool {
         self.ended.lock().unwrap().iter().any(|h| h == handle)
     }

@@ -1,11 +1,12 @@
 //! conforms: web-confirm-writes-the-tuple-only-once-every-file-stands-on-the-models-disk
 //! conforms: web-the-person-who-confirms-an-agent-holds-operator-on-it
 //!
-//! **Confirm's transfer through the page** (Spec 6.2, steps 1 to 5): a
+//! **Confirm's transfer** (Spec 6.2, steps 1 to 5): a
 //! stand-in for the listener's transfer, which answers at once, holds the
 //! end for the test to give, delegates to a real listener, or stands for an
-//! admin link down or a transfer not offered. The tests post Confirm
-//! through the router and read the store and the page. No test reaches an
+//! admin link down or a transfer not offered. The tests call Confirm's
+//! handler through the test build's route, or press Build, and read the
+//! store and the Workbench's Build step (Spec 6.6). No test reaches an
 //! agent or a box.
 
 use std::sync::Arc;
@@ -17,9 +18,11 @@ use axum::http::StatusCode;
 use tokio::sync::oneshot;
 
 use crate::hugging_face::base_identity::BaseIdentities;
-use crate::setup_models_tests::{rig_boxed, setup_of};
-use crate::setup_place_tests::{Reported, post, read, to_confirm};
+use crate::setup_models_tests::{pull_of, rig_boxed, setup_of};
+use crate::setup_place_tests::{Reported, post, press_build, read, step_page, to_confirm};
 use crate::setup_tests::{Rig, audited};
+use crate::workbench_build_tests::{parts, read_again, until};
+use crate::workbench_tests::open_step;
 
 use crate::link::frames::{Described, TransferFile, TransferProgress, transfer_result};
 use crate::link::listener::{Listener, TransferAskError, TransferOffer};
@@ -323,9 +326,9 @@ async fn at_confirm_on(
     ))
 }
 
-/// **The pane draws a tuple refused after `done`** (the fix round of
-/// 2026-11-30): the fragment, read by `session`, names the refusal, holds
-/// the way back to the Confirm page, and stops its re-fetch.
+/// **The Build step draws a tuple refused after `done`** (the fix round of
+/// 2026-11-30): read by `session`, the step names the refusal on the copy,
+/// holds its button to build again, and is read again no more.
 async fn refusal_drawn(rig: &Rig, setup: &str, session: &str, why: &str) {
     let until = std::time::Instant::now() + Duration::from_secs(5);
     while rig
@@ -343,43 +346,34 @@ async fn refusal_drawn(rig: &Rig, setup: &str, session: &str, why: &str) {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let (status, _, body) = crate::admin_tests::send_as(
-        &rig.app,
-        "GET",
-        &format!("/setup/{setup}/confirm/transfer"),
-        None,
-        session,
-    )
-    .await;
-    assert_eq!(status.as_u16(), 286, "the re-fetch stops: {body}");
-    assert!(body.contains(">refused<") && body.contains(why), "{body}");
-    assert!(
-        body.contains(&format!(
-            r#"<a href="/setup/{setup}/confirm">Read the setup again</a>"#
-        )),
-        "{body}"
-    );
-    let page = read(&rig.app, &format!("/setup/{setup}/confirm"), session).await;
+    let page = step_page(&rig.app, setup, "build", session).await;
+    assert_eq!(parts(&page)[1], "stopped", "{page}");
     assert!(page.contains(why), "{page}");
     assert!(
         page.contains(r#"name="version""#),
         "the form stands: {page}"
     );
+    assert!(
+        page.contains(r#"class="primary">Build it</button>"#),
+        "{page}"
+    );
+    let (status, to, body) = read_again(&rig.app, setup, session, "build").await;
+    assert_eq!((status, to), (StatusCode::OK, None), "{body}");
+    assert!(body.contains(why), "{body}");
+    assert!(!body.contains("hx-get="), "the re-fetch stops: {body}");
 }
 
 /// **Confirm writes the tuple only once its transfer's end is landed
 /// `done`** (Spec 6.2, steps 2 to 4): with the transfer held, Confirm's post
-/// answers at once and leads back to Confirm, the setup open, no tuple, the
-/// first record with no outcome, the pane drawing each file's bar and
-/// re-fetching it, and no form; a second post while it runs is refused
-/// saying so, asking and recording nothing. Once the end is landed `done`, the tuple is
-/// written, the outcome is `ok`, and the fragment leads straight to the
-/// agent's Loop page (the operator's second walk of 2026-12-03).
+/// answers at once and leads to Build, the setup open, no tuple, the first
+/// record with no outcome, the step drawing the copy's bar and reading itself
+/// again, its button held; a second post while it runs is refused saying so,
+/// asking and recording nothing. Once the end is landed `done`, the tuple is
+/// written, the outcome is `ok`, and the step offers Check the model (the
+/// operator's second walk of 2026-12-03).
 ///
 /// Perturbation: write the tuple at the post, not at the end, and the
-/// setup is confirmed while the transfer runs; draw a bar with no name, and
-/// the bar's name is not its row's; lead to the build page, as before, and
-/// the redirect names it.
+/// setup is confirmed while the transfer runs.
 #[tokio::test]
 async fn confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk() {
     let Some((rig, ada, setup, version, _kept)) = at_confirm().await else {
@@ -393,7 +387,7 @@ async fn confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     assert_eq!(
         location.as_deref(),
-        Some(format!("/setup/{setup}/confirm").as_str())
+        Some(format!("/workbench/make/{setup}?step=build").as_str())
     );
     assert_eq!(rig.transfers.asked(), 1);
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -406,34 +400,37 @@ async fn confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk
     );
 
     rig.transfers.report_progress(3);
-    let page = read(&rig.app, &format!("/setup/{setup}/confirm"), &ada).await;
+    let files = s
+        .pull_files(&pull_of(s, &setup, "decoder").await)
+        .await
+        .unwrap()
+        .len();
+    let page = step_page(&rig.app, &setup, "build", &ada).await;
     assert!(
-        page.contains(r#"hx-get="/setup/"#) && page.contains("/confirm/transfer\""),
+        page.contains(&format!(
+            r#"hx-get="/workbench/make/{setup}/now?step=build""#
+        )),
         "{page}"
     );
-    assert!(page.contains("<progress value=\"3\""), "{page}");
-    // **Each bar is named by its file** (#276's review): its accessible
-    // name is the name its row draws.
-    let label = page
-        .split("<progress value=\"3\"")
-        .nth(1)
-        .and_then(|bar| bar.split("aria-label=\"").nth(1))
-        .and_then(|rest| rest.split('"').next())
-        .unwrap_or_else(|| panic!("the bar carries no name: {page}"));
+    // **One bar, of every file's bytes, named by its part** (#276's
+    // review: a bar has an accessible name): 3 bytes of each file.
     assert!(
-        page.contains(&format!("<td class=\"mono\">{label}</td>")),
-        "the bar's name {label} is not its row's: {page}"
+        page.contains(&format!(
+            r#"value="{}" aria-label="The model is copied to the appliance">"#,
+            3 * files
+        )),
+        "{page}"
     );
     // **A copy in flight is its hold mark breathing** (the look of
     // 2026-12-07), until the page draws its end in its place.
     // Perturbation: draw the running copy as plain hold, and it fails.
     assert!(
-        page.contains(r#"<span class="status hold flight">running</span>"#),
+        page.contains(r#"<span class="status hold flight">now</span>"#),
         "{page}"
     );
     assert!(
-        !page.contains(r#"name="version""#),
-        "no form while it runs: {page}"
+        page.contains(r#"aria-describedby="bench-why">Build it</button>"#),
+        "no press while it runs: {page}"
     );
 
     let records = audited(s, "setup confirm").await;
@@ -455,31 +452,21 @@ async fn confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk
         assert!(std::time::Instant::now() < until, "the outcome is ok");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let (status, headers, _) = crate::admin_tests::send_as(
-        &rig.app,
-        "GET",
-        &format!("/setup/{setup}/confirm/transfer"),
-        None,
-        &ada,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    // **Confirm's own page draws Check the model next** (Spec 6.2, step 4).
-    assert_eq!(
-        headers.get("HX-Redirect").and_then(|v| v.to_str().ok()),
-        Some(format!("/setup/{setup}/confirm").as_str())
+    // **Build draws Check the model next** (Spec 6.2, step 4).
+    let (status, to, body) = read_again(&rig.app, &setup, &ada, "build").await;
+    assert_eq!((status, to), (StatusCode::OK, None), "{body}");
+    assert!(
+        body.contains(r#"class="primary">Check the model</button>"#),
+        "{body}"
     );
+    assert!(!body.contains("hx-get="), "{body}");
 }
 
 /// **A failed file is named and the setup stays open; Confirm again
 /// resumes** (Spec 6.2, step 4): the held transfer ended with its first file
-/// failed writes no tuple, its outcome `failed`, and the page names the
-/// file's reason, offers "Confirm again" and stops re-fetching, its
-/// fragment linking to the Confirm page; Confirm again, answered at once,
-/// writes the tuple.
-///
-/// Perturbation: draw no link in an ended transfer's fragment, and the
-/// fragment leaves no way to the form.
+/// failed writes no tuple, its outcome `failed`, and the Build step names
+/// the file's reason, holds its button to build again and is read again no
+/// more; Confirm again, answered at once, writes the tuple.
 #[tokio::test]
 async fn a_failed_file_writes_no_tuple_and_confirm_again_resumes() {
     let Some((rig, ada, setup, version, _kept)) = at_confirm().await else {
@@ -500,31 +487,20 @@ async fn a_failed_file_writes_no_tuple_and_confirm_again_resumes() {
     }
     assert_eq!(s.setup(&setup).await.unwrap().unwrap().state, "open");
     assert!(s.deployment_tuple(&setup).await.unwrap().is_none());
-    let page = read(&rig.app, &format!("/setup/{setup}/confirm"), &ada).await;
+    let page = step_page(&rig.app, &setup, "build", &ada).await;
     assert!(page.contains("the blob's SHA-256 did not match"), "{page}");
-    assert!(page.contains(">failed<"), "{page}");
-    assert!(page.contains("Confirm again"), "{page}");
+    assert_eq!(parts(&page)[1], "stopped", "{page}");
     assert!(
-        !page.contains("/confirm/transfer\""),
+        page.contains(r#"class="primary">Build it</button>"#),
+        "{page}"
+    );
+    assert!(
+        !page.contains("/now?step="),
         "no re-fetch once ended: {page}"
     );
-    // **The fragment that ends the re-fetch leads back to the form**
-    // (#276's review), which the running page hid.
-    let (status, _, fragment) = crate::admin_tests::send_as(
-        &rig.app,
-        "GET",
-        &format!("/setup/{setup}/confirm/transfer"),
-        None,
-        &ada,
-    )
-    .await;
-    assert_eq!(status.as_u16(), 286, "the re-fetch ends: {fragment}");
-    assert!(
-        fragment.contains(&format!(
-            r#"<a href="/setup/{setup}/confirm">Confirm again</a>"#
-        )),
-        "{fragment}"
-    );
+    let (status, to, fragment) = read_again(&rig.app, &setup, &ada, "build").await;
+    assert_eq!((status, to), (StatusCode::OK, None), "{fragment}");
+    assert!(!fragment.contains("hx-get="), "{fragment}");
 
     rig.transfers.set(Mode::Instant);
     let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", &version)]).await;
@@ -536,8 +512,8 @@ async fn a_failed_file_writes_no_tuple_and_confirm_again_resumes() {
 /// **Confirm with the admin link down, or a transfer not offered, writes
 /// nothing** (Spec 6.2, step 2): each post is refused before any record,
 /// saying the link is down, or naming admin-con's reason and `admin-con
-/// setup pull`; no transfer row, no tuple and no ask; and the page says so
-/// beside Confirm's button. Both name the way on, the models directory set
+/// setup pull`; no transfer row, no tuple and no ask; and a press of Build
+/// says the same on the copy. Both name the way on, the models directory set
 /// and admin-con restarted, and never a copy by hand as an alternative,
 /// since Confirm refuses at the offer before it looks at any file (#276's
 /// review).
@@ -553,8 +529,10 @@ async fn confirm_refuses_a_link_down_or_a_transfer_not_offered_and_writes_nothin
     let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", &version)]).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert!(body.contains("admin link is down"), "{body}");
-    let page = read(&rig.app, &format!("/setup/{setup}/confirm"), &ada).await;
-    assert!(page.contains("admin link is down"), "{page}");
+    let (status, body) = press_build(&rig, &ada, &setup, &version).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let page = until(&rig.app, &setup, &ada, "admin link is down").await;
+    assert_eq!(parts(&page)[1], "stopped", "{page}");
 
     rig.transfers
         .set(Mode::NotOffered(Some("missing".to_owned())));
@@ -566,16 +544,24 @@ async fn confirm_refuses_a_link_down_or_a_transfer_not_offered_and_writes_nothin
     );
     assert!(body.contains("admin-con setup pull"), "{body}");
     assert!(
-        body.contains("Set its models directory and restart it, then Confirm again"),
+        body.contains("Set its models directory and restart it, then press Build it again"),
         "{body}"
     );
     assert!(
         !body.contains("or copy the model by hand"),
         "copying by hand never lets Confirm through: {body}"
     );
-    let page = read(&rig.app, &format!("/setup/{setup}/confirm"), &ada).await;
+    let (status, body) = press_build(&rig, &ada, &setup, &version).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let page = until(
+        &rig.app,
+        &setup,
+        &ada,
+        "its models directory does not exist",
+    )
+    .await;
     assert!(
-        page.contains("Set its models directory and restart it, then Confirm:"),
+        page.contains("Set its models directory and restart it, then press Build it again"),
         "{page}"
     );
     assert!(!page.contains("or copy the model by hand"), "{page}");
@@ -855,18 +841,14 @@ async fn grant_adds(s: &Store) -> i64 {
 }
 
 /// **An admin holding no role on the agent is not sent to its pages**
-/// (Spec 6.2, 6.3, 6.4; the review of 2026-12-03): after ada confirms, the
-/// transfer's fragment sends ada and a second admin, bob, holding no grant
-/// on the agent, to the Confirm page, where Check the model stands; once a
-/// check passed, the check's fragment sends ada to the agent page with its
-/// database open, the next on the path, and bob to the setup's Agent step
-/// (CodeRabbit on #400), which links none of the agent's pages; the rail's
-/// Agent step on every setup page leads bob to the setup's Agent step,
-/// since the agent's pages would answer bob 404, and ada to the agent page.
+/// (Spec 6.2, 6.3, 6.4; the review of 2026-12-03): after ada confirms, a
+/// second admin, bob, holding no grant on the agent, is drawn no link to the
+/// agent's pages on the Workbench, before a check passed or after; the
+/// rail's Agent step on the Adapter page leads bob to the Workbench, since
+/// the agent's pages would answer bob 404, and ada to the agent page.
 ///
-/// Perturbation (measured 2026-12-15, act 2a): send every admin to the
-/// agent page with its database open, and bob's redirect is a page that
-/// answers 404.
+/// Perturbation: send every admin's rail to the agent page, and bob's Agent
+/// step is a page that answers 404.
 #[tokio::test]
 async fn an_admin_holding_no_role_is_not_sent_to_the_agents_pages() {
     let Some((rig, ada, setup, version, _kept)) = at_confirm_on(true).await else {
@@ -892,33 +874,9 @@ async fn an_admin_holding_no_role_is_not_sent_to_the_agents_pages() {
         "bob",
     )
     .await;
-    let redirect = |session: String, fragment: &'static str| {
-        let app = rig.app.clone();
-        let setup = setup.clone();
-        async move {
-            let (status, headers, body) = crate::admin_tests::send_as(
-                &app,
-                "GET",
-                &format!("/setup/{setup}/confirm/{fragment}"),
-                None,
-                &session,
-            )
-            .await;
-            let to = headers
-                .get("HX-Redirect")
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_owned);
-            (status, to, body)
-        }
-    };
-    let confirm = format!("/setup/{setup}/confirm");
-    for session in [&ada, &bob] {
-        let (status, to, _) = redirect(session.clone(), "transfer").await;
-        assert_eq!(
-            (status, to.as_deref()),
-            (StatusCode::OK, Some(confirm.as_str()))
-        );
-    }
+    let agents_pages = format!("\"/agents/{agent}");
+    let built = step_page(&app, &setup, "build", &bob).await;
+    assert!(!built.contains(&agents_pages), "{built}");
     let tuple = s.deployment_tuple(&setup).await.unwrap().unwrap().tuple_id;
     let ada_id: String = sqlx::query_scalar("SELECT person_id FROM person WHERE name = 'ada'")
         .fetch_one(&s.pool)
@@ -939,63 +897,30 @@ async fn an_admin_holding_no_role_is_not_sent_to_the_agents_pages() {
     )
     .await
     .unwrap();
-    // **A passed check leads on to the agent's database** (Spec 6.2, 6.3):
-    // the agent page with its database open for ada, who holds a role on
-    // it, the setup's Agent step for bob.
-    let (status, to, _) = redirect(ada.clone(), "check").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(to, Some(format!("/agents/{agent}/loop?database=open")));
-    let (status, to, body) = redirect(bob.clone(), "check").await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(to, Some(format!("/setup/{setup}/agent")));
-    // The Confirm page drawn after the check passed links bob to the
-    // setup's Agent step and none of the agent's pages.
-    let landed = read(&app, &confirm, &bob).await;
-    assert!(
-        landed.contains(&format!(
-            "href=\"/setup/{setup}/agent\">Go to the Agent step"
-        )) && !landed.contains(&format!("/agents/{agent}/loop"))
-            && !landed.contains(&format!("/agents/{agent}/cycle"))
-            && !landed.contains(&format!("/agents/{agent}/prepare\"")),
-        "{landed}"
-    );
-    let step = read(&app, &format!("/setup/{setup}/agent"), &bob).await;
-    assert!(
-        step.contains("<a class=\"step here\" href=")
-            && !step.contains(&format!("/agents/{agent}/loop"))
-            && !step.contains(&format!("/agents/{agent}/cycle")),
-        "{step}"
-    );
+    let passed = step_page(&app, &setup, "state", &bob).await;
+    assert_eq!(open_step(&passed), "State", "{passed}");
+    assert!(!passed.contains(&agents_pages), "{passed}");
     // **The rail's Agent step** leads ada to the agent page and bob to the
-    // setup's Agent step, on every setup page, and no step is named
-    // Prepare state or Loop.
-    let step = |href: String, title: &str| format!("href=\"{href}\">{title}</a>");
-    for (session, at) in [
-        (&ada, format!("/agents/{agent}")),
-        (&bob, format!("/setup/{setup}")),
+    // Workbench, and no step is named Prepare state or Loop.
+    for (session, agent_at) in [
+        (&ada, format!("/agents/{agent}/cycle")),
+        (&bob, format!("/workbench/make/{setup}")),
     ] {
-        let agent_at = if at.starts_with("/agents") {
-            format!("{at}/cycle")
-        } else {
-            format!("{at}/agent")
-        };
-        for page in ["models", "placement", "confirm", "agent"] {
-            let shown = read(&app, &format!("/setup/{setup}/{page}"), session).await;
-            assert!(
-                shown.contains(&step(agent_at.clone(), "Agent")),
-                "{page}: {shown}"
-            );
-            assert!(
-                !shown.contains(">Prepare state</a>") && !shown.contains(">Loop</a>"),
-                "{page}: {shown}"
-            );
-        }
+        let shown = read(&app, &format!("/setup/{setup}/adapter"), session).await;
+        assert!(
+            shown.contains(&format!("href=\"{agent_at}\">Agent</a>")),
+            "{shown}"
+        );
+        assert!(
+            !shown.contains(">Prepare state</a>") && !shown.contains(">Loop</a>"),
+            "{shown}"
+        );
     }
 }
 
 /// **The person who confirms an agent opens the agent page the Agent step
 /// links** (Spec 6.2): an admin, holding no grant on the agent, confirms
-/// the setup, follows the Agent step's link to the agent page, and
+/// the setup, follows the link of the rail's Agent step to the agent page, and
 /// the page answers, naming `operator` among their roles; the grant is
 /// theirs, authored by them, and audited as a grant is, a `grant add`
 /// whose target is the grant and whose outcome is `ok`, by the person.
@@ -1022,9 +947,9 @@ async fn the_person_who_confirms_opens_the_agent_page_the_agent_step_links() {
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     tuple_written(s, &setup).await;
 
-    let build = read(&app, &format!("/setup/{setup}/agent"), &ada).await;
+    let build = read(&app, &format!("/setup/{setup}/adapter"), &ada).await;
     let href = build
-        .split("<a href=\"")
+        .split(" href=\"")
         .skip(1)
         .filter_map(|rest| rest.split('"').next())
         .find(|href| href.starts_with("/agents/") && href.ends_with("/cycle"))
@@ -1064,10 +989,7 @@ async fn the_person_who_confirms_opens_the_agent_page_the_agent_step_links() {
 /// stands and the box is paired, the setup's last step is named Agent and
 /// opens the agent page, the data cycle since 2026-12-24 (Spec 6.5, act
 /// (e), R0), whose rail marks the Agent tab; the database carries the same
-/// rail, Agent after Confirm.
-///
-/// Perturbation (measured 2026-12-15, act 2a): leave the step on the
-/// setup's Agent step, and the rail's Agent links no agent page.
+/// rail, Agent after Build.
 #[tokio::test]
 async fn the_agent_tab_opens_the_agent_page_in_its_grid() {
     let Some((rig, ada, setup, version, _kept)) = at_confirm_on(true).await else {
@@ -1099,10 +1021,10 @@ async fn the_agent_tab_opens_the_agent_page_in_its_grid() {
     );
     let href = format!("/agents/{agent}/cycle");
 
-    let models = read(&app, &format!("/setup/{setup}/models"), &ada).await;
+    let adapter = read(&app, &format!("/setup/{setup}/adapter"), &ada).await;
     assert!(
-        models.contains(&format!("<a class=\"step\" href=\"{href}\">Agent</a>")),
-        "{models}"
+        adapter.contains(&format!("<a class=\"step\" href=\"{href}\">Agent</a>")),
+        "{adapter}"
     );
     let (status, _, cycle) = crate::admin_tests::send_as(&app, "GET", &href, None, &ada).await;
     assert_eq!(status, StatusCode::OK, "{cycle}");
@@ -1121,15 +1043,15 @@ async fn the_agent_tab_opens_the_agent_page_in_its_grid() {
         .nth(1)
         .and_then(|r| r.split("</nav>").next())
         .expect("the rail");
-    let (confirm_at, agent_at) = (
-        rail.find(">Confirm</a>").expect("Confirm"),
+    let (build_at, agent_at) = (
+        rail.find(">Build</a>").expect("Build"),
         rail.find(&format!("<a class=\"step here\" href=\"{href}\">Agent</a>"))
             .expect("Agent, marked"),
     );
-    assert!(confirm_at < agent_at, "{rail}");
+    assert!(build_at < agent_at, "{rail}");
     assert!(
         shown.contains(&format!(
-            "<a class=\"step\" href=\"/setup/{setup}/models\">Models</a>"
+            "<a class=\"step\" href=\"/workbench/make/{setup}?step=model\">Model</a>"
         )),
         "{shown}"
     );

@@ -415,8 +415,8 @@ async fn the_pair_page_lists_the_waiting_box_as_it_claims() {
 /// alone" and never present; the box hears its answer, the console's
 /// authority among it and no gate certificate, and then `paired`. **The
 /// Pair page leads into the declaration**: once paired, its way on is the
-/// declaration's first page, and New agent
-/// no longer does. Its paired line says the appliance's setup script now
+/// declaration's first page, and the Pair step
+/// no longer lists that page. Its paired line says the appliance's setup script now
 /// lays the agent's account and its folder under the agent's name (the
 /// operator's ruling of 2026-11-26).
 ///
@@ -502,12 +502,15 @@ async fn a_pairing_issues_one_certificate_and_leaves_the_gate_not_enrolled() {
     assert!(pairing.contains("not enrolled"), "{pairing}");
     assert!(
         pairing.contains(&format!(
-            r#"<a class="btn primary" href="/setup/{setup}/models">Next: Models</a>"#
+            r#"<a class="btn primary" href="/workbench/make/{setup}?step=model">Next: Model</a>"#
         )),
         "{pairing}"
     );
-    let pair = page(&rig.app, "/pair", &ada).await;
-    assert!(!pair.contains(&setup), "{pair}");
+    let pair = page(&rig.app, "/workbench/make", &ada).await;
+    assert!(
+        !pair.contains(&format!(r#"href="/pair/{setup}""#)),
+        "{pair}"
+    );
     let register = page(&rig.app, "/admin/agents", &ada).await;
     assert!(
         register.contains(r#"<span class="status ok">paired, setup running</span>"#),
@@ -2504,12 +2507,12 @@ pub(crate) async fn version_of(s: &Store, setup: &str) -> String {
 /// **The reports a box sends feed the setup's pages, end to end** (Spec
 /// 6.2, 8.3): a box enrolled against the real listener sends `setup report`
 /// through it, a second run's replacing the first, and the pages read the
-/// kept report through the survey's reader. The placement page offers the
-/// first report's one card, then the second's two. Confirm holds for a drive not
+/// kept report through the survey's reader. The Workbench's Place step
+/// offers the first report's one card, then the second's two. Confirm holds for a drive not
 /// mounted, for a state drive one byte under 9 GiB of filesystem, and for a
 /// kept device a later report lacks, naming each, and its post writes
 /// nothing; the Pair page's directories as mounted draw the first two on
-/// the drive, and the placement page names the lacking card. Once a laid
+/// the drive, and the Place step names the lacking card. Once a laid
 /// report stands, its models drive short of the picks' need a warning on
 /// the Pair page
 /// and no hold, Confirm writes the tuple with the box's members typed as
@@ -2539,16 +2542,25 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
     let on_box = crate::test_dir::tempdir().unwrap();
     enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None).await;
     let admin_config = on_box.path().join("admin-con.toml");
-    let placement = format!("/setup/{setup}/placement");
-    let confirm = format!("/setup/{setup}/confirm");
-    let action = format!(r#"<form method="post" action="{confirm}" "#);
+    let placement = format!("/workbench/make/{setup}?step=place");
+    let build = format!("/workbench/make/{setup}?step=build");
+    let confirm = format!("/test/setup/{setup}/confirm");
+    let action = r#"<button type="submit" form="bench-form" class="primary">Build it</button>"#;
     let read = |uri: String| {
         let app = rig.app.clone();
         let ada = ada.clone();
         async move { crate::setup_place_tests::read(&app, &uri, &ada).await }
     };
-    let card =
-        |n: u32, model: &str| format!(r#"name="device" value="{n}"> Card {n}: {model}</label>"#);
+    let card = |n: u32, model: &str, checked: &str| {
+        format!(
+            r#"name="device" value="{n}"{checked}> <span><b>Card {n}</b><small>{model}</small></span></label>"#
+        )
+    };
+    // The Place step is reached once a model is picked.
+    crate::setup_place_tests::decoder_picked(&rig, &ada, &setup, &version_of(s, &setup).await)
+        .await;
+    let pull = crate::setup_models_tests::pull_of(s, &setup, "decoder").await;
+    assert_eq!(crate::setup_models_tests::ended(s, &pull).await, "verified");
 
     // The report, one card: the placement page offers it.
     let pairing = edited_report(crate::setup_place_tests::pairing_report(), |v| {
@@ -2556,8 +2568,12 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
     });
     sent(&admin_config, Stage::Pairing, &pairing).await;
     let offered = read(placement.clone()).await;
-    assert!(offered.contains(&card(0, "card-a")), "{offered}");
-    assert!(!offered.contains("Card 1:"), "{offered}");
+    // A card alone is checked already.
+    assert!(
+        offered.contains(&card(0, "card-a", " checked")),
+        "{offered}"
+    );
+    assert!(!offered.contains("<b>Card 1</b>"), "{offered}");
 
     // A second run's report, the models drive not mounted: its two cards
     // are offered, and Confirm holds naming the drive.
@@ -2568,13 +2584,9 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
     });
     sent(&admin_config, Stage::Pairing, &unmounted).await;
     let offered = read(placement.clone()).await;
-    assert!(offered.contains(&card(0, "card-a")), "{offered}");
-    assert!(offered.contains(&card(1, "card-b")), "{offered}");
+    assert!(offered.contains(&card(0, "card-a", "")), "{offered}");
+    assert!(offered.contains(&card(1, "card-b", "")), "{offered}");
 
-    crate::setup_place_tests::decoder_picked(&rig, &ada, &setup, &version_of(s, &setup).await)
-        .await;
-    let pull = crate::setup_models_tests::pull_of(s, &setup, "decoder").await;
-    assert_eq!(crate::setup_models_tests::ended(s, &pull).await, "verified");
     let (status, body) = crate::setup_models_tests::post_pick(
         &rig,
         &ada,
@@ -2593,20 +2605,16 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
     assert_eq!(crate::setup_models_tests::ended(s, &pull).await, "verified");
     // The pages as served carry every input on the stylesheet's field rule
     // (the operator's walk of 2026-11-19).
-    let models = read(format!("/setup/{setup}/models")).await;
+    let models = read(format!("/workbench/make/{setup}?step=model")).await;
     crate::surfaces::assert_inputs_drawn(&models);
     assert!(
         models.contains(r#"<input type="text" name="repository""#),
         "{models}"
     );
     // The field the operator calls a branch is named so, its posted name
-    // unchanged, with the note that a tag or a commit is taken too.
+    // unchanged.
     assert!(
-        models.contains(r#"<label>Branch <input type="text" name="revision" placeholder="main""#),
-        "{models}"
-    );
-    assert!(
-        models.contains("<p>A tag or a 40-hex commit is taken in the branch's place too. The model's pick is offered here, and the adapter's step follows it.</p>"),
+        models.contains(r#"<label>Branch <input type="text" name="revision" value="main""#),
         "{models}"
     );
     let offered = read(placement.clone()).await;
@@ -2615,55 +2623,61 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
         offered.contains(r#"<input name="context_length" type="text" inputmode="numeric""#),
         "{offered}"
     );
-    let (status, body, _) = crate::setup_place_tests::post(
-        &rig,
-        &ada,
-        &setup,
-        "placement",
-        &[
+    let (status, _, body) = send_as(
+        &rig.app,
+        "POST",
+        &format!("/workbench/make/{setup}/place"),
+        Some(form(&[
             ("version", &version_of(s, &setup).await),
             ("context_length", "4096"),
             ("turn_context", "independent"),
             ("device", "1"),
             ("device", "0"),
-        ],
+        ])),
+        &ada,
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     crate::setup_place_tests::identity_kept(s).await;
 
-    let held_for = |reason: &'static str| {
+    // `drawn` is what the step at `at` says of the hold, and Confirm's post
+    // is refused naming `reason`.
+    let held_for = |reason: &'static str, at: String, drawn: &'static str| {
         let confirm = confirm.clone();
-        let action = action.clone();
         let rig = &rig;
         let ada = ada.clone();
         let setup = setup.clone();
         async move {
-            let held = read(confirm.clone()).await;
-            assert!(held.contains(reason), "{reason}: {held}");
-            assert!(!held.contains(&action), "{held}");
+            let held = crate::setup_place_tests::read(&rig.app, &at, &ada).await;
+            assert!(held.contains(drawn), "{drawn}: {held}");
+            assert!(!held.contains(action), "{held}");
             let version = version_of(rig.store(), &setup).await;
-            let (status, body, _) = crate::setup_place_tests::post(
-                rig,
+            let (status, _, body) = send_as(
+                &rig.app,
+                "POST",
+                &confirm,
+                Some(form(&[("version", &version)])),
                 &ada,
-                &setup,
-                "confirm",
-                &[("version", &version)],
             )
             .await;
             assert_eq!(status, StatusCode::CONFLICT, "{body}");
             assert!(
-                crate::setup_refusal_tests::refusal_of(&body).contains(reason),
+                body.replace("&#39;", "'").contains(reason),
                 "{reason}: {body}"
             );
             assert_eq!(rig.store().deployment_tuple(&setup).await.unwrap(), None);
         }
     };
-    held_for("the models drive at /srv/weaver-models is not mounted").await;
+    held_for(
+        "the models drive at /srv/weaver-models is not mounted",
+        build.clone(),
+        "the models drive at /srv/weaver-models is not mounted",
+    )
+    .await;
     let drives = read(format!("/pair/{setup}")).await;
     assert!(
         drives.contains(
-            r#"<span class="status fail">not mounted</span> Confirm holds until the box mounts it."#
+            r#"<span class="status fail">not mounted</span> The build holds until the box mounts it."#
         ),
         "{drives}"
     );
@@ -2682,9 +2696,9 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
         )),
         "{drives}"
     );
-    let offered = read(confirm.clone()).await;
+    let offered = read(build.clone()).await;
     assert!(
-        !offered.contains("under 9 GiB") && offered.contains(&action),
+        !offered.contains("under 9 GiB") && offered.contains(action),
         "the state drive's size holds nothing, and Confirm is offered: {offered}"
     );
 
@@ -2693,11 +2707,16 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
         v["cards"] = serde_json::json!([v["cards"][0].clone()]);
     });
     sent(&admin_config, Stage::Pairing, &one_card).await;
-    held_for("card 1 is not among the survey's cards").await;
+    held_for(
+        "card 1 is not among the survey's cards",
+        placement.clone(),
+        "Card 1 was kept, and the appliance no longer reports it.",
+    )
+    .await;
     let offered = read(placement.clone()).await;
     assert!(
         offered.contains(
-            r#"<span class="status fail">lacking</span> Card 1 is kept, and the report lacks it"#
+            r#"<span class="status fail">lacking</span> Card 1 was kept, and the appliance no longer reports it."#
         ),
         "{offered}"
     );
@@ -2716,42 +2735,18 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
         ),
         "{drives}"
     );
-    let ready = read(confirm.clone()).await;
-    assert!(ready.contains(&action), "{ready}");
-    assert!(ready.contains("card-b, 0000:07:00.0, 23.99 GiB"), "{ready}");
-    // The Agent step says what lays the agent, and then that Confirm
-    // stands; what it does not offer stands in its one note (the
-    // operator's walk of 2026-11-19 and design of 2026-11-29).
-    let build = format!("/setup/{setup}/agent");
-    let waiting = read(build.clone()).await;
-    assert!(
-        waiting.contains("from the deployment tuple once Confirm stands.</p>")
-            && waiting.contains("<li>The prompt tuple panel, held by the rulings."),
-        "{waiting}"
-    );
-    assert!(crate::setup_tests::walk(&waiting).is_empty());
-    let (status, body, _) = crate::setup_place_tests::post(
-        &rig,
+    let ready = read(build.clone()).await;
+    assert!(ready.contains(action), "{ready}");
+    let (status, _, body) = send_as(
+        &rig.app,
+        "POST",
+        &confirm,
+        Some(form(&[("version", &version_of(s, &setup).await)])),
         &ada,
-        &setup,
-        "confirm",
-        &[("version", &version_of(s, &setup).await)],
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     crate::confirm_transfer_tests::tuple_written(s, &setup).await;
-    let built = read(build).await;
-    assert!(
-        built.contains("from the deployment tuple once Confirm stands, and Confirm stands.</p>")
-            && built.contains("<li>The prompt tuple panel, held by the rulings."),
-        "{built}"
-    );
-    assert!(!built.contains("Waits on Confirm"), "{built}");
-    assert!(
-        crate::setup_tests::walk(&built).is_empty(),
-        "{:?}",
-        crate::setup_tests::walk(&built)
-    );
     let confirmed = s.deployment_tuple(&setup).await.unwrap().unwrap();
     let members = &confirmed.tuple.box_members;
     assert_eq!(members.report.stage, "pairing");
@@ -2895,38 +2890,36 @@ async fn a_setup_with_no_adapter_confirms_a_tuple_with_none() {
     assert_eq!(models_of(&line), vec!["decoder"], "{line}");
     assert!(line["laying"].is_null(), "no laying before Confirm: {line}");
 
-    let (status, body, _) = crate::setup_place_tests::post(
-        &rig,
-        &ada,
-        &setup,
-        "placement",
-        &[
+    let (status, _, body) = send_as(
+        &rig.app,
+        "POST",
+        &format!("/workbench/make/{setup}/place"),
+        Some(form(&[
             ("version", &version_of(s, &setup).await),
             ("context_length", "4096"),
             ("turn_context", "continuous"),
             ("device", "0"),
-        ],
+        ])),
+        &ada,
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     let blake3 = crate::setup_place_tests::identity_kept(s).await;
-    let confirm = format!("/setup/{setup}/confirm");
-    let ready = crate::setup_place_tests::read(&rig.app, &confirm, &ada).await;
+    let build = format!("/workbench/make/{setup}?step=build");
+    let ready = crate::setup_place_tests::read(&rig.app, &build, &ada).await;
     assert!(
-        ready.contains(&format!(r#"<form method="post" action="{confirm}" "#)),
+        ready.contains(
+            r#"<button type="submit" form="bench-form" class="primary">Build it</button>"#
+        ),
         "{ready}"
     );
-    assert!(
-        ready.contains("none picked: the agent loads its base alone"),
-        "{ready}"
-    );
-    assert!(!ready.contains("The adapter's scale"), "{ready}");
-    let (status, body, _) = crate::setup_place_tests::post(
-        &rig,
+    assert!(ready.contains("<dt>Adapter</dt><dd>none</dd>"), "{ready}");
+    let (status, _, body) = send_as(
+        &rig.app,
+        "POST",
+        &format!("/test/setup/{setup}/confirm"),
+        Some(form(&[("version", &version_of(s, &setup).await)])),
         &ada,
-        &setup,
-        "confirm",
-        &[("version", &version_of(s, &setup).await)],
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
@@ -3038,20 +3031,29 @@ async fn a_refused_reports_arrival_is_logged_once_with_its_detail_escaped() {
 /// through it, and the pages read the kept reports. Before any report the
 /// pairing stage's report on the Pair page, read only, the directories as
 /// mounted at the Pair page's end (the operator's second walk of
-/// 2026-12-03), and the placement page's devices, each wait. A refused pairing report is drawn refused by its cause on
-/// the Pair page, and the devices are refused naming it. A pairing report whose
+/// 2026-12-03), and the Place step's cards, each wait. A refused pairing report is drawn refused by its cause on
+/// the Pair page, and the Place step offers no card, naming it. A pairing report whose
 /// machine's product holds a script element is drawn read, the value
-/// escaped, and the devices are read from it. A refused report sent again
+/// escaped, and the cards are offered from it. A refused report sent again
 /// is drawn refused in the Pair page's directories, and Confirm holds naming it.
 /// A report with its drives mounted that reads is drawn with each drive and
 /// its judgments.
 #[tokio::test]
 async fn the_panes_are_served_in_each_status_as_the_box_reports() {
     use crate::setup_panes_tests::{pane, status};
-    let Some(rig) = rig().await else { return };
-    let (_, ada) = admin(&rig.app, rig.store(), &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
+    let cache = crate::test_dir::tempdir().unwrap();
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some(rig) = crate::setup_tests::rig_full_with(
+        None,
+        Some(cache.path().to_path_buf()),
+        &base,
+        Arc::new(crate::box_report::Kept),
+    )
+    .await
+    else {
+        return;
+    };
+    let (ada, setup) = crate::setup_models_tests::setup_unpaired_of(&rig, "karl").await;
     let on_box = crate::test_dir::tempdir().unwrap();
     enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None).await;
     // A row paired before the report crossed with the pairing: its setup
@@ -3062,6 +3064,9 @@ async fn the_panes_are_served_in_each_status_as_the_box_reports() {
         .await
         .unwrap();
     let config = on_box.path().join("admin-con.toml");
+    // The Place step is reached once a model is picked.
+    let version = version_of(rig.store(), &setup).await;
+    crate::setup_place_tests::decoder_picked(&rig, &ada, &setup, &version).await;
     let page_of = |name: &str| {
         let (app, ada, uri) = (
             rig.app.clone(),
@@ -3069,7 +3074,7 @@ async fn the_panes_are_served_in_each_status_as_the_box_reports() {
             if name == "pair" {
                 format!("/pair/{setup}")
             } else {
-                format!("/setup/{setup}/{name}")
+                format!("/workbench/make/{setup}?step={name}")
             },
         );
         async move { crate::setup_place_tests::read(&app, &uri, &ada).await }
@@ -3077,9 +3082,9 @@ async fn the_panes_are_served_in_each_status_as_the_box_reports() {
     let mark = |class: &str, word: &str| format!(r#"<span class="status {class}">{word}</span>"#);
     let pairing = "The box's report at the pairing stage";
     let drives = "The directories as mounted";
-    let devices = "The devices";
+    let device = r#"name="device""#;
 
-    for (page, heading) in [("pair", pairing), ("pair", drives), ("placement", devices)] {
+    for (page, heading) in [("pair", pairing), ("pair", drives)] {
         let shown = page_of(page).await;
         crate::surfaces::assert_inputs_drawn(&shown);
         assert_eq!(
@@ -3089,6 +3094,13 @@ async fn the_panes_are_served_in_each_status_as_the_box_reports() {
         );
         assert!(crate::setup_tests::walk(&shown).is_empty(), "{page}");
     }
+    let shown = page_of("place").await;
+    crate::surfaces::assert_inputs_drawn(&shown);
+    assert!(
+        shown.contains("<p>The appliance has not reported its cards yet.</p>"),
+        "{shown}"
+    );
+    assert!(!shown.contains(device), "{shown}");
 
     // Weaver Web's own address, stated as information for the box to dial
     // (the operator's walk of 2026-11-19), its data the same table.
@@ -3115,14 +3127,13 @@ async fn the_panes_are_served_in_each_status_as_the_box_reports() {
     assert_eq!(status(report), mark("fail", "refused"));
     assert!(report.contains("Refused for cause 4: "), "{report}");
     assert!(!shown.contains("weaver-survey/9"), "{shown}");
-    let shown = page_of("placement").await;
+    let shown = page_of("place").await;
     crate::surfaces::assert_inputs_drawn(&shown);
-    let held = pane(&shown, devices);
-    assert_eq!(status(held), mark("fail", "refused"));
     assert!(
-        held.contains("The report is refused for cause 4: "),
-        "{held}"
+        shown.contains("The report is refused for cause 4: "),
+        "{shown}"
     );
+    assert!(!shown.contains(device), "{shown}");
 
     let script = edited_report(crate::setup_place_tests::pairing_report(), |v| {
         v["machine"]["product"] = serde_json::json!("<script>alert(1)</script>");
@@ -3140,13 +3151,11 @@ async fn the_panes_are_served_in_each_status_as_the_box_reports() {
     );
     assert!(!shown.contains("<script>alert"), "{shown}");
     assert!(crate::setup_tests::walk(&shown).is_empty());
-    let shown = page_of("placement").await;
+    let shown = page_of("place").await;
     crate::surfaces::assert_inputs_drawn(&shown);
-    let offered = pane(&shown, devices);
-    assert_eq!(status(offered), mark("ok", "read"));
     assert!(
-        offered.contains(r#"<span class="source">the report</span>"#),
-        "{offered}"
+        shown.contains(device) && shown.contains("<small>card-a</small>"),
+        "{shown}"
     );
 
     sent(&config, Stage::Pairing, refused).await;
@@ -3155,8 +3164,16 @@ async fn the_panes_are_served_in_each_status_as_the_box_reports() {
     let report = pane(&shown, drives);
     assert_eq!(status(report), mark("fail", "refused"));
     assert!(report.contains("Refused for cause 4: "), "{report}");
-    let confirm = page_of("confirm").await;
-    crate::surfaces::assert_inputs_drawn(&confirm);
+    let version = version_of(rig.store(), &setup).await;
+    let (status_code, _, confirm) = send_as(
+        &rig.app,
+        "POST",
+        &format!("/test/setup/{setup}/confirm"),
+        Some(form(&[("version", &version)])),
+        &ada,
+    )
+    .await;
+    assert_eq!(status_code, StatusCode::CONFLICT, "{confirm}");
     assert!(
         confirm.contains("the report is refused for cause 4"),
         "{confirm}"
@@ -3178,7 +3195,10 @@ async fn the_panes_are_served_in_each_status_as_the_box_reports() {
     );
     assert!(report.contains(&mark("ok", "at least 9 GiB")), "{report}");
     assert!(
-        report.contains("No model is picked, so its free space is not judged."),
+        report.replace("&#39;", "'").contains(&format!(
+            "{} Its free space holds the picks' need of ",
+            mark("ok", "room")
+        )),
         "{report}"
     );
     // No SSH key goes down: the appliance ships with SSH off (the Planner's
@@ -3231,7 +3251,7 @@ async fn the_report_lands_with_the_row_in_one_transaction() {
 
 /// **Nothing of a report is drawn before the code matches** (Spec 6.2,
 /// 8.2, section 9): while two boxes wait, each with a `pairing` stage
-/// report naming it, neither the start page nor the agent's Pair page,
+/// report naming it, neither the Pair step nor the agent's Pair page,
 /// which lists the waiting boxes, draws a member of either.
 ///
 /// Perturbation: draw a waiting box's report on its row (its report's text
@@ -3251,7 +3271,7 @@ async fn nothing_of_a_report_is_drawn_before_the_code_matches() {
         assert!(tokio::time::Instant::now() < until, "both boxes wait");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    for uri in ["/pair".to_owned(), format!("/pair/{setup}")] {
+    for uri in ["/workbench/make".to_owned(), format!("/pair/{setup}")] {
         let shown = page(&rig.app, &uri, &ada).await;
         for r#box in ["box-a", "box-b"] {
             assert!(
@@ -3260,7 +3280,7 @@ async fn nothing_of_a_report_is_drawn_before_the_code_matches() {
             );
         }
     }
-    for uri in ["/pair".to_owned(), format!("/pair/{setup}")] {
+    for uri in ["/workbench/make".to_owned(), format!("/pair/{setup}")] {
         let pair = page(&rig.app, &uri, &ada).await;
         assert!(
             pair.contains("box-a") && pair.contains("box-b"),
@@ -3270,7 +3290,7 @@ async fn nothing_of_a_report_is_drawn_before_the_code_matches() {
     drop((first, second));
 }
 
-/// New agent's post as its form sends it: the agent's name, the appliance
+/// The Pair step's post as its form sends it: the agent's name, the appliance
 /// chosen by its handle and the code, the comparison confirmed.
 pub(crate) async fn finalize(
     rig: &impl Enrolling,
@@ -3282,7 +3302,7 @@ pub(crate) async fn finalize(
     send_as(
         rig.app(),
         "POST",
-        "/pair",
+        "/workbench/make",
         Some(form(&[
             ("compared", "on"),
             ("name", name),
@@ -3327,15 +3347,15 @@ fn neither(a: &str, b: &str) -> &'static str {
         .unwrap()
 }
 
-/// **An appliance that dialed before its agent was named is listed on New
-/// agent, and pairs** (Spec 8.2; the operator's words of 2026-11-25: "The
+/// **An appliance that dialed before its agent was named is listed on the
+/// Pair step, and pairs** (Spec 8.2; the operator's words of 2026-11-25: "The
 /// operator pastes the code into Weaver Web, picks the appliance, names the
 /// agent, and finalizes the pairing"): with no setup standing, the box
-/// dials and waits; New agent lists it by the name it claims, a choice by
-/// its handle; one post names the agent and enters its code; the exchange
+/// dials and waits; the Pair step lists it by the name it claims, a choice
+/// by its handle; one post names the agent and enters its code; the exchange
 /// makes the setup with the row, a virtual machine begun by the admin and
 /// linked to the row as `pair`, and the box hears `paired`. The answer
-/// leads to the agent's Pair page, whose way on is the declaration.
+/// leads to the new setup's Workbench address, which opens Model.
 ///
 /// Perturbation: run the exchange as for a setup that stands (`begun`
 /// false, so `begun_by` none), and the post makes no setup and pairs
@@ -3350,22 +3370,17 @@ async fn an_appliance_that_dialed_before_its_agent_was_named_is_listed_and_pairs
     let code = dialed.code().to_string();
     let handle = handle_of(&rig, "box-a").await;
     assert_eq!(setups_named(s, "karl").await, 0, "no setup before the post");
-    let first = page(&rig.app, "/pair", &ada).await;
+    let first = page(&rig.app, "/workbench/make", &ada).await;
     assert!(
         first.contains(&format!(
-            r#"<label><input type="radio" name="appliance" value="{handle}" required> <span class="mono">box-a</span>, from <span class="mono">127.0.0.1</span>, waiting 0 min "#
+            r#"name="appliance" value="{handle}" required checked> <span><b class="mono">box-a</b><small>dialed from 127.0.0.1, Weaver Web's own machine, which a VM is not</small></span></label>"#
         )),
         "{first}"
     );
     assert!(!first.contains(&code), "the page never holds the code");
     assert!(
-        first.contains(r#"<button type="submit" class="primary">Finalize the pairing</button>"#),
+        first.contains(r#"<button type="submit" form="bench-form" class="primary">Pair</button>"#),
         "one appliance waits, the button offered: {first}"
-    );
-    assert!(
-        crate::setup_tests::walk(&first).is_empty(),
-        "{:?}",
-        crate::setup_tests::walk(&first)
     );
 
     let the_box = tokio::spawn(the_box(dialed, Box::Whole));
@@ -3379,7 +3394,10 @@ async fn an_appliance_that_dialed_before_its_agent_was_named_is_listed_and_pairs
         ("karl", "box-a")
     );
     let location = headers[header::LOCATION].to_str().unwrap().to_owned();
-    let setup = location.strip_prefix("/pair/").unwrap().to_owned();
+    let setup = location
+        .strip_prefix("/workbench/make/")
+        .unwrap()
+        .to_owned();
     assert!(crate::store::identity::is_setup_id(&setup), "{location}");
     let made = s
         .setup(&setup)
@@ -3408,14 +3426,9 @@ async fn an_appliance_that_dialed_before_its_agent_was_named_is_listed_and_pairs
     assert_eq!(setups_named(s, "karl").await, 1);
     assert_eq!(rows_named(s, "karl").await, 1);
     assert_eq!(pair_audit(s, "pair").await, (1, 1, 0));
-    let pairing = page(&rig.app, &location, &ada).await;
-    assert!(
-        pairing.contains(&format!(
-            r#"<a class="btn primary" href="/setup/{setup}/models">Next: Models</a>"#
-        )),
-        "{pairing}"
-    );
-    let first = page(&rig.app, "/pair", &ada).await;
+    let next = page(&rig.app, &location, &ada).await;
+    assert_eq!(crate::workbench_tests::open_step(&next), "Model", "{next}");
+    let first = page(&rig.app, "/workbench/make", &ada).await;
     assert!(
         !first.contains("box-a"),
         "a paired appliance waits no more: {first}"
@@ -3567,7 +3580,7 @@ async fn misses_on_one_appliance_leave_anothers_tries_whole() {
     drop((first, second));
 }
 
-/// **Every compared miss New agent learns of leaves its record** (Spec 8.2;
+/// **Every compared miss the Pair step learns of leaves its record** (Spec 8.2;
 /// the fix round of 2026-11-25, point 1): the chosen connection compares,
 /// misses, and ends as it answers, its place given back before the answer
 /// is sent (`pairing::Lever::EndOnMiss`); the post still says two tries
@@ -3595,7 +3608,7 @@ async fn a_miss_compared_as_its_connection_ends_still_leaves_its_record() {
     drop(dialed);
 }
 
-/// **On an unknown outcome New agent draws the register's rows holding the
+/// **On an unknown outcome the Pair step draws the register's rows holding the
 /// name** (Spec 8.2; the review of pull request 214, finding 8): the
 /// pairing's COMMIT outlasts the read-back's bound, so whether its write
 /// landed cannot be said; the page says "the rows below" and draws the
@@ -3611,7 +3624,7 @@ async fn a_miss_compared_as_its_connection_ends_still_leaves_its_record() {
 /// fingerprint are absent; say the register holds no row, as before, and
 /// the empty case fails (each measured 2026-11-26).
 #[tokio::test]
-async fn on_an_unknown_outcome_new_agent_draws_the_registers_rows_holding_the_name() {
+async fn on_an_unknown_outcome_the_pair_step_draws_the_registers_rows_holding_the_name() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
@@ -3709,26 +3722,24 @@ async fn on_an_unknown_outcome_new_agent_draws_the_registers_rows_holding_the_na
     }
 }
 
-/// **A malformed entry on New agent is drawn back into the form** (Spec
+/// **A malformed entry on the Pair step is drawn back into it** (Spec
 /// 8.2; the review of pull request 214, finding 7): a refused name, no
 /// appliance's handle, a code not of its alphabet and an unticked
-/// comparison each answer New agent drawn again at 400, with the words,
-/// the name as typed and the chosen appliance kept, and the code's field
-/// empty. Each is still no miss: no record, no setup, the appliance still
-/// listed with every try left. Whoever is not an admin is answered as New
-/// agent's own page answers them, with no record. **Each refusal stands at
-/// the top of the form, in a fail status**, the form posting to
-/// `/pair#finalize` so the browser lands there, **and each is logged** with
-/// its refusal and the admin who posted, the code never (the Planner's brief
-/// of 2026-11-28, part 2), the code's miss after them too.
+/// comparison each answer a plain post with the Pair step drawn again at
+/// 400, with the words, the name as typed and the chosen appliance kept,
+/// and the code's field empty. Each is still no miss: no record, no setup,
+/// each appliance still listed with every try left. Whoever is not an admin
+/// is answered as the Pair step's own page answers them, with no record.
+/// **Each refusal stands in the step's notice region, above the form, in a
+/// fail status**, **and each is logged** with its refusal and the admin who
+/// posted, the code never (the Planner's brief of 2026-11-28, part 2), the
+/// code's miss after them too.
 ///
-/// Perturbation: answer the four with bare text, as before, and the first
-/// post's body is the words alone, with no form (measured 2026-11-26); draw
-/// the refusal above the panes again, or post to `/pair` with no fragment,
-/// and the first fails at the form's top; drop the log line, and the first
-/// is not logged (each measured 2026-11-28).
+/// Perturbations: answer the four with bare text, and the first post's body
+/// is the words alone, with no form; drop the log line, and the first is not
+/// logged.
 #[tokio::test]
-async fn a_malformed_entry_on_new_agent_is_drawn_back_into_the_form() {
+async fn a_malformed_entry_on_the_pair_step_is_drawn_back_into_it() {
     let logs = crate::test_log::Captured::default();
     let _logging = crate::test_log::scoped(
         tracing_subscriber::fmt()
@@ -3744,13 +3755,17 @@ async fn a_malformed_entry_on_new_agent_is_drawn_back_into_the_form() {
     let dialed = dial(&rig, &box_keys("box-a").claim).await;
     let code = dialed.code().to_string();
     let a = handle_of(&rig, "box-a").await;
+    // A second appliance, so that one kept chosen is not the one that waits
+    // alone.
+    let other = dial(&rig, &box_keys("box-b").claim).await;
+    handle_of(&rig, "box-b").await;
     let refused_name = crate::store::setup::agent_name("9karl").unwrap_err();
     let logged = |refusal: &str| {
         let text = String::from_utf8_lossy(&logs.0.lock().unwrap()).into_owned();
         text.lines()
             .filter(|line| {
                 line.contains("WARN")
-                    && line.contains("New agent's Finalize was refused")
+                    && line.contains("the Pair step's Finalize was refused")
                     && line.contains(&format!("refusal=\"{refusal}\""))
                     && line.contains(&format!("by={ada_id}"))
             })
@@ -3788,14 +3803,29 @@ async fn a_malformed_entry_on_new_agent_is_drawn_back_into_the_form() {
         if !compared.is_empty() {
             fields.push(("compared", compared));
         }
-        let (status, _, body) = send_as(&rig.app, "POST", "/pair", Some(form(&fields)), &ada).await;
+        let (status, _, body) = send_as(
+            &rig.app,
+            "POST",
+            "/workbench/make",
+            Some(form(&fields)),
+            &ada,
+        )
+        .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{words}: {body}");
-        assert!(body.contains("<h1>New agent</h1>"), "{words}: {body}");
+        assert!(body.contains("<h1>Make an agent</h1>"), "{words}: {body}");
+        let region = body
+            .split_once(r#"<div id="refusal" class="refusal" aria-live="polite">"#)
+            .unwrap_or_else(|| panic!("{words}: no notice region: {body}"))
+            .1;
         assert!(
-            body.contains(&format!(
-                "<form method=\"post\" action=\"/pair#finalize\" id=\"finalize\" class=\"stack\">\n<p class=\"note\" role=\"alert\"><span class=\"status fail\">fail</span> {words}</p>"
+            region.trim_start().starts_with(&format!(
+                r#"<p class="note" role="alert"><span class="status fail">fail</span> {words}</p>"#
             )),
-            "{words}: at the top of the form: {body}"
+            "{words}: in the notice region: {body}"
+        );
+        assert!(
+            region.contains(r#"<form id="bench-form""#),
+            "{words}: above the form: {body}"
         );
         assert_eq!(body.matches(r#"role="alert""#).count(), 1, "{words}");
         assert!(
@@ -3808,7 +3838,7 @@ async fn a_malformed_entry_on_new_agent_is_drawn_back_into_the_form() {
             "{words}: the choice kept where it was a handle: {body}"
         );
         assert!(
-            body.contains(r#"<input type="text" name="code" autocomplete="off""#),
+            body.contains(r#"<input id="bench-code" type="text" name="code" autocomplete="off""#),
             "{words}: the code's field empty: {body}"
         );
         assert!(!body.contains(&code), "{words}: the code never drawn back");
@@ -3816,7 +3846,7 @@ async fn a_malformed_entry_on_new_agent_is_drawn_back_into_the_form() {
     let (status, _, body) = send_as(
         &rig.app,
         "POST",
-        "/pair",
+        "/workbench/make",
         Some(form(&[
             ("name", "9karl"),
             ("appliance", &a),
@@ -3832,9 +3862,9 @@ async fn a_malformed_entry_on_new_agent_is_drawn_back_into_the_form() {
     );
     assert_eq!(pair_audit(s, "pair").await, (0, 0, 0), "no record of any");
     assert_eq!(setups_named(s, "karl").await, 0);
-    assert_eq!(rig.listener.waiting().len(), 1, "the appliance still waits");
+    assert_eq!(rig.listener.waiting().len(), 2, "both still wait");
     // No probe counted a miss: the next miss leaves two tries.
-    let wrong = neither(&code, &code);
+    let wrong = neither(&code, &other.code().to_string());
     let (status, _, body) = finalize(&rig, &ada, "karl", &a, wrong).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.contains("2 tries are left on it."), "{body}");
@@ -3850,7 +3880,7 @@ async fn a_malformed_entry_on_new_agent_is_drawn_back_into_the_form() {
         assert!(!lines[0].contains(&code), "the code is never logged");
     }
     assert!(logged("malformed name")[0].contains(r#"name="9karl""#));
-    drop(dialed);
+    drop((dialed, other));
 }
 
 /// **An appliance whose wait ended leaves the list before its close**
@@ -3986,7 +4016,7 @@ async fn a_chosen_appliance_that_does_not_answer_is_said_so_and_never_called_gon
     assert_eq!(last, Some(LastWord::Paired));
 }
 
-/// **New agent's entry dropped once its code matched still pairs, and makes
+/// **The Pair step's entry dropped once its code matched still pairs, and makes
 /// its setup** (Spec 8.2, 2.13): the comparison, the match, the first
 /// record, the exchange and the outcome run in one task a dropped request
 /// cannot cut. The request is dropped while its first record is held, and
@@ -3997,7 +4027,7 @@ async fn a_chosen_appliance_that_does_not_answer_is_said_so_and_never_called_gon
 /// the dropped request takes the box's connection with it (measured
 /// 2026-11-25).
 #[tokio::test]
-async fn new_agents_entry_dropped_once_matched_still_pairs_and_makes_its_setup() {
+async fn the_pair_steps_entry_dropped_once_matched_still_pairs_and_makes_its_setup() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (person, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
@@ -4012,7 +4042,7 @@ async fn new_agents_entry_dropped_once_matched_still_pairs_and_makes_its_setup()
             send_as(
                 &app,
                 "POST",
-                "/pair",
+                "/workbench/make",
                 Some(form(&[
                     ("compared", "on"),
                     ("name", "karl"),
@@ -4071,14 +4101,17 @@ async fn a_name_an_open_setup_holds_is_refused_before_any_code_is_compared() {
     let (status, _, body) = finalize(&rig, &ada, "karl", &handle, &code).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.contains("an open setup holds the name karl"), "{body}");
-    // **A holder never paired is pointed to its own Pair page**, listed
-    // below the form (the review of pull request 214, findings 5 and 6).
+    // **A holder never paired is pointed to its own Pair page**, listed on
+    // the step (the review of pull request 214, findings 5 and 6).
     assert!(
-        body.contains("its appliance is not paired, so choose another name, or pair it on its own Pair page, listed below"),
+        body.contains("its appliance is not paired, so choose another name, or pair it on its own Pair page, listed under Begun before and not paired"),
         "{body}"
     );
-    assert!(body.contains("<h2>Setups not yet paired</h2>"), "{body}");
-    assert!(body.contains("<h1>New agent</h1>"), "{body}");
+    assert!(
+        body.contains("<h3>Begun before and not paired</h3>"),
+        "{body}"
+    );
+    assert!(body.contains("<h1>Make an agent</h1>"), "{body}");
     assert_eq!(pair_audit(s, "pair").await, (0, 0, 1));
     assert_eq!(setups_named(s, "karl").await, 1);
     assert_eq!(rig.listener.waiting().len(), 1, "the appliance still waits");

@@ -13,7 +13,7 @@
 //! background read and the admin check, a running pull with its cancel
 //! (`POST /admin/hugging-face/pulls/{mp}/cancel`), an admin's write that
 //! keeps the pull's partials for a later pull to resume. The page that asks
-//! a pull is the models page's, a later act.
+//! a pull is the Model step's, a later act.
 //!
 //! **Each write takes the admin writes' order** (Spec 2.13): the form parsed
 //! to its shape, the admin gate with its one refusal record before anything

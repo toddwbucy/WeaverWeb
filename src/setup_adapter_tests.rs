@@ -65,8 +65,8 @@ fn pane<'a>(page: &'a str, h2: &str) -> &'a str {
 
 /// **The adapter's page looks like its own step once the model is
 /// picked**: its own title, a line naming the model picked by choice,
-/// repository and commit, and a plain "No adapter, go on" that leads to
-/// Placement; the models page carries none of them. Before the model's pick
+/// repository and commit, and a plain "No adapter, go on" that leads to the
+/// Workbench; the Model step carries none of them. Before the model's pick
 /// the page says none is picked and lists no cached adapters. Once an
 /// adapter is picked, the way on with none is no longer offered. **The
 /// scale's field carries its one line** on the adapter's header and on no
@@ -98,24 +98,29 @@ async fn the_adapters_page_names_the_model_and_offers_no_adapter_and_the_scale_s
     );
     assert!(
         lead.contains(&format!(
-            r#"<form method="get" action="/setup/{setup}/placement"><button type="submit">{NO_ADAPTER}</button></form>"#
+            r#"<form method="get" action="/workbench/make/{setup}"><button type="submit">{NO_ADAPTER}</button></form>"#
         )),
         "{lead}"
     );
-    let models = page(&rig.app, &format!("/setup/{setup}/models"), &ada).await;
+    let step = page(
+        &rig.app,
+        &format!("/workbench/make/{setup}?step=model"),
+        &ada,
+    )
+    .await;
     for absent in [TITLE, NO_ADAPTER, "The model picked:", CACHED] {
-        assert!(!models.contains(absent), "the models page: {absent}");
+        assert!(!step.contains(absent), "the Model step: {absent}");
     }
 
-    let header = |role: &str, repository: &str, choice: &str| {
+    let header = |repository: &str, choice: &str| {
         format!(
-            "/setup/{setup}/models/header?repository={repository}&commit={COMMIT}&choice={choice}&role={role}"
+            "/setup/{setup}/models/header?repository={repository}&commit={COMMIT}&choice={choice}"
         )
     };
     let (status, _, adapters) = crate::admin_tests::send_as(
         &rig.app,
         "GET",
-        &header("adapter", "org/adapter", "adapter.gguf"),
+        &header("org/adapter", "adapter.gguf"),
         None,
         &ada,
     )
@@ -125,7 +130,7 @@ async fn the_adapters_page_names_the_model_and_offers_no_adapter_and_the_scale_s
     let (_, _, decoders) = crate::admin_tests::send_as(
         &rig.app,
         "GET",
-        &header("decoder", "org/lone", "lone.gguf"),
+        &header("org/lone", "lone.gguf"),
         None,
         &ada,
     )

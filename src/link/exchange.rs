@@ -44,7 +44,7 @@ pub struct Exchange<'a> {
     pub name: &'a str,
     pub act: &'a PairingAct,
     pub admin: AdminWrite<'a>,
-    /// New agent's pairing: the person who named the agent, whose setup
+    /// The Pair step's pairing: the person who named the agent, whose setup
     /// step 6 makes with the row (`Pairing::begun_by`).
     pub begun_by: Option<&'a str>,
 }

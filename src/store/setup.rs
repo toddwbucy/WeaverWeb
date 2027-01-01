@@ -1,4 +1,4 @@
-//! conforms: web-the-start-page-refuses-every-name-the-box-refuses
+//! conforms: web-a-pairing-refuses-every-name-the-box-refuses
 //! conforms: web-an-open-setups-adapter-pick-can-be-dropped-and-a-confirmed-setups-cannot
 //! conforms: web-a-new-setups-checkbox-starts-checked
 //!
@@ -28,7 +28,7 @@ pub const NAME_MOST: usize = 16;
 /// refuses a context capacity below it, since a capacity under the per-turn
 /// ceiling makes an agent whose turn can exceed its whole context, which an
 /// appliance fixes only by taking the agent down and creating it again. So
-/// the placement page's context length is bounded below by it, and the
+/// the Place step's context length is bounded below by it, and the
 /// deployment tuple carries it beside the context length. This constant is
 /// the one place it is written, so a later per-agent value replaces it here.
 pub const MAX_TOKENS_PER_TURN: i64 = 4096;
@@ -80,13 +80,12 @@ const ACCOUNT: &str = "that name names one of a box's own accounts, so no agent 
 const FOLDER: &str =
     "that name names a folder the appliance keeps beside each agent's own, so no agent takes it";
 
-/// **The names the rule refuses past its letters and its length, said
-/// beside the name's field** (Spec 6.2): every one of [`RESERVED`] and the
-/// beginning [`ADMIN`], made from both, so the page cannot leave one out. A
-/// reserved name that begins so is said by the beginning.
-pub fn reserved_said() -> String {
+/// **The same rule, said on the Register page** (Spec 2.13), which takes
+/// the register's wider grammar and refuses none of these: a name out of
+/// the rule is one the appliance's agent-creation script refuses later.
+pub fn appliance_rule_said() -> String {
     format!(
-        "No agent is named {}, and no agent's name begins with {ADMIN}: the appliance keeps those for its own accounts and folders.",
+        "This form takes more names than an appliance does. For an agent the appliance's own script will make, the name is a lowercase letter, then lowercase letters and digits, 2 to {NAME_MOST} characters in all, never {}, and never one that begins with {ADMIN}.",
         reserved_past_admin().join(" or ")
     )
 }
@@ -98,16 +97,6 @@ fn reserved_past_admin() -> Vec<&'static str> {
         .map(|(name, _)| *name)
         .filter(|name| !name.starts_with(ADMIN))
         .collect()
-}
-
-/// **The same rule, said on the Register page** (Spec 2.13), which takes
-/// the register's wider grammar and refuses none of these: a name out of
-/// the rule is one the appliance's agent-creation script refuses later.
-pub fn appliance_rule_said() -> String {
-    format!(
-        "This form takes more names than an appliance does. For an agent the appliance's own script will make, the name is a lowercase letter, then lowercase letters and digits, 2 to {NAME_MOST} characters in all, never {}, and never one that begins with {ADMIN}.",
-        reserved_past_admin().join(" or ")
-    )
 }
 
 /// **The start page's rule** (Spec 6.2): the name as given, or why it is
@@ -156,11 +145,11 @@ pub struct Setup {
     pub begun_at: DateTime<Utc>,
     /// `open` or `confirmed`.
     pub state: String,
-    /// The context length the placement page kept, and none until it does.
+    /// The context length the Place step kept, and none until it does.
     pub context_length: Option<i64>,
-    /// The turn context the placement page kept, and none until it does.
+    /// The turn context the Place step kept, and none until it does.
     pub turn_context: Option<String>,
-    /// The devices the placement page kept, ascending, and none until it
+    /// The devices the Place step kept, ascending, and none until it
     /// does.
     pub devices: Option<Vec<i32>>,
     pub version: i64,
@@ -213,7 +202,7 @@ const SELECT: &str = "SELECT s.setup_id, s.name, s.virtual_machine, p.name AS be
 
 impl Store {
     /// **The setups left open**, the oldest first, for the start page and
-    /// New agent.
+    /// The Pair step.
     pub async fn open_setups(&self) -> anyhow::Result<Vec<Setup>> {
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "{SELECT} WHERE s.state = 'open' ORDER BY s.begun_at, s.setup_id"
@@ -270,7 +259,7 @@ impl Store {
     }
 
     /// **Whether an open setup holds `name`, and if so whether its box is
-    /// paired**, for New agent's entry (Spec 8.2): one setup holds a name at
+    /// paired**, for the Pair step's entry (Spec 8.2): one setup holds a name at
     /// a time, and the exchange's insert decides a race past this read.
     /// `None` where no open setup holds it, else `Some(paired)`, a setup
     /// begun the old way and never paired answering `Some(false)`.
@@ -391,7 +380,7 @@ impl Store {
     }
 }
 
-/// **The placement page's three fields** (Spec 6.2), each already held to
+/// **The Place step's three fields** (Spec 6.2), each already held to
 /// its source: the context length to the decoder's maximum, the devices to
 /// the survey's cards, ascending. A field the page holds is none.
 pub struct Placement<'a> {
@@ -401,7 +390,7 @@ pub struct Placement<'a> {
 }
 
 impl Store {
-    /// **The placement page's save** (Spec 6.2), over the open setup read
+    /// **The Place step's save** (Spec 6.2), over the open setup read
     /// at `version`: the three fields written as the page holds them, a
     /// held one none. Stale where the row is not what the page read.
     pub async fn setup_placement(

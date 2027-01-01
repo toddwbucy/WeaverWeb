@@ -208,7 +208,7 @@ async fn rig_on(handover: Handover, silence: Duration, two_doors: bool) -> Optio
         .with_state(fresh.store.clone()),
         policy.clone(),
     );
-    // **The setup pages and New agent**, for the bar's tests.
+    // **The setup pages**, the Pair step among them, for the bar's tests.
     let setup = gate::guard(
         crate::surfaces::script_policy(crate::surfaces::setup::routes(
             crate::surfaces::setup::Seams {

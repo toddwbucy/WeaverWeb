@@ -1,6 +1,6 @@
 //! **The panes a box's report feeds** (Spec 6.2): the report on the Pair
 //! page, the directories page's directories as mounted with their
-//! judgments, and the placement page's devices, each served read, refused
+//! judgments, and the Workbench's Place step's devices, each served read, refused
 //! and waiting, with a box whose report each test sets through the `boxes`
 //! seam. A refused report is drawn by its arrival and cause, and never its
 //! text or the refusal's detail. A row kept under version 1's stage
@@ -12,17 +12,17 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
+use crate::admin_tests::{form, send_as};
 use crate::box_report::{STATE_DRIVE_FLOOR, gib};
 use crate::setup_models_tests::{rig_boxed, setup_of};
 use crate::setup_place_tests::{
-    Reported, VERSION_1, decoder_picked, laid_pairing_report, pairing_report, post, read,
+    Reported, VERSION_1, decoder_picked, laid_pairing_report, pairing_report, read,
 };
 use crate::setup_tests::{between, panes, walk};
 use crate::survey::Cause;
 
 const PAIRING_PANE: &str = "The box's report at the pairing stage";
 const DRIVES_PANE: &str = "The directories as mounted";
-const DEVICES_PANE: &str = "The devices";
 
 /// A refused report: a format the reader does not know, cause 4.
 /// A mebibyte, the margin case's shortfall.
@@ -37,9 +37,8 @@ fn edited(edit: impl FnOnce(&mut Value)) -> String {
     value.to_string()
 }
 
-/// The walk of the Pair page: its panes carry `1 Declare`, a page under
-/// New agent, the first page of stage 1 (the operator's ruling of
-/// 2026-11-25).
+/// The walk of the Pair page: its panes, on a page of `1 Declare` (the
+/// operator's ruling of 2026-11-25).
 fn pair_walk(page: &str) -> Vec<String> {
     crate::setup_tests::walk(page)
 }
@@ -329,46 +328,19 @@ async fn the_pair_page_draws_the_network_and_what_a_blank_appliance_lacks() {
     assert!(!directories.contains("<form"), "read only: {directories}");
 }
 
-/// **The Build page says the agent's account and its folder are laid at the
-/// pairing** (Spec 6.2, the operator's ruling of 2026-11-26), and the box
-/// lays the rest of the agent from the tuple once Confirm stands. It never
-/// says the box lays the whole agent after Confirm. The Pair page's paired
-/// line is pinned where a pairing draws it, in
-/// `enrollment_tests::a_pairing_issues_one_certificate_and_leaves_the_gate_not_enrolled`.
-///
-/// Perturbation: the old sentence put back, "The box lays the agent from
-/// the deployment tuple once Confirm stands." (measured 2026-11-26).
-#[tokio::test]
-async fn the_agent_step_says_the_account_is_laid_at_the_pairing() {
-    let reported = Arc::new(Reported::default());
-    let Some((rig, _fake, _, _cache)) = rig_boxed(false, reported.clone()).await else {
-        return;
-    };
-    let (ada, setup) = setup_of(&rig, "karl").await;
-    let build = read(&rig.app, &format!("/setup/{setup}/agent"), &ada).await;
-    assert!(
-        build.contains("<p class=\"lede\">The appliance's setup script lays the agent's account and its folder at the pairing. The box lays the rest of the agent from the deployment tuple once Confirm stands."),
-        "{build}"
-    );
-    assert!(
-        !build.contains("The box lays the agent from the deployment tuple"),
-        "{build}"
-    );
-}
-
-/// **The Agent step links the agent page where Confirm stands and the box
-/// is paired** (Spec 6.2, 6.3), and not before Confirm, and only for a
-/// person holding a role on the agent, as Confirm's grant gives the
+/// **The rail's Agent step opens the agent page where Confirm stands and
+/// the box is paired** (Spec 6.2, 6.3), and not before Confirm, and only
+/// for a person holding a role on the agent, as Confirm's grant gives the
 /// confirming admin; the setup here is confirmed by hand, so the grant is
-/// written by hand too. **The agent page it links is the data cycle**
-/// (Spec 6.5, act (e), R0), in the pane and on the setup's rail, and
-/// neither links the loop's address.
+/// written by hand too. Otherwise it leads to the Workbench. **The agent
+/// page it opens is the data cycle** (Spec 6.5, act (e), R0), never the
+/// loop's address.
 ///
 /// Perturbation (measured 2026-12-24): open the Agent tab on the loop's
-/// address again (`setup::AGENT_TAIL` as `loop`), and the pane links no
+/// address again (`setup::AGENT_TAIL` as `loop`), and the rail links no
 /// data cycle.
 #[tokio::test]
-async fn the_agent_step_links_the_agent_page_once_confirmed() {
+async fn the_rails_agent_step_opens_the_agent_page_once_confirmed() {
     let reported = Arc::new(Reported::default());
     let Some((rig, _fake, _, _cache)) = rig_boxed(false, reported.clone()).await else {
         return;
@@ -379,17 +351,22 @@ async fn the_agent_step_links_the_agent_page_once_confirmed() {
         .fetch_one(&rig.store().pool)
         .await
         .unwrap();
-    let link = format!("<a href=\"/agents/{agent}/cycle\">its agent page</a>");
-    let open = read(&rig.app, &format!("/setup/{setup}/agent"), &ada).await;
-    assert!(!open.contains(&link), "not before Confirm: {open}");
+    let uri = format!("/setup/{setup}/adapter");
+    let link = format!("<a class=\"step\" href=\"/agents/{agent}/cycle\">Agent</a>");
+    let bench = format!("<a class=\"step\" href=\"/workbench/make/{setup}\">Agent</a>");
+    let open = read(&rig.app, &uri, &ada).await;
+    assert!(
+        open.contains(&bench) && !open.contains(&link),
+        "not before Confirm: {open}"
+    );
     sqlx::query("UPDATE agent_setup SET state = 'confirmed' WHERE setup_id = $1")
         .bind(&setup)
         .execute(&rig.store().pool)
         .await
         .unwrap();
-    let confirmed = read(&rig.app, &format!("/setup/{setup}/agent"), &ada).await;
+    let confirmed = read(&rig.app, &uri, &ada).await;
     assert!(
-        !confirmed.contains(&link),
+        confirmed.contains(&bench) && !confirmed.contains(&link),
         "not without a role: {confirmed}"
     );
     let person: String = sqlx::query_scalar("SELECT person_id FROM person WHERE name = 'ada'")
@@ -399,18 +376,14 @@ async fn the_agent_step_links_the_agent_page_once_confirmed() {
     let granted =
         crate::host::grant_add(rig.store(), &person, "operator", Some(&agent), None).await;
     assert!(granted.ok, "{}", granted.value);
-    let granted = read(&rig.app, &format!("/setup/{setup}/agent"), &ada).await;
+    let granted = read(&rig.app, &uri, &ada).await;
     assert!(
         granted.contains(&link),
-        "the pane links the data cycle: {granted}"
-    );
-    assert!(
-        granted.contains(&format!("href=\"/agents/{agent}/cycle\">Agent</a>")),
         "the rail's Agent step opens the data cycle: {granted}"
     );
     assert!(
         !granted.contains(&format!("href=\"/agents/{agent}/loop\"")),
-        "neither links the loop's address: {granted}"
+        "it never links the loop's address: {granted}"
     );
 }
 
@@ -432,9 +405,11 @@ async fn a_value_a_report_chose_is_drawn_escaped() {
         v["machine"]["product"] = json!(script);
         v["cards"][0]["name"] = json!(script);
     }));
+    // The Place step is reached once a model is picked.
+    decoder_picked(&rig, &ada, &setup, "1").await;
     for uri in [
         format!("/pair/{setup}"),
-        format!("/setup/{setup}/placement"),
+        format!("/workbench/make/{setup}?step=place"),
     ] {
         let page = read(&rig.app, &uri, &ada).await;
         assert!(
@@ -464,7 +439,7 @@ async fn a_value_a_report_chose_is_drawn_escaped() {
 /// quota. One not mounted holds Confirm, naming it; a state directory one
 /// byte under 9 GiB of filesystem holds Confirm by its exact size, and one
 /// at the figure stands; a models directory whose free space is under the
-/// picks' need is a warning, not a hold, on this page and the models page,
+/// picks' need is a warning, not a hold, on this page and the Adapter page,
 /// and one with room says so. A models directory whose filesystem is short
 /// of the 10 GB margin and holds the need draws no warning, and neither
 /// page names the margin (the operator's ruling of 2026-11-24: "No page
@@ -507,7 +482,7 @@ async fn the_pair_page_draws_the_directories_as_mounted_with_their_judgments() {
         r#"<span class="status fail">refused</span>"#
     );
     assert!(refused.contains("Refused for cause 4: "), "{refused}");
-    assert!(refused.contains("Confirm holds"), "{refused}");
+    assert!(refused.contains("The build holds"), "{refused}");
     assert!(!page.contains("weaver-survey/9"), "{page}");
     assert!(walk(&page).is_empty(), "{:?}", walk(&page));
 
@@ -546,7 +521,7 @@ async fn the_pair_page_draws_the_directories_as_mounted_with_their_judgments() {
     let unmounted = pane(&page, DRIVES_PANE);
     assert!(
         unmounted.contains(
-            r#"<span class="status fail">not mounted</span> Confirm holds until the box mounts it."#
+            r#"<span class="status fail">not mounted</span> The build holds until the box mounts it."#
         ),
         "{unmounted}"
     );
@@ -571,7 +546,7 @@ async fn the_pair_page_draws_the_directories_as_mounted_with_their_judgments() {
     }
 
     decoder_picked(&rig, &ada, &setup, "1").await;
-    let models_page = format!("/setup/{setup}/models");
+    let models_page = format!("/setup/{setup}/adapter");
     let need = need_shown(&read(&rig.app, &models_page, &ada).await);
     let margin = 10 * 1024 * 1024 * 1024u64;
     // The need in bytes, as the pages count it: the pick's one part here.
@@ -640,7 +615,7 @@ async fn the_pair_page_draws_the_directories_as_mounted_with_their_judgments() {
         "{need_pane}"
     );
 
-    // **Where the report does not read, the models page says which**: a
+    // **Where the report does not read, the Adapter page says which**: a
     // refused report by its cause, and no report though a `drives` row
     // stands.
     *reported.pairing.lock().unwrap() = Some(REFUSED.to_owned());
@@ -662,72 +637,67 @@ async fn the_pair_page_draws_the_directories_as_mounted_with_their_judgments() {
     );
 }
 
-/// The need as the models page's need pane states it.
+/// The need as the Adapter page's need pane states it.
 fn need_shown(page: &str) -> String {
     let need = pane(page, "The models directory's need");
     let body = between(need, "<p>", ":").expect("the need is stated");
     body.to_owned()
 }
 
-/// **The placement page names a kept device a later report lacks** (Spec
-/// 6.2), and its devices pane carries its report's status: waiting, refused
-/// by its cause, and read. With cards 0 and 1 kept and a second run's
-/// report carrying card 0 alone, card 1 is named, status fail, and Confirm
+/// **The Place step names a kept device a later report lacks** (Spec
+/// 6.2), and says what its report brings: none where no report has arrived,
+/// its cause where the report is refused, and the cards where it reads.
+/// With cards 0 and 1 kept and a second run's
+/// report carrying card 0 alone, card 1 is named, and Confirm
 /// refuses it; a row kept under `drives` with two cards masks nothing.
 #[tokio::test]
-async fn the_placement_page_names_a_kept_device_a_later_report_lacks() {
+async fn the_place_step_names_a_kept_device_a_later_report_lacks() {
     let reported = Arc::new(Reported::default());
     let Some((rig, _fake, _, _cache)) = rig_boxed(false, reported.clone()).await else {
         return;
     };
     let (ada, setup) = setup_of(&rig, "karl").await;
-    let uri = format!("/setup/{setup}/placement");
+    decoder_picked(&rig, &ada, &setup, "1").await;
+    let uri = format!("/workbench/make/{setup}?step=place");
+    let save = format!("/workbench/make/{setup}/place");
+    let confirm_uri = format!("/test/setup/{setup}/confirm");
+    const DEVICE: &str = r#"name="device""#;
 
     let page = read(&rig.app, &uri, &ada).await;
-    let waiting = pane(&page, DEVICES_PANE);
-    assert_eq!(
-        status(waiting),
-        r#"<span class="status blocked">Blocked</span>"#
+    assert!(
+        page.contains("<p>The appliance has not reported its cards yet.</p>"),
+        "{page}"
     );
-    assert!(walk(&page).is_empty(), "{:?}", walk(&page));
+    assert!(!page.contains(DEVICE), "{page}");
 
     *reported.pairing.lock().unwrap() = Some(REFUSED.to_owned());
     let page = read(&rig.app, &uri, &ada).await;
-    let refused = pane(&page, DEVICES_PANE);
-    assert_eq!(
-        status(refused),
-        r#"<span class="status fail">refused</span>"#
-    );
     assert!(
-        refused.contains("The report is refused for cause 4: ")
-            && refused.contains(", so no card is offered."),
-        "{refused}"
+        page.contains("The report is refused for cause 4: ")
+            && page.contains(", so no card is offered."),
+        "{page}"
     );
-    assert!(!refused.contains("name=\"device\""), "{refused}");
-    assert!(walk(&page).is_empty(), "{:?}", walk(&page));
+    assert!(!page.contains(DEVICE), "{page}");
 
     *reported.pairing.lock().unwrap() = Some(pairing_report());
     let page = read(&rig.app, &uri, &ada).await;
-    let from_report = pane(&page, DEVICES_PANE);
-    assert_eq!(
-        status(from_report),
-        r#"<span class="status ok">read</span>"#
-    );
     assert!(
-        from_report.contains(r#"<span class="source">the report</span>"#),
-        "{from_report}"
+        page.contains(r#"name="device" value="0""#) && page.contains(r#"name="device" value="1""#),
+        "{page}"
     );
-    let (status_code, body, _) = post(
-        &rig,
-        &ada,
-        &setup,
-        "placement",
-        &[
-            ("version", "1"),
+    let version = rig.store().setup(&setup).await.unwrap().unwrap().version;
+    let (status_code, _, body) = send_as(
+        &rig.app,
+        "POST",
+        &save,
+        Some(form(&[
+            ("version", &version.to_string()),
+            ("context_length", "4096"),
             ("turn_context", "continuous"),
             ("device", "0"),
             ("device", "1"),
-        ],
+        ])),
+        &ada,
     )
     .await;
     assert_eq!(status_code, StatusCode::SEE_OTHER, "{body}");
@@ -738,22 +708,25 @@ async fn the_placement_page_names_a_kept_device_a_later_report_lacks() {
     }));
     *reported.drives.lock().unwrap() = Some(VERSION_1.to_owned());
     let page = read(&rig.app, &uri, &ada).await;
-    let lacking = pane(&page, DEVICES_PANE);
     assert!(
-        lacking.contains(r#"<span class="source">the report</span>"#),
-        "{lacking}"
+        page.contains(r#"<span class="status fail">lacking</span> Card 1 was kept, and the appliance no longer reports it."#),
+        "{page}"
     );
     assert!(
-        lacking.contains(r#"<span class="status fail">lacking</span> Card 1 is kept, and the report lacks it: Confirm refuses the placement until it is saved on the reported cards."#),
-        "{lacking}"
+        page.contains(r#"name="device" value="0" checked>"#),
+        "{page}"
     );
-    assert!(
-        lacking.contains(r#"name="device" value="0" checked>"#),
-        "{lacking}"
-    );
-    assert!(!lacking.contains(r#"value="1""#), "{lacking}");
-    assert!(walk(&page).is_empty(), "{:?}", walk(&page));
-    let confirm = read(&rig.app, &format!("/setup/{setup}/confirm"), &ada).await;
+    assert!(!page.contains(r#"name="device" value="1""#), "{page}");
+    let version = rig.store().setup(&setup).await.unwrap().unwrap().version;
+    let (status_code, _, confirm) = send_as(
+        &rig.app,
+        "POST",
+        &confirm_uri,
+        Some(form(&[("version", &version.to_string())])),
+        &ada,
+    )
+    .await;
+    assert_eq!(status_code, StatusCode::CONFLICT, "{confirm}");
     assert!(
         confirm.contains("card 1 is not among the survey's cards"),
         "{confirm}"
@@ -761,34 +734,43 @@ async fn the_placement_page_names_a_kept_device_a_later_report_lacks() {
 
     // **A placement saved while the latest report does not read keeps the
     // devices stored before it**: a refused report arrives, no card is
-    // offered, the pane says the kept devices stand, and a save of the turn
-    // context leaves them. Confirm's devices line names the report's
+    // offered, the step says the kept devices stand, and a save of the turn
+    // context leaves them. Confirm's refusal names the report's
     // state.
     *reported.pairing.lock().unwrap() = Some(REFUSED.to_owned());
     let page = read(&rig.app, &uri, &ada).await;
-    let none_offered = pane(&page, DEVICES_PANE);
-    assert!(!none_offered.contains("name=\"device\""), "{none_offered}");
+    assert!(!page.contains(DEVICE), "{page}");
     assert!(
-        none_offered.contains("The kept devices, cards 0, 1, stand as stored, and a save here leaves them; Confirm checks them once a report reads."),
-        "{none_offered}"
+        page.contains("The kept devices, cards 0, 1, stand as stored, and a save here leaves them; the build checks them once a report reads."),
+        "{page}"
     );
     let version = rig.store().setup(&setup).await.unwrap().unwrap().version;
-    let (status_code, body, _) = post(
-        &rig,
-        &ada,
-        &setup,
-        "placement",
-        &[
+    let (status_code, _, body) = send_as(
+        &rig.app,
+        "POST",
+        &save,
+        Some(form(&[
             ("version", &version.to_string()),
+            ("context_length", "4096"),
             ("turn_context", "independent"),
-        ],
+        ])),
+        &ada,
     )
     .await;
     assert_eq!(status_code, StatusCode::SEE_OTHER, "{body}");
     let kept = rig.store().setup(&setup).await.unwrap().unwrap();
     assert_eq!(kept.turn_context.as_deref(), Some("independent"));
     assert_eq!(kept.devices, Some(vec![0, 1]), "the kept devices stand");
-    let confirm = read(&rig.app, &format!("/setup/{setup}/confirm"), &ada).await;
+    let (status_code, _, confirm) = send_as(
+        &rig.app,
+        "POST",
+        &confirm_uri,
+        Some(form(&[("version", &kept.version.to_string())])),
+        &ada,
+    )
+    .await;
+    assert_eq!(status_code, StatusCode::CONFLICT, "{confirm}");
+    let confirm = confirm.replace("&#39;", "'");
     assert!(
         confirm.contains("the report is refused for cause 4"),
         "{confirm}"

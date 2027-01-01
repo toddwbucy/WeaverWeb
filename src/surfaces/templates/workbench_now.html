@@ -14,6 +14,9 @@
       <form method="post" action="/agents/{{ agent }}/verb" hx-post="/workbench/make/{{ setup_id }}/unload" hx-target="#load-unloaded" hx-swap="innerHTML" hx-disabled-elt="find button"><input type="hidden" name="verb" value="unload"><button type="submit">Unload</button></form>
       <div id="load-unloaded" aria-live="polite"></div>
       {%- endif %}
+      {%- if let Some(form) = part.grants %}
+      {{ form|safe }}
+      {%- endif %}
       {%- if let Some(bar) = part.progress %}
       <progress max="{{ bar.max }}" value="{{ bar.value }}" aria-label="{{ part.name }}"></progress>
       <small>{{ bar.done }} of {{ bar.size }}, {{ bar.percent }}%</small>

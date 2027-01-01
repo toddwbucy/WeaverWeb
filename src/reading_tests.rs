@@ -137,7 +137,7 @@ async fn the_page_shows_the_rows_facts_and_the_persons_roles() {
 
 /// **An agent named before the appliance's rule still opens** (Spec 6.2):
 /// a row whose name holds a dash or a capital, which the register's own
-/// grammar takes and New agent refuses, is listed and its page drawn. No
+/// grammar takes and the Pair step refuses, is listed and its page drawn. No
 /// stored name is judged again. **The Register page still takes such a
 /// name** and says the appliance's rule beside its field (the Planner's
 /// note of 2026-12-27).
@@ -146,7 +146,7 @@ async fn the_page_shows_the_rows_facts_and_the_persons_roles() {
 /// agent's rule in the page, and the agent answers as an unknown one; drop
 /// the rule from the Register page, and it is missing.
 #[tokio::test]
-async fn an_agent_whose_name_new_agent_refuses_still_opens() {
+async fn an_agent_whose_name_a_pairing_refuses_still_opens() {
     let Some((rig, admin_session, _, _, bea, session)) = granted().await else {
         return;
     };

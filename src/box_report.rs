@@ -1,5 +1,5 @@
 //! **What the box reports to the setup pages** (Spec 6.2): the cards the
-//! placement page offers as the devices, and the box's members of the
+//! Place step offers as the devices, and the box's members of the
 //! deployment tuple, which Confirm reads. Both come from the report the
 //! setup keeps (`agent_setup_report`, the `pairing` stage's latest,
 //! verbatim), read by the survey's reader (`crate::survey`, Spec 8.3).
@@ -38,7 +38,7 @@ pub const STATE_DRIVE_FLOOR: u64 = 9 * GIB;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
-/// A card the placement page offers: its ordinal in PCI bus order, the
+/// A card the Place step offers: its ordinal in PCI bus order, the
 /// order the agent numbers its devices in, and its model as the report
 /// names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -210,7 +210,7 @@ impl Reports {
         reports
     }
 
-    /// **The cards the placement page offers and Confirm checks**: the
+    /// **The cards the Place step offers and Confirm checks**: the
     /// report's, and none where it does not read, so the devices and the
     /// box's members stand on one report.
     pub fn cards(&self) -> Option<Vec<Card>> {

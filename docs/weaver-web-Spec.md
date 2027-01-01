@@ -53,7 +53,7 @@ src/
   bin/          weaver-web, the server, weaver-claude and weaver-wire-test
                 (section 8.4), and weaver-web-stage (section 8.1)
   alerting.rs   the alerts' worker and the operations log of section 2.14
-  box_report.rs what the box reports to the setup pages (section 6.2)
+  box_report.rs what the box reports to the declaration (section 6.2)
   config.rs     each process's configuration
   cycle.rs      the data cycle's reading of the trace (section 6.5)
   deadline.rs   no bounded store write is polled past its deadline (section 7.2)
@@ -761,7 +761,7 @@ engineer keeps what they are composing, and the two agree only where the
 operator has placed one.
 
 **The setup and the deployment tuple stand beside the lineage, not in it** (section
-6.2). The setup pages keep a mutable setup row until Confirm, then one immutable
+6.2). The declaration's steps keep a mutable setup row until Confirm, then one immutable
 deployment tuple naming each model's repository, commit and each file's path, digest and
 size, the base's identity, the context length, the turn context, the devices and the
 box's members, each with its source, which is every member the box is laid from. Neither
@@ -1101,7 +1101,7 @@ sign in. **The bar stands in two rows** (the operator's words of
 four tabs, in this order:
 
 - **Agents**, the agents' work, and two sub-tabs: **Agents**, the Agents
-  list below, which every page the list opens marks, New agent and its Pair
+  list below, which every page the list opens marks, the Pair
   pages, the declaration's pages and the agent's page; and **Workbench**
   (section 6.6), for an admin.
 - **Analysis** (the operator's approval of 2026-12-30), what was said and how it
@@ -1171,9 +1171,9 @@ the box before the page leaves. A browser without the cookie gets a page with ne
 so every page opens with build status hidden.
 
 **A page names its stage once** (the operator's design of 2026-11-29, grammar item 1).
-The mark stands at the head of the rail on a setup page and in the agent page's step
+The mark stands at the head of the rail on the Adapter page and in the agent page's step
 bar, which names each of the eight stages once. On a page with no rail it stands once
-above the title: New agent and the Pair page (1 Declare), the register's pages and the
+above the title: the Pair page (1 Declare), the register's pages and the
 handover (2 Provision), and an answer's page (3 Run). No pane's header and no tab
 carries a stage mark. **What a version does not offer is gathered in one quiet "Not in
 this version" note** below the page's panes, on the page that would offer it (grammar
@@ -1202,7 +1202,7 @@ retired and registered again reads apart (the review of the stack on
 register folds its retired rows the same way, and a grant that still stands on
 one stays listed there, for an admin to revoke. An admin's row opens the
 agent's declaration: a waiting setup's Pair page,
-and once paired its Models page, confirmed or not; an agent no setup
+and once paired the Workbench at its setup, confirmed or not (section 6.6); an agent no setup
 names opens its own page where the admin holds a grant on it, and its row
 on the register where not. **The state word**, in this order: `retired`,
 no plane's credential live; `in transition`; `loaded`, any load state but
@@ -1213,7 +1213,8 @@ whose agent named no state yet; `registered`. **While admin-con
 is not connected a state is only the last word**, and is said so: `loaded
 when last heard`, `not loaded when last heard`, `in transition when last
 heard` (the operator's approval of 2026-12-30). A row that is "not connected"
-says when it was last heard, the end of the later of its connections. **A load state or a transition is said only
+says when it was last heard, the end of the later of its connections. **A load state or a transition
+is said only
 under a grant**, as the register page shows no agent's state (section
 2.13): without one, the word comes from the register and the setup alone.
 An agent's open alerts stand beside its word as a fail status under a grant,
@@ -2917,13 +2918,12 @@ it decides are stated here and in section 2.8, and the reasons are there.
   under the live map's lock as it pulls, and the outcome is `ok`, or
   `failed` with 409 where an ask arrived between. The answer is a 303 to
   the page the form came from, one of the agent's own page, its run and
-  its Prepare state page, or a setup's Confirm page, and the agent's page
+  its Prepare state page, or a setup's Build step, and the agent's page
   for any other value. The form stands beside every reason a page gives
   that names the connection's ceiling, for a person whose grants carry the
   line the reason names: the Seed pane's, the prompt box's,
-  the agent page's Verbs pane where a verb is above the ceiling, and the
-  setup's Check the model pane, which says "The connection's ceiling
-  lacks check-model." where the live ceiling lacks it.
+  the agent page's Verbs pane where a verb is above the ceiling, and the Workbench's Build step,
+  under "The appliance makes the agent" (section 6.6).
 - **The audit record, append-only**: every record names its principal, the
   person, the program with its owner, the server or the host, how that principal was authenticated (a
   session, an enrollment token or a passkey assertion for a person, the last
@@ -3864,12 +3864,13 @@ Planner's reading of 2026-11-29), in the pick's transaction, and the puller is t
 before it is woken for the new pull; an adapter's drop leaves its pull as
 it stands (section 6.2). The pages draw a part marked to be fetched as its download with
 its bar, never as found. A pull running when the server stops resumes at the next start,
-and the queued ones are checked and wait their turn. An idle puller reads the store again at least every 15 s, so a pull whose
+and the queued ones are checked and wait their turn. An idle puller reads the store again at least
+every 15 s, so a pull whose
 ask's answer was lost, and which landed after the ask had returned, still runs. The
 Hugging Face page's section on the cache shows its free
 space and the latest twenty pulls with their record and progress, a queued or running
-pull with its cancel, re-fetched every 15 s through the session's background read. The models page
-that asks a pull is a later act's.
+pull with its cancel, re-fetched every 15 s through the session's background read. The Model step
+and the Adapter page ask a pull (sections 6.6 and 6.2).
 
 **The cache is the directory `model_cache` names**, `/var/lib/weaver/models` where the
 config names none (the operator's ruling of 2026-12-22, section 8.5): beside Weaver Web's
@@ -6265,53 +6266,59 @@ to: web-uncertified-diagnostic-record-is-not-drawn
 
 ### 6.1 The declaration's document
 
-**Declare is the setup pages and the Agent step, each agent's opened from the Agents list (section 2.8)**, on the operator's
+**Declare is the Workbench's steps from Pair to Build, with the Adapter page and a setup's Pair page
+beside them** (sections 6.2 and 6.6), each agent's opened from the Agents list (section 2.8), on the
+operator's
 rulings of 2026-11-16 (setup pages) and their addendum, which replace the two screens of
 the rulings of 2026-11-11 as the stage's path (`weaver-web-PRD` section 3.0), and on the
 operator's rulings of 2026-11-23: "Pairing is its own page" and "the agent is named at
 pairing". **The declaration starts at Models** since the operator's second walk of
 2026-12-03, the directories being the Pair page's report (section 6.2). **Pairing comes
-before the declaration, on New agent, the first page of stage 1** (section 6.2): it asks the agent's
-name, says what to do at the appliance, shows the box waiting and takes the short
-one-time code the box shows once the operator has compared the fingerprint, with a
-checkbox saying whether the box is a virtual machine or a host and a warning where the
-address is localhost and the checkbox says virtual machine (section 8.2). The Agents
+before the declaration, the first page of stage 1**, on the Workbench's Pair step since 2026-12-31
+(section 6.6): it says what to do at the appliance, shows the box waiting, asks the agent's name and
+takes the short
+one-time code the box shows once the operator has compared the fingerprint (section 8.2). A setup's
+Pair page carries a
+checkbox saying whether the box is a virtual machine or a host, with a warning where the
+address is localhost and the checkbox says virtual machine. The Agents
 list opens each paired agent's declaration. Once the box is paired, the Pair page shows
 the report and, at its end, the two directories as the box reports them mounted, read
 only, the operator having laid the disks before pairing (section 6.2); an agent on a
 host, whose models directory would be the console's `model_cache`, is not in this
-version. The setup pages follow in this order. The models page takes the models from Hugging Face and states
-the models directory's need (section 8.3). The placement page places each model on a
-device with its context length, and the confirm page shows the deployment tuple in full,
-which Confirm closes. The Agent step (the build page until act 2a of 2026-12-15, section
-6.3) links the agent page and names the prompt tuple panel as held. **Section 6.2 states the pages as built**,
+version. The declaration's steps follow in this order. The Model step takes the models from Hugging
+Face, and the Adapter page an adapter, with
+the models directory's need (section 8.3). The Place step places the model on a
+device with its context length, and the Build step's one press runs Confirm, which writes the
+deployment tuple, and the model's check. **Section 6.2 states what stands**,
 each part live or held, and what a held part waits on.
 
 **The declaration screen retired on 2026-11-28** (the Planner's brief of the workflow
 round, part 5). It was the first of the two screens of the rulings of 2026-11-11, built
-on 2026-11-16 and reached at the end from the build page's stub (the setup's Agent step
-since 2026-12-15); its routes, its pages
+on 2026-11-16 and reached at the end from the build page's stub (the setup's Agent step, a page from
+2026-12-15 to 2026-12-31); its routes, its pages
 and every link to it went that day. **The rows it saved stay**, untouched (section 2.4),
 and the agent page's Declare pane reads them, read only (section 2.13). No surface
 writes a row now. **This section keeps the document those rows hold**: its grammar, what
 it refuses and warns of, what each field waits on, and the agent's file derived from it,
 all kept in `src/declaration/`. Where a passage below names the screen or its form, it
-states the document's rule as the screen applied it until it retired. **What the setup
-pages take in place of the document's fields** (section 6.2):
+states the document's rule as the screen applied it until it retired. **What the declaration's steps
+take in place of the document's fields** (section 6.2):
 
-- The model's source. The models page takes a Hugging Face repository and a pick from
+- The model's source. The Model step and the Adapter page take a Hugging Face repository and a pick
+  from
   its files, pinned by commit with every file's SHA-256 and size (section 2.15), where
   the document holds an artifact as text in the agent's grammar. Which of the two a
   loadable declaration reads is section 10's.
-- The placement. The placement page places each model on a device, placement on the CPU
-  drawn and unbuilt, where the document holds each box's GPU requirement as a card, a
+- The placement. The Place step places the model on a device, placement on the CPU unbuilt, where
+  the document holds each box's GPU requirement as a card, a
   class or a pair.
-- Two tunable values. The placement page chooses the context length against the model's
+- Two tunable values. The Place step chooses the context length against the model's
   maximum, read from the file's header, and the six sampling values live in the prompt
   tuple, where the document requires all eight.
-- The roster offered. The models page offers one decoder and at most one adapter on it,
+- The roster offered. The Model step and the Adapter page offer one decoder and at most one adapter
+  on it,
   and extra models, adapter roles beyond the one decoder adapter and a classifier-only
-  agent are drawn and marked unbuilt.
+  agent are unbuilt.
 
 **The store stays open.** The state mount is required for every agent (section 8.3), and
 whether the store `none` the document admits stays is not ruled (section 10).
@@ -6330,7 +6337,7 @@ component for it.
 **The trace's destination is a field set when the agent is created**, on the operator's
 ruling of 2026-11-15, which amends the rulings of 2026-11-11 for the destination alone
 (`weaver-web-PRD` section 10.6). The field is not built, and no ruling places it among
-the setup pages (section 10).
+the declaration's steps (section 10).
 
 **The document**, the body section 2.4 stores, in this grammar and no
 other: a JSON object whose every member is listed here, an unknown member
@@ -6718,37 +6725,42 @@ installed, validated or seeded.
 
 ### 6.2 The setup pages
 
-**Declare's path is New agent, the setup pages and the Agent step**, opened from the
-Agents list (section 2.8),
+**Declare's path is the Workbench's steps from Pair to Build** (section 6.6), with the Adapter page
+and a setup's Pair page beside them,
 on the operator's rulings of 2026-11-16 (setup pages) and items 1 to 20 of their
-addendum, and on the operator's rulings of 2026-11-23. The decisions this section takes
+addendum, and on the operator's rulings of 2026-11-23. **The older way to build an agent left the
+site on the operator's ruling of 2026-12-31**: the Workbench is the one way, and the pages New
+agent, Models, Placement, Confirm and Agent are gone, their addresses leading to the Workbench (the
+routes below). This section keeps the rules those pages held, which the Workbench runs, and states
+the two pages that stand. The decisions this section takes
 are this document's election of 2026-11-16, revised the same day after the appliance
-flow was walked by hand. The pages light what exists and draw the rest held. Live: New
-agent, the Pair page's checkbox, link address and port, its waiting boxes, fingerprint
-and code where the console's build serves the enrollment (section 8.2), the survey's
-report, the directories as the box mounted them, the models page and its
-need for the models directory, the placement page's context length, turn context and
-devices, and the box's members of the deployment tuple. The survey's report, the
+flow was walked by hand. Live: the Pair step; a setup's Pair page, with its checkbox, link address
+and port, its waiting boxes, fingerprint
+and code where the console's build serves the enrollment (section 8.2), the survey's report and the
+directories as the box mounted them; the Model step and the Adapter page, with the models
+directory's need; the Place step's cards, context length and turn context; and the box's members of
+the deployment tuple, which the Build step's Confirm reads. The survey's report, the
 directories as mounted, the devices and the box's members come from the box's reports
 (section 8.3). Held: the placement's planned fit, waiting on WeaverAgent's terms.
 **Weaver Web lists and formats no disk, and no page waits on the appliance's setup
 script**, which the operator runs at the appliance (the operator's rulings of
-2026-11-23). **So the pages reach a confirmed tuple only from a box that has paired and
+2026-11-23). **So a declaration reaches a confirmed tuple only from a box that has paired and
 reported**, and the rulings' first test (download fresh, set up a virtual machine
 through the pages, confirm the tuple) waits on the appliance's setup script, which
 another act builds against the box commands as they stand (the Planner's ruling of
 2026-11-24 on the plan).
 
-**Pairing is New agent's, the first page of stage 1, and the declaration starts at
-Models**, on the operator's rulings of 2026-11-23, in their words: "Pairing is its own page"; "the agent
+**Pairing is the first page of stage 1, and the declaration starts at
+Models**, on the operator's rulings of 2026-11-23, in their words: "Pairing is its own page"; "the
+agent
 is named at pairing. The agent must be identified at every level where it interacts.";
 and "The operator lays the disks
 before pairing, with our help: a models disk at least 10 GB larger than the model, and a
 state disk, mounted at our default paths unless they choose others." And on the ruling
-of 2026-11-25: "A. Eight stages stay. New agent is the first page of stage 1." New agent
-is linked from the Workbench's Pair step (section 6.6), its one stage mark above its title and none
-on a pane (the
-operator's design of 2026-11-29, section 2.8), and its page no setup rail. The agent is named there, so the setup row a pairing links is made
+of 2026-11-25: "A. Eight stages stay. New agent is the first page of stage 1." Since 2026-12-31 that
+first page
+is the Workbench's Pair step (section 6.6). The agent is named there, so the setup row a pairing
+links is made
 when the agent is named, and no migration moves: the row stays the pairing's record (the
 Planner's ruling of 2026-11-24 on the plan). One box carries one setup, and the
 replace-box write of section 8.2 stays as it is, since "One agent per VM is the
@@ -6774,7 +6786,9 @@ appliance's version", "Yes."; on the fingerprint in four rows of four groups, "Y
 the Pair page's checkbox, "A. The checkbox starts checked."; and "'Create new agent'
 opens a requirements page first. It covers VMs only at this stage. No host install is
 offered. One note: GB10 Spark-class devices are hardware we want to deploy to and do not
-have yet." The Planner read "The next page carries it into the declaration" as a
+have yet." Since 2026-12-31 the page that asks for a new agent is the Workbench's Pair step, which
+states no requirements, disk sizes or note, and the page Confirm's ruling named is gone. The Planner
+read "The next page carries it into the declaration" as a
 directories page keeping the directories as mounted; the second walk of 2026-12-03 put
 them back on the Pair page, after the report.
 
@@ -6788,197 +6802,183 @@ code." and "The operator pastes the code into Weaver Web, picks the appliance, n
 agent, and finalizes the pairing."; and the network's premise, a trusted network, "the
 same place you would deploy a hypervisor". The script runs at the appliance's console
 since the Planner's brief of 2026-11-28, the appliance shipping with SSH off (section
-8.2). **New agent is built to the brief of
-2026-11-25** (`docs/project/brief-2026-11-25-the-first-tab-and-the-first-page.md`),
-whose nine points the Planner accepted: no setup stands before a code matches, the
-first page offers no replacement (acting on the operator's lean of 2026-11-24, not on a
+8.2). **The Pair step keeps what the brief of
+2026-11-25** (`docs/project/brief-2026-11-25-the-first-tab-and-the-first-page.md`) **settled for
+that first page**,
+whose nine points the Planner accepted: no setup stands before a code matches, no replacement is
+offered there (acting on the operator's lean of 2026-11-24, not on a
 ruling), its setup is a virtual machine, the outcomes and the names in the brief's
-words, a plain link to refresh the list, appliance and never box in what the operator
-reads, and neither the starting user nor the first password named until the operator
-rules. **A setup begun before New agent named agents in one form**, by a name alone,
+words, appliance and never box in what the operator
+reads, and no first password named. **A setup begun before 2026-11-25 named agents in one form**, by
+a name alone,
 keeps its Pair page as built, the code's field and the replacement among it; no page
-makes one now and New agent does not list one, and nothing is deployed, so no data
+makes one now, the Pair step lists it with a link to that page, and nothing is deployed, so no data
 moves.
 
-**The pages are an admin's**, the server-wide admin grant: a setup comes before the register row its pairing writes, so no agent row
+**The pages are an admin's**, the server-wide admin grant: a setup comes before the register row its
+pairing writes, so no agent row
 exists for a per-agent role. The agent's own pages answer a grant on the agent alone
 (section 2.13), so **Confirm grants the person who confirmed `operator` on the paired
-agent** (below), and the Agent step's link to the agent page opens for them. Every route stands under section 2.13's session gate and
+agent** (below), and the rail's Agent opens the agent's data cycle to them. Every route stands under
+section 2.13's session gate and
 `Origin` check, a session whose person holds no live admin grant is refused at every
 route, and every write is an admin write in section 2.13's one order, audited with the
 admin as principal by `session`. Reads are not audited.
 
 **The routes:**
 
-- `GET /pair`, New agent: what an agent needs, the steps at the appliance with Weaver
-  Web's management address, Weaver Web's fingerprint, the appliances awaiting final
-  initialization, and the one form, with no click before them. No other page names an
-  agent.
-- `POST /pair`: the agent named and the chosen appliance's code entered (section 8.2),
-  where the console's build serves the enrollment, landing on the agent's Pair page once
-  paired
-- `GET /pair/{su}`, the Pair page: once the box is paired, the pairing stage's report
-  and the directories as mounted, read only, and the way on to the declaration; for a
-  setup begun the old way and not
-  yet paired, its pairing as built: what to do at the appliance, Weaver Web's address,
-  the checkbox and the waiting box
-- `POST /pair/{su}`: the checkbox
+- `GET /pair`, `POST /pair`: 303 to `/workbench/make`, whose Pair step names the agent and takes the
+  appliance's code (sections 6.6 and 8.2)
+- `GET /pair/{su}`: the Pair page of a setup
+- `POST /pair/{su}`: its checkbox
 - `POST /pair/{su}/code`: a code's entry for a setup begun the old way (section 8.2),
   where the console's build serves the enrollment
-- `GET /setup`: leads to the Agents list (section 2.8), which opens each agent's
-  declaration
-- `GET /setup/{su}/{page}`, where `{page}` is `models`, `adapter`, `placement`,
-  `confirm` or `agent`
-- `GET /setup/{su}/prepare` and `GET /setup/{su}/build`, the two steps Agent replaced:
-  303 to `/setup/{su}/agent`, reading nothing, a setup identity of another shape refused
-  400 (section 6.3)
-- `GET /setup/{su}/directories`: leads to the Pair page (303), reading nothing
-- `POST /setup/{su}/models`: a pick, an adapter's carrying its scale
+- `GET /setup`: leads to the Agents list (section 2.8)
+- `GET /setup/{su}/adapter`: the Adapter page
+- `GET /setup/{su}/models`: leads to `/workbench/make/{su}?step=model`
+- `POST /setup/{su}/models`: an adapter's pick, carrying its scale, from the Adapter page; a
+  decoder's pick posted here writes nothing and leads to the Model step
 - `POST /setup/{su}/models/drop`: the adapter's pick dropped
-- `GET /setup/{su}/models/header`: one choice's header, a fragment, with the pick's form
-  for the role of the page that asked (`role`, `decoder` or `adapter`)
+- `GET /setup/{su}/models/header`: one choice's header, a fragment, with the adapter's pick form
 - `GET /setup/{su}/models/pull`: the setup's downloads, each file's progress and the
-  progress in all, and the base's identity, a fragment Models and Adapter re-fetch every
+  progress in all, and the base's identity, a fragment the Adapter page re-fetches every
   3 s through the session's background read, answered 286 once no pull runs and no
   verified decoder's identity is owed, which stops the poll
-- `POST /setup/{su}/placement`: the context length, the turn context and the devices
-- `POST /setup/{su}/confirm`: Confirm
+- `GET /setup/{su}/placement`, `POST /setup/{su}/placement`: lead to `?step=place`
+- `GET /setup/{su}/confirm`, `POST /setup/{su}/confirm`, `GET /setup/{su}/confirm/check`, `POST
+  /setup/{su}/confirm/check`, `GET /setup/{su}/confirm/transfer`: lead to `?step=build`
+- `GET /setup/{su}/agent`, `/prepare` and `/build`: 303 to `/workbench/make/{su}`
+- `GET /setup/{su}/directories`: leads to the Pair page (303)
 
-**The Workbench (section 6.6) runs these pages' handlers from one page**, the pairing to
-Confirm and the model's check, and answers on its own; the pages here stand beside it.
+**An address that leads on reads nothing and writes nothing**: it answers 303 before any gate, and a
+setup identity of another shape is refused 400. To an htmx request a setup's `models`, `placement`
+and `confirm` addresses, whose pages posted and polled by it, answer 200 with `HX-Redirect`. The
+page it leads to checks the session and the admin grant. The Workbench runs the pick, the
+placement's save, Confirm and the model's check by the handlers these addresses had, under its own
+posts (section 6.6).
 
-The Agents list (section 2.8) opens the Workbench by its one button and each agent's
-declaration by its row, and Register stands under IAM. The declaration screen of section 6.1
-retired on 2026-11-28, its rows untouched, and no page links it. **Once the box is
-paired, the Pair page's way on is the Models page of that agent's setup**, the
-declaration's first page, and the agent leaves New agent's list, the Agents list naming
-it paired.
-**A declaration opens once its box is paired** (the Planner's ruling of 2026-11-24 on
-the review): a declaration page of a setup whose box is not paired leads to its Pair
-page, and a pick, the adapter's drop, the placement and Confirm on it are refused 409
-(`SetupUnpaired`, whose words point to the setup's own Pair page, which New agent
-lists), as a confirmed setup's writes are, before any record and with nothing
-written. The models page's two fragments, a choice's header and the pulls, are refused
-the same way, before Hugging Face is asked (the Planner's ruling of 2026-11-24 on the
-second review). A pairing is never undone, so the check stands outside the write's transaction
-as the confirmed state's does. **After pairing the operator sees and changes "virtual
-machine or host" from the declaration**: Confirm's member links to the Pair page, whose
-checkbox writes it and whose loopback warnings read it, while the setup is open (the
-same ruling). It is recorded in the tuple and read by those warnings alone; the laying
-`setup describe` answers carries no such member, and the survey's `machine`
+**The setup's rail**, on the Adapter page and on the agent's own page, reads Model, Adapter, Place,
+Build, Agent: each leads to its Workbench step, Adapter to its page, and Agent to the agent's data
+cycle where the person may open it and else to the Workbench.
+
+The Agents list (section 2.8) opens the Workbench by its one button and each agent's declaration by
+its row, and Register stands under IAM. The declaration screen of section 6.1 retired on 2026-11-28,
+its rows untouched, and no page links it. **Once the box is paired, the Pair page's way on is the
+Workbench's Model step at that setup**, and the agent leaves the Pair step's list of
+setups not yet paired, the Agents list naming it paired. **A declaration opens once its box is
+paired** (the Planner's ruling of 2026-11-24 on the review): the Adapter page or a Workbench step of
+a setup whose box is not paired leads to its Pair page, and a pick, the adapter's drop, the
+placement and Confirm on it are refused 409 (`SetupUnpaired`, whose words point to the setup's own
+Pair page, which the Pair step lists), as a confirmed setup's writes are, before any record and with
+nothing written. The two fragments, a choice's header and the pulls, are refused the same way,
+before Hugging Face is asked (the Planner's ruling of 2026-11-24 on the second review). A pairing is
+never undone, so the check stands outside the write's transaction as the confirmed state's does.
+**"Virtual machine or host" is changed on the Pair page**, whose checkbox writes it and whose
+loopback warnings read it, while the setup is open (the same ruling); once the box is paired, "The
+agent so far" on the Workbench's steps links that page (section 6.6). It is recorded in the tuple
+and read by those warnings alone; the laying `setup describe` answers carries no such member, and
+the survey's `machine`
 `virtualization` reports the machine's kind as the box detects it.
 
 **A refusal on a setup page stays on the page** (the operator's walk of 2026-11-29: a
 refused pick "sent me to a blackscreen", and Back was the way to the page; the Planner's
-brief of that day). Every write posted from New agent, the Pair page or a setup page,
-the pick, the adapter's drop, the placement, Confirm, the Pair page's checkbox and code,
-and New agent's Finalize, answers a refusal on the page it was posted from. A refusal the
-write answers as bare text, the store's refusal, a malformed form, the admin gate, the
-write's bound or a fault, is drawn in the design system's notice, a fail status and an
-alert a reader announces, in a notice region each such page draws empty below its
-heading. To a form posted by htmx the notice alone is the answer, swapped into that
-region, so the page and its fields stand as they were; to a plain post the page is drawn
-again with the notice in that region, at the refusal's own status. A success is the
-page it leads to, by htmx's redirect where the post was htmx's. An answer that is
-already a page, as the Pair page's exchange and Finalize draw their own refusals,
-stands. Where the page cannot be drawn, for a person without the admin grant among
-others, the notice stands on a page of its own with a link back to the page, so no
-refusal is ever a bare body. The pick, the drop, the placement, Confirm and the Pair
-page's checkbox post by htmx; the Pair page's code and Finalize, whose answers are
-pages, post plainly.
+brief of that day). Every write posted from the Pair page, the Adapter page or a Workbench step, the
+pick, the adapter's drop, the placement, Confirm, the Pair page's checkbox and code, and the Pair
+step's press, answers a refusal on the page it was posted from. A refusal the write answers as bare
+text, the store's refusal, a malformed form, the admin gate, the write's bound or a fault, is drawn
+in the design system's notice, a fail status and an alert a reader announces, in a notice region
+each such page draws empty below its heading. To a form posted by htmx the notice alone is the
+answer, swapped into that region, so the page and its fields stand as they were; to a plain post the
+page is drawn again with the notice in that region, at the refusal's own status. A success is the
+page it leads to, by htmx's redirect where the post was htmx's. An answer that is already a page, as
+the Pair page's exchange and the Pair step's press draw their own refusals, stands. Where the page
+cannot be drawn, for a person without the admin grant among others, the notice stands on a page of
+its own with a link back to the page, so no refusal is ever a bare body. The pick, the drop, the
+Workbench's steps and the Pair page's checkbox post by htmx; the Pair page's code, whose answer is a
+page, posts plainly.
 
 **How the declaration begins after a pairing**, on the operator's ruling of 2026-11-24:
-"A. The Pair page leads straight into the next page for that agent." The Pair page's
-success leads into the Models page for that agent, and the Agents list opens it
-there, while its declaration is open and after.
+"A. The Pair page leads straight into the next page for that agent." Since 2026-12-31 that next page
+is the Workbench's: the Pair page's way on is its Model step, and the Agents list's row once paired
+leads to `/workbench/make/{su}`, which opens on the step that comes next, while the declaration is
+open and after.
 
-**The name New agent takes is the name admin derives the agent's identities from.** On
-the operator's rulings of 2026-11-16 (setup pages) the appliance names its directories
-and its admin entry after the agent, and admin derives the agent's accounts, groups,
-cgroup and scope from `weaver-<name>`. **So New agent refuses every name
-`weaver-admin-Spec` section 4 refuses**, read at WeaverAgent's `6b91747e` (merged
-2026-11-15): its characters, its reserved suffixes and its two reserved names, which
-this document cites and does not restate, since they name a box's accounts. **It refuses
-too every name WeaverAgent's `create-agent.sh` refuses** at the same commit: a lowercase
-letter, then lowercase letters and digits, 2 to 16 characters in all. That rule is the
-stricter, and the only one of the two that bounds the length, since the name becomes an
-account, a group and a directory. A name either rule refuses could not stand on a box,
-so New agent takes neither. **It refuses too every name beginning `admin`, and
-`stack`**, as WeaverAgent's `create-agent.sh` refuses them at `623fef40`: the appliance
-keeps its administrative configuration in folders whose names begin `admin`, and a
-folder named `stack`, beside the folder it makes for each agent, named after the agent,
-so an agent of such a name would collide with one. The operator ruled `admin` refused
-and `stack` refused on 2026-11-26 ("75 (e). Yes, refuse stack."); migration `0044`
-holds both in the store's CHECK, beside admin's two names, `admin%` holding `admin` and
-`admincon`. **The rule was read again on 2026-12-27** at WeaverAgent's
-`3d54fb6d`, whose `create-agent.sh` refuses the same names. **New agent says it whole
-beside the name's field**: the letters and the length, then the names refused past them,
-made from the rule's own list so the page leaves none out; and a refusal says the clause it
-met. **An agent already registered under another name keeps working**, `my-agent` for one:
-the rule judges a name as it is typed on New agent and never a stored row. The rule keeps
-its name, the start page's rule (`store::setup::agent_name`), unchanged, since the start
-page held it until the operator's rulings of 2026-11-23 moved the naming to the pairing.
-The register's own grammar (section 2.12) is wider and does not change here: the Register
-page and the host's `register` take a name this rule refuses, and the page says the rule
-beside its field, for an agent the appliance's script will make. **The agent's own account
-takes the name** (the operator's word of 2026-11-16), named from `weaver-<name>`, and
-**it is laid right after the pairing**, on the operator's words of 2026-11-25: "The
-agent's own account is laid right after the pairing, over admincon, once the name
-returns from Weaver Web." `admin-con pair` answers `paired` with the name (section 8.2),
-and the appliance's setup script then lays the account at the appliance's screen, as
-it lays the disks; Weaver Web asks nothing for it, on the operator's ruling of
-2026-11-26: "Yes. The script creates the agent's account and folders at the screen,
-and the trace directory with them." The connectors' two accounts are not the agent's:
-"The admincon and gatecon accounts are in the template, made on the development side.
-Their names never change. The script does not make them." **With the account the
-script lays the agent's folder of per-agent files**, laid once the name is known, on
-the operator's words of the same day. It holds the loop's directory and gatecon's
-destinations file; root owns both, and the agent's group reads them. The file is the
-operator's, by the words of 2026-11-26: "Each install puts the digest of gatecon's
-destinations file in the trace." That it sits in this folder is the Planner's reading of
-the words of 2026-11-25, and the operator's to change. gate-con's config and its key file are
-not in that
-folder's sentence: they are laid by section 8's trust rule, root's and gate-con's group's. The
-folder's location is the appliance's, and no document here names it. What the box lays from the tuple once
-Confirm stands is the rest of the agent (below). On the state drive each agent has a directory of its own under the state mount,
-named for it, which holds the agent's folder and its home side by side.
+**The name the Pair step takes is the name admin derives the agent's identities from.** On the
+operator's rulings of 2026-11-16 (setup pages) the appliance names its directories and its admin
+entry after the agent, and admin derives the agent's accounts, groups, cgroup and scope from
+`weaver-<name>`. **So the Pair step refuses every name `weaver-admin-Spec` section 4 refuses**, read
+at WeaverAgent's `6b91747e` (merged 2026-11-15): its characters, its reserved suffixes and its two
+reserved names, which this document cites and does not restate, since they name a box's accounts.
+**It refuses too every name WeaverAgent's `create-agent.sh` refuses** at the same commit: a
+lowercase letter, then lowercase letters and digits, 2 to 16 characters in all. That rule is the
+stricter, and the only one of the two that bounds the length, since the name becomes an account, a
+group and a directory. A name either rule refuses could not stand on a box, so the Pair step takes
+neither. **It refuses too every name beginning `admin`, and `stack`**, as WeaverAgent's
+`create-agent.sh` refuses them at `623fef40`: the appliance keeps its administrative configuration
+in folders whose names begin `admin`, and a folder named `stack`, beside the folder it makes for
+each agent, named after the agent, so an agent of such a name would collide with one. The operator
+ruled `admin` refused and `stack` refused on 2026-11-26 ("75 (e). Yes, refuse stack."); migration
+`0044` holds both in the store's CHECK, beside admin's two names, `admin%` holding `admin` and
+`admincon`. **The rule was read again on 2026-12-27** at WeaverAgent's `3d54fb6d`, whose
+`create-agent.sh` refuses the same names. **The Pair step says its rule in one line beside the
+name's field**, the letters and their number, and a refusal says the clause it met. **An agent
+already registered under another name keeps working**, `my-agent` for one: the rule judges a name as
+it is typed on the Pair step and never a stored row. The rule keeps its name, the start page's rule
+(`store::setup::agent_name`), unchanged, since the start page held it until the operator's rulings
+of 2026-11-23 moved the naming to the pairing. The register's own grammar (section 2.12) is wider
+and does not change here: the Register page and the host's `register` take a name this rule refuses,
+and the page says the rule beside its field, for an agent the appliance's script will make. **The
+agent's own account takes the name** (the operator's word of 2026-11-16), named from
+`weaver-<name>`, and **it is laid right after the pairing**, on the operator's words of 2026-11-25:
+"The agent's own account is laid right after the pairing, over admincon, once the name returns from
+Weaver Web." `admin-con pair` answers `paired` with the name (section 8.2), and the appliance's
+setup script then lays the account at the appliance's screen, as it lays the disks; Weaver Web asks
+nothing for it, on the operator's ruling of 2026-11-26: "Yes. The script creates the agent's account
+and folders at the screen, and the trace directory with them." The connectors' two accounts are not
+the agent's: "The admincon and gatecon accounts are in the template, made on the development side.
+Their names never change. The script does not make them." **With the account the script lays the
+agent's folder of per-agent files**, laid once the name is known, on the operator's words of the
+same day. It holds the loop's directory and gatecon's destinations file; root owns both, and the
+agent's group reads them. The file is the operator's, by the words of 2026-11-26: "Each install puts
+the digest of gatecon's destinations file in the trace." That it sits in this folder is the
+Planner's reading of the words of 2026-11-25, and the operator's to change. gate-con's config and
+its key file are not in that folder's sentence: they are laid by section 8's trust rule, root's and
+gate-con's group's. The folder's location is the appliance's, and no document here names it. What
+the box lays from the tuple once Confirm stands is the rest of the agent (below). On the state drive
+each agent has a directory of its own under the state mount, named for it, which holds the agent's
+folder and its home side by side.
 
 **Every pane carries its backing and its status**, healthy states included: its backing
 (`built`, `partly` or `unbuilt`), shown only where the browser's "Show build status"
 switch is on (section 2.8), and a status word in a status mark (`ok`, `hold` or `fail`,
 the design system's Marks), or `Blocked`, in its own color, on a pane that waits on
 another step or on the box's report and whose footer names what it waits on (the
-unified design of 2026-12-04). **A setup page names its stage once, at the rail's head**
-(the operator's design of 2026-11-29, grammar item 1, which revises the walk notes of
-the same day that dropped the "1 Declare" marks). New agent and the Pair page name it
-once, above the title. No pane's title and no rail's tab carries one. **No pane is
-unbuilt.** What the version does not offer stands in the page's one "Not in this
-version" note below its panes (grammar item 3): the roster beyond one decoder and one
-adapter on Models, another shard order and the fit on Placement, an agent on a host on
-the paired Pair page, the prompt tuple panel on the Agent step, and the enrollment where
-this build does not serve it on New agent and the Pair page. **A confirmed setup's
-pages are its record** (grammar item 4). Models, Adapter and Placement draw the picks,
-the context length, the turn context and the kept cards as records, with no input, no
-browse, no pick and no "no pick" mark, since a confirmed setup never changes. **The rail's last tab is Agent** (section 6.3, act 2a, 2026-12-15):
-Models, Adapter, Placement, Confirm, then Agent in the place of Prepare state and Loop.
-**Every page of the setup carries its foot** (the same notes): the previous page on the
-left, or Start on New agent, which has none, and the next page on the right where its
-condition holds. The Pair page's previous is New agent; the Models page's is its
-setup's Pair page; each later page's is the page before it on the rail. The foot is the
-design system's `pager`. **A
-held pane says in its footer what it waits on and shows no value it did not read**: no
-blank field passed off as a value, no input holding a value, no default device, and no
-precision taken from a file's name.
+unified design of 2026-12-04). **The Adapter page names its stage once, at the rail's head** (the
+operator's design of 2026-11-29, grammar item 1, which revises the walk notes of the same day that
+dropped the "1 Declare" marks). The Pair page names it once, above the title. No pane's title and no
+rail's tab carries one. **No pane is unbuilt.** What the version does not offer stands in the page's
+one "Not in this version" note below its panes (grammar item 3), which the Pair page alone draws
+since 2026-12-31: an agent on a host, once paired, and the enrollment where this build does not
+serve it. **A confirmed setup is drawn as its record** (grammar item 4): the Adapter page and the
+Workbench's Model and Place steps draw what was kept, with no input, no browse, no pick and no "no
+pick" mark, since a confirmed setup never changes. **The rail's last tab is Agent** (section 6.3,
+act 2a, 2026-12-15): Model, Adapter, Place, Build, then Agent. **The two pages carry their foot**
+(the same notes): the previous page on the left and the next on the right where its condition holds.
+The Pair page's previous is Make an agent, the Workbench's Pair step, and its next the Model step
+once paired; the Adapter page's are Model and Place. The foot is the design system's `pager`. **A
+held pane says in its footer what it waits on and shows no value it did not read**: no blank field
+passed off as a value, no input holding a value, no default device, and no precision taken from a
+file's name.
 
-**The setup is one row, mutable until Confirm** (migration `0026`), made when New agent
-box names the agent, before its box pairs. It names its
+**The setup is one row, mutable until Confirm** (migration `0026`), made when the pairing names the
+agent (section 8.2). It names its
 identity, `st-` and sixteen lowercase hex, the agent's name by the start page's rule
 above, the checkbox, the person who began it and when, its state, `open` or `confirmed`,
 and a version every write checks against the page's read, a stale write answering 409
 and writing nothing. One open setup holds a name at a time. Beside it, one row per model
 role holds the role, the repository, the commit, the choice, the pull of section 2.15
 that fetched it and the facts read from its header, and the setup holds the context
-length, the turn context and the devices the placement page keeps (the devices since
+length, the turn context and the devices the Place step keeps (the devices since
 migration `0029`). **The pages write no declaration row**, and the document's grammar of
 section 6.1 is not extended. Every write is audited with the target kind `setup`, naming
 the row. **An appliance's pairing links the setup to the register row** its exchange
@@ -7003,13 +7003,8 @@ record (the Planner's ruling of 2026-11-24 on the second review).
 
 | page | live | held, and on what |
 | --- | --- | --- |
-| New agent | in order: "New agent"; "This page pairs an appliance with Weaver Web and names its agent."; the trusted network; **What an agent needs**: an agent runs in a VM made from the appliance, this version covering VMs only, one agent per VM the recommendation; the operator's part, "The operator holds the hypervisor, the cards, the disks and the network between VMs." (the operator's words of 2026-11-23); the two disks, on the operator's rulings of 2026-11-23, 2026-11-24 and 2026-11-25: the appliance comes with neither, "It comes with itself.", the operator adds both in the hypervisor, sized to their need, a models disk at least 10 GB larger than the model and a state disk of 10 GiB recommended, one whose filesystem is under 9 GiB warned at pairing and never refused (the operator's ruling of 2026-11-16 as amended on 2026-12-12), the margin guidance and never judged; the setup script lists the drives, the operator picks each, its mount path preset to the default and another typed if the operator chooses, and a disk holding data kept or erased at the script's ask; the note, "GB10 Spark-class devices are hardware we want to deploy to and do not have yet."; **At the appliance**, five steps: start it with its two disks and sign in at its console as its starting user, its first password changed at the first login, neither named until the operator rules (`STARTING_USER`, `FIRST_PASSWORD`); run the command (`SETUP_COMMAND`, the script's name at the WeaverAgent seat's head and written in one place); the script prepares the disks, marks the cards and asks for Weaver Web's address on the management plane; step 4, that address, `link_address` else `link_listen` and never the data door's, with "Both planes share one door." where one door serves both (section 8); the script asks the appliance's name and dials, and the console shows the fingerprint and the code; the loopback and unspecified warnings of the Pair page on that address, the setup being a virtual machine; **Weaver Web's fingerprint** in four rows of four groups and the comparison's box; **Appliances awaiting final initialization**, each by the name typed in its setup script, its peer address and its wait, a choice by its handle, a loopback peer warned, "No appliance is waiting." with none, and "Refresh the list", a plain link to `/pair` with no polling; **Name the agent**, its field bounded by the start page's rule, said whole beside it with the number from `NAME_MOST` and the names refused, the code's field and Finalize the pairing, a button only once an appliance is listed, its footer saying that once paired the appliance's setup script lays the agent's account and its folder under that name. The last three panes are one form, its choice, comparison's box, name and code each `required`. After the form, **Setups not yet paired**, drawn only where an open setup's box is not paired, each such setup by its name with a link to its own Pair page, the one way to pair a setup begun before New agent; it releases and deletes nothing (the Planner's decision of 2026-11-26 on the review of pull request 214, the operator's to overrule). It names no CPU requirement and offers no host install and no replacement | the appliances, their form and the fingerprint, where the console's build serves no enrollment: the enrollment |
-| Pair | for a setup begun the old way and not yet paired, as built, reached from New agent's list of setups not yet paired: what to do at the appliance: log in at its console, where the setup prompt at the first console login starts the appliance's setup script, which ends in pairing, give the script Weaver Web's address and port, and compare the fingerprint row by row before entering the code, naming no command until the script is merged; the checkbox, virtual machine or host, starting checked; the console's link address and port (`link_address`, else `link_listen`), which the box's setup asks for, and that the box must reach them; the warning where that address is a loopback address and the checkbox says virtual machine, and where it is an unspecified address, `0.0.0.0` or `::`, for a host and a virtual machine alike, since a listener binds it for every interface and it names no machine to dial (RFC 1122 admits `0.0.0.0` as a source alone, and RFC 4291 refuses `::` as a destination); the waiting boxes, each by the name it claims, its peer address and its wait, the console's fingerprint in four rows of four groups, the fingerprint's confirmation and the code's field, where the console's build serves the enrollment (section 8.2); once the box is paired, the paired line, saying the appliance's setup script now lays the agent's account and its folder under its name, then finishes the box's side; the survey's report at the `pairing` stage in a pane that holds no form, read or refused by section 8.3's reader and shown as below, saying before it arrives that none has and that the appliance's setup script sends it; at the page's end the directories as mounted, from the report, with the judgments below, read only, nothing to set; and the way on to the Models page; before the box is paired, neither pane | nothing on the console's side; a box that dials: the appliance's setup script |
-| Models | the repository and its branch, where a tag or a 40-hex commit is taken too, resolved to a commit; each choice by name, a `<details>` opening on a click to its parts, each by name and size, and its header's facts, read when it first opens; a gated repository with its accept link and a check again; the decoder's pick, which asks a pull (section 2.15) and lands on Adapter; the decoder's pane; the downloads' progress and record; the base's identity, computed from the cache; the models directory's need, the bytes of the picks' distinct blobs, judged against the models directory as the report shows it; the roster beyond one decoder and its one adapter drawn and marked unbuilt | nothing on the console's side; the picks' files moved to the appliance by `admin-con setup pull` (section 8.3), what runs it on an appliance being an ask upstream (`toddwbucy/WeaverTools#39`) |
-| Adapter | the step right after Models, with a look of its own: a lead pane titled "Choose an adapter for this model, or none", naming the model picked (its choice, repository and commit) and, while no adapter is picked, a plain "No adapter, go on" to Placement; the adapters this server already holds for the model picked, each with its pick form; a repository asked and listed as on Models; the adapter's pick, which asks a pull and carries its scale; the adapter's pane, `ok` with none picked, saying the agent then loads its base alone and that the operator may go on to Placement with none, and a picked adapter's Drop; the downloads' progress and record, and the models directory's need, as on Models | nothing on the console's side |
-| Placement | the context length, bounded below by the box's max-tokens-per-turn and above by the header's maximum; the turn context; the block count and the parts in shard order, from the header; the devices, a set of the reported cards by ordinal, held until a report brings them | the fit, drawn "planned, from the box's room plan": the room plan's answer over TLS, an ask on WeaverAgent |
-| Confirm | every member of the tuple with its source, read or held, the box's members from the report; the survey's `image` members named the appliance's version; where no adapter is picked, "none picked: the agent loads its base alone" in the adapter's place, and no scale row; once asked, the transfer's file rows with each file's bar and result | nothing on the console's side; Confirm stands only once every member is read, the box's members once the box reports its directories mounted, and writes the tuple only once the transfer puts every file on the models disk (section 8.3) |
-| Agent | one pane, `ok` where the person may open the agent page and Blocked otherwise, saying the appliance's setup script lays the agent's account and its folder at the pairing and the box lays the rest of the agent from the tuple once Confirm stands, and saying plainly that the console does not declare the fields no setup page asks yet, such as the sampler's values, the elections and the prompt, and that a load does not need them (the Planner's brief of 2026-11-28, part 5), and, where Confirm stands and the setup is paired, linking the agent page (section 6.3) for a person holding a role on the agent | the prompt tuple panel, held by the rulings |
+| Pair | for a setup begun the old way and not yet paired, as built, reached from the Pair step's list of setups begun before and not paired: what to do at the appliance: log in at its console, where the setup prompt at the first console login starts the appliance's setup script, which ends in pairing, give the script Weaver Web's address and port, and compare the fingerprint row by row before entering the code, naming no command until the script is merged; the checkbox, virtual machine or host, starting checked; the console's link address and port (`link_address`, else `link_listen`), which the box's setup asks for, and that the box must reach them; the warning where that address is a loopback address and the checkbox says virtual machine, and where it is an unspecified address, `0.0.0.0` or `::`, for a host and a virtual machine alike, since a listener binds it for every interface and it names no machine to dial (RFC 1122 admits `0.0.0.0` as a source alone, and RFC 4291 refuses `::` as a destination); the waiting boxes, each by the name it claims, its peer address and its wait, the console's fingerprint in four rows of four groups, the fingerprint's confirmation and the code's field, where the console's build serves the enrollment (section 8.2); once the box is paired, the paired line, saying the appliance's setup script now lays the agent's account and its folder under its name, then finishes the box's side; the survey's report at the `pairing` stage in a pane that holds no form, read or refused by section 8.3's reader and shown as below, saying before it arrives that none has and that the appliance's setup script sends it; at the page's end the directories as mounted, from the report, with the judgments below, read only, nothing to set; and the way on to the Model step; before the box is paired, neither pane | nothing on the console's side; a box that dials: the appliance's setup script |
+| Adapter | reached from the Model step's link, with a look of its own: a lead pane titled "Choose an adapter for this model, or none", naming the model picked (its choice, repository and commit) and, while no adapter is picked, a plain "No adapter, go on" to the Workbench; the adapters this server already holds for the model picked, each with its pick form; a repository asked and listed, a choice opening on a click to its parts and header's facts; the adapter's pick, which asks a pull and carries its scale; the adapter's pane, `ok` with none picked, saying the agent then loads its base alone and that the operator may go on to Place with none, and a picked adapter's Drop; the downloads' progress and record, and the models directory's need, the bytes of the picks' distinct blobs, judged against the models directory as the report shows it | nothing on the console's side |
 
 **In the Pair page's visible text the server is "Weaver Web", and "console" is the
 appliance's alone** (the Planner's ruling of 2026-11-24 on the review): the appliance's
@@ -7023,14 +7018,15 @@ This document and the code's names keep "the console" for the server.
 "the adapter should come right after the choosing of the model, infact there is no
 reason why you can declare the model then immeidately go to declareing the adapters adn
 then let them download and dont forget the download/progress indicator"; the Planner's
-brief of 2026-11-28, part 4): Models, Adapter, placement, confirm. Models
-picks the decoder and its pick lands on Adapter, which picks an adapter from a
-repository or goes on with none; a choice's header offers the pick for the role of the
-page that asked it alone, and says on which step the other role is picked. **A file's
-download starts at its pick**, so the decoder's runs while the adapter is chosen. Both
-pages show the downloads: for each pull and each of its files by name, the bytes done
+brief of 2026-11-28, part 4): Model, Adapter, Place, Build. The Model step
+picks the decoder and links the Adapter page, which picks an adapter from a
+repository or goes on with none; a choice's header offers the adapter's pick alone, and says that a
+model file is picked on the Model step. **A file's
+download starts at its pick**, so the decoder's runs while the adapter is chosen. The Adapter page
+shows the downloads: for each pull and each of its files by name, the bytes done
 of its size, a whole percentage rounded down and a bar, a `<progress>` element, and the
-same in all, re-fetched every 3 s, with no script. A queued pull says how many
+same in all, re-fetched every 3 s, with no script; the Build step shows their progress in all as one
+bar. A queued pull says how many
 downloads are ahead of it. **A part found on this server is marked at once, provisionally**
 (the operator's ruling of 2026-11-29: "background that and give a provisional green
 checkmark"): a file still to verify of a queued or running pull, whose blob stands in
@@ -7045,14 +7041,14 @@ still owed by its hash (the Planner's review of
 part 4, 2026-11-28). The hasher retries a failure and records none, so an identity still
 unread 30 minutes after the download ended is owed no longer: the fragment says the hash
 has not finished in that time and to reload the page, and stops the poll. The byte
-counts sum saturating. **A repository's choices are listed
+counts sum saturating. **The Adapter page lists a repository's choices
 by name**, each a `<details>` that opens on a click to its parts and its header's facts,
 the header read by range when the choice first opens rather than when the page loads,
 and read again at the next opening where a read failed and drew nothing. **A read that
 answers with a failure says why and offers "Read again"**, a button asking the same
 header, whose answer takes the fragment's place.
 
-**The models page's roster is one decoder and at most one adapter on it**, the adapter
+**The declaration's roster is one decoder and at most one adapter on it**, the adapter
 optional, on the operator's ruling of 2026-11-18. Extra models, adapter roles beyond the
 one decoder adapter, a classifier-only agent and placement on the CPU are drawn and
 marked unbuilt, never live, and a post that names any of them is refused, saving
@@ -7067,7 +7063,7 @@ taken, as the walk takes it. A pick saved before 2026-12-25 may hold such a scal
 draw it, Confirm holds the scale's member with the same words and writes no tuple, and a new
 pick replaces it. A tuple confirmed before stands as it was written. The bound is the setup's
 alone, since a declaration made another way is judged by its own reader. The walk's two other
-refusals, a context capacity below 4096 and a device named twice, were the placement page's
+refusals, a context capacity below 4096 and a device named twice, were the Place step's
 already (below). **The scale's field carries one line beside it** (the operator's walk notes of
 2026-11-29): "The scale is a volume knob on the adapter's change to the model: 1.0 is the
 adapter as trained, 0 is the base alone. No default: every adapter pick sets it."
@@ -7178,7 +7174,7 @@ layout of the console's cache (section 2.15) and the one a box keeps its models 
 `blobs/<blob>`, which the agent follows to the blob and beside which it finds a split
 model's later parts. The decoder's artifact is its choice's first part, and the
 adapter's is its one file. The mount is the box's and enters no text of the console's:
-the box's setup joins its own mount to each path. **The models page shows the models
+the box's setup joins its own mount to each path. **The Adapter page shows the models
 directory's need**, the bytes of every pick's distinct blobs, a blob two paths share
 counted once, judged against the models directory as the report shows it (below).
 
@@ -7211,26 +7207,28 @@ ceiling makes an agent whose turn can exceed its whole context, which an applian
 only by taking the agent down and creating it again. The bound is one named constant
 (`MAX_TOKENS_PER_TURN`, 4096), and the tuple carries it beside the context length, its
 check refusing a context length below it, so a later per-agent value replaces it in one
-place. Where the maximum was not read, the placement page holds the field with that
-reason. Where the maximum is below the bound, no length fits: the page draws no field
-and says why, and every post is refused.
+place. Where the maximum was not read, the Place step's field stands disabled and its button is held
+with that
+reason. Where the maximum is below the bound, no length fits: the field stands disabled, the step
+says why, and every post is refused.
 
 **The turn context** is `continuous` or `independent`, each drawn with what it means in
 plain words (the Planner's brief of 2026-11-28, part 4): continuous, "the conversation
 carries over from turn to turn"; independent, "each turn starts fresh from the starting
-prompt". Neither is drawn checked. A
+prompt". Where none is kept, `continuous` stands checked on the Place step (section 6.6). A
 post without one, or with another word, is refused, saving nothing. The agent reads its
 absence as `continuous`, so the page never leaves the election to that default.
 
 **The devices** are a set of the reported cards (which report, below), each named by the
 ordinal the report gives it in PCI bus order, the order the agent numbers its devices
-in. No card is drawn checked. An empty set, an ordinal the report lacks and a repeated
+in. The kept cards are drawn checked, and a card the appliance reports alone is checked already. An
+empty set, an ordinal the report lacks and a repeated
 ordinal are each refused, saving nothing, since the agent's declaration refuses an empty
 set rather than default to a device. The checked ordinals in ascending order are the
-shard order, the first card holding the first layers, and another order is drawn
-unbuilt. Until a report brings the cards, the field is held with that reason, and a
+shard order, the first card holding the first layers, and no other order is offered. Until a report
+brings the cards, the field is held with that reason, and a
 report that carries no card says the box reported none, a reading and not a fault. **A
-kept device that a later report lacks** is named on the placement page, status fail, and
+kept device that a later report lacks** is named on the Place step, status fail, and
 refused at Confirm, naming the ordinal, so the tuple never names a card the box no
 longer reports (this document's election of 2026-11-17).
 
@@ -7249,10 +7247,10 @@ version answers 409 after the first record, as every admin write's does.
 
 **What the box reports reaches the pages through one source** (`src/box_report.rs`):
 the cards and the box's members, read from the reports the setup keeps by the survey's
-reader (`src/survey.rs`, section 8.3). The setup pages' tests supply a report through
+reader (`src/survey.rs`, section 8.3). The setup's tests supply a report through
 the same seam. A store that fails to answer is a fault, never an absent report. Each
 pane a report feeds carries its status, healthy included: read, refused, or waiting on
-the report. The placement page's devices name the report as the source of the cards,
+the report. The Place step's cards name the report as the source of the cards,
 or why it brings none. Every value a report chose is
 drawn through the templates' escaping, and none is drawn raw.
 
@@ -7261,12 +7259,12 @@ Planner's rulings of 2026-11-24 on the plan and on its review, and on the operat
 ruling of 2026-11-25 that `weaver-survey/2` has one stage:
 
 - The Pair page shows the report and, at its end, the directories as mounted, below.
-- **One tuple stands on one report**: the cards the placement page offers and Confirm
+- **One tuple stands on one report**: the cards the Place step offers and Confirm
   checks the kept devices against come from the report, as the box's members do
-  (`box_report::Reports::cards`). Where it does not read, no card is offered and the
-  devices pane names why. **Where the page offers no card, its save leaves the kept
+  (`box_report::Reports::cards`). Where it does not read, no card is offered and the step names why.
+  **Where no card is offered, the step's button is held, and a save leaves the kept
   devices as stored**, the context length and the turn context saving as before, and
-  the devices pane says the kept devices stand and that Confirm checks them once a
+  the step says the kept devices stand and that the build checks them once a
   report reads (the Planner's ruling of 2026-11-24 on the second review). Confirm's
   devices line then names the report's state (`box_report::Reports::cards_or_why`).
 - Every box member Confirm reads comes from the report. The operator lays the disks
@@ -7332,7 +7330,7 @@ quota. Three judgments, each shown on the directory:
   "C. The 10 GB margin is guidance only, stated on the requirements page. No page
   warns." No judgment, warning, footer or held state names it, and a models directory
   whose filesystem is short of the margin and holds the need is judged by its free
-  space alone. The models page shows the models directory's judgment
+  space alone. The Adapter page shows the models directory's judgment
   beside its need too, and where none is judged it says which: no report, or the report
   refused. A report that reads always names the models directory, since section 8.3's
   reader refuses one whose drives are not state then models.
@@ -7367,12 +7365,7 @@ source:
 | the machine: its virtualization, vendor, product and version, the memory total and the kernel release | the report |
 | the drives, each by its role, label, filesystem, size and project quota | the report |
 | the report read, by its stage and `taken` | the report |
-| the devices | the placement page, from the reported cards |
-
-**Confirm shows one hash per part** (the operator's design of 2026-11-29, grammar item
-5). A part kept in Git LFS is named in the cache by its SHA-256, so its row shows the
-hash once, labelled as the blob's name too. A part whose blob is named by Git's blob
-identity shows both rows. The tuple keeps both members either way.
+| the devices | the Place step, from the reported cards |
 
 **A tuple holds an adapter's members whole or not at all** (migration `0032`): its
 repository, commit, choice, parts, pull and scale stand together, each held by its own
@@ -7385,30 +7378,28 @@ so not a drive's free space, which moves with use, and not whether the driver is
 loaded, which the cards imply. The memory total and the kernel release are kept, since
 they describe what the agent ran on.
 
-**Confirm's image version**, on the operator's ruling of 2026-11-24 ("Yes."): the
-confirm page names the survey's `image` members "the appliance's version" and "the
-appliance's manifest SHA-256", read from the report as before, and the
-tuple's member keeps its name, `image`, since the appliance is an image the suite
-ships.
+**The tuple's member for the survey's `image` members keeps its name**, `image`, since the appliance
+is an image the suite ships. The operator's ruling of 2026-11-24 ("Yes.") named those members "the
+appliance's version" on the confirm page, which is gone since 2026-12-31.
 
-**Confirm's way forward stands only where every member is read**: the decoder's pull
+**Confirm stands only where every member is read**: the decoder's pull
 verified, and the adapter's where one is picked, **Confirm waiting for every queued
 and running pull** and saying so in words (a queued download waits in the queue, a
 running one's files are still being downloaded or checked) and naming a failed one with
 its reason, which names the part (the operator's ruling of 2026-11-29: "if the check
-fails we catch it at confirmation page which WILL wait till all checks have passed"), the base's identity computed, the
+fails we catch it at confirmation page which WILL wait till all checks have passed"), the base's
+identity computed, the
 context length and the turn context kept, the devices chosen and each among the reported
 cards, and the box's members read from the report, every drive
-mounted, whatever its size. Until then Confirm holds and
-says which members it waits on, naming the report, the drive or the ordinal. A post to
-Confirm with a member unread is refused, writing nothing. Confirm then goes to the
-agent page (section 6.3).
+mounted, whatever its size. Until then the Build step holds its button and
+says what is still to come, and a post to Confirm with a member unread is refused, saying which
+members it waits on, naming the report, the drive or the ordinal, and writing nothing.
 
 **The precision is declared at Confirm** (the operator's rulings of 2026-12-10 on the
 Planner's brief of that day, Q3 and Q4; WeaverAgent #750, `weaver-types-Spec`'s serving
 decode binding). The base's file type is read from the verified pull's own first part in
 the console's cache, never from Hugging Face's listing, and kept beside the pull. It is
-written into the tuple at Confirm and shown on the models page beside the pick. The
+written into the tuple at Confirm and shown on the Model step beside the pick. The
 closed list is the one #750's decode binding admits: `bf16` (llama.cpp's file type 32),
 `f16` (1) and `q8_0` (7). **A base of another type is refused at Confirm**, naming the
 type the header carries and the list, and writes nothing; the pick stays on its setup,
@@ -7422,15 +7413,14 @@ pull verified before this act is owed its type as an identity is owed, read at t
 hasher's next pass, and until it is kept Confirm holds, saying the read runs.
 
 **A tuple confirmed before the precision was declared stays as it is**: a tuple is
-immutable and holds no file type. Its laying carries each part's `sha256` and no
-`file_type`, and its confirm page says it was confirmed before the precision was
-declared and that a new setup confirms the agent with its precision.
+immutable and holds no file type. Its laying carries each part's `sha256` and no `file_type`.
 
 **Check the model follows Confirm** (the operator's ruling of 2026-12-10, Q2; the model's
 check of section 7.6). The check reads the agent's declaration on the box, which the box
-lays from `laying` once the tuple stands, so it cannot run inside Confirm. Once the setup
-is confirmed, Confirm's pane draws the Check the model step in its own place, so no
-separate link is clicked to reach it, and the step leads to the agent page:
+lays from `laying` once the tuple stands, so it cannot run inside Confirm. The Build step runs the
+two under one press (section 6.6): once the setup
+is confirmed its last part is the model's check, and on a confirmed setup whose check has not passed
+its button is "Check the model":
 
 1. **One post asks the check**, or the Workbench's "Build it" once the agent stands made
    (section 6.6), as the person's own `check-model` verb, through the held ask a
@@ -7441,14 +7431,13 @@ separate link is clicked to reach it, and the step leads to the agent page:
    who confirmed holds `operator` on the agent from Confirm, which carries it. **The check
    is of the agent's tuple alone**: a setup whose tuple is not the one the agent's latest
    confirmed setup wrote is refused 409 before the ask, since the box holds the later
-   setup's declaration, and its pane offers no check, warns of no hold and leads nowhere,
-   though its own check passed: it names the later setup's Confirm page, whose tuple the
+   setup's declaration: the refusal says to use the later setup's Build step, whose tuple the
    load's gate reads. An ask the server sheds before anything is sent answers 503, to
    ask again. The ask and the keeping of its answer run in a task of their own, so a
    request dropped after the ask still has its row kept.
 2. **The check is long**: it reads every byte of the base, so the post answers at once and
-   the step's pane re-fetches a fragment every 3 seconds that says the check is running,
-   with no form, until the answer lands. admin-con bounds it by `check_bound_secs`
+   the Build step is read again every 3 seconds, drawing the check running
+   with its button held, until the answer lands. admin-con bounds it by `check_bound_secs`
    (section 7.2), and an answer past that is `unknown`.
 3. **Each check's outcome is kept against the tuple**, one append-only row per check: the
    tuple, the person, when, the exit status and the answer's kind, with `file_type`,
@@ -7457,10 +7446,12 @@ separate link is clicked to reach it, and the step leads to the agent page:
    kept as such. A write of the row that fails is tried again, five times over 15 seconds,
    keyed by the ask's first record so a landed row is never written twice; the step draws
    the check running meanwhile.
-4. **On `model_checked` at exit 0** the pane names the file type and the files read and
-   leads to the next page on the path, the agent page with its database open (section
-   6.3), for a person holding a role on it, and to the setup's Agent step for one holding
-   none, whom the agent's page answers 404. **On `model_mismatch`** it shows the check that failed
+4. **On `model_checked` at exit 0** the part is done and the step
+   leads on to State (section 6.6): a person who waits on the step is brought there by its
+   next read, and a press whose check has passed before its page is drawn lands there at once,
+   since it leads to the setup's address, which names no step. The Build step opened later by
+   its own address stays, drawn as done, with the way on as its button.
+   **On `model_mismatch`** the step shows the check that failed
    (the file type or the base's SHA-256), the declared value, the found value and the
    path, the found value as the contract's section 8.13 writes it (at #757, commit
    `59b9eb01`): for the file type a GGUF's `general.file_type` in decimal, a safetensors
@@ -7473,7 +7464,8 @@ separate link is clicked to reach it, and the step leads to the agent page:
    `unreadable`, `changed`, `replaced`, `header-bound`, `header-unparsed`, `ambiguous`)
    with what it means in plain words (`model_check::REASONS`). A word outside the list,
    which admin never sends, is said as it came and marked as outside it, and a row kept
-   before the list closed reads by the same rule; nothing stored is changed. Any other refusal, a fault or `unknown` is named in words, and Check the model
+   before the list closed reads by the same rule; nothing stored is changed. Any other refusal, a
+   fault or `unknown` is named in words, and Check the model
    again is offered. The latest row stands.
 
 **An agent's `load` is refused while its tuple has no `model_checked`** (the same ruling).
@@ -7513,9 +7505,11 @@ the appliance. In order:
    admin-con restarted, then Confirm again. Confirm writes the tuple only through the
    transfer, which finds a file already copied into that directory by hand with
    `admin-con setup pull` at the appliance's console and moves no byte of it.
-3. The transfer runs in a task the request cannot cut, and the page answers at once.
-   Confirm's pane re-fetches a fragment every 3 seconds that draws one row per file:
-   its path, its bytes, a bar while it is written, and its result (`found`, already on
+3. The transfer runs in a task the request cannot cut, and the page answers at once. The Build step
+   is read again every 3 seconds and draws the copy as one bar over every file; a copy that failed
+   names the first failed file with
+   its reason. The transfer's rows keep each file's path, its bytes and its result (`found`, already
+   on
    the disk; `pulled`; or `failed`, with its reason).
 4. A transfer that ends with every file `found` or `pulled` writes the tuple as above,
    under the version the post named, and the outcome record names the first. A failed
@@ -7525,8 +7519,8 @@ the appliance. In order:
    post naming a version the setup no longer holds is refused as stale before step 2,
    with no record and no transfer asked, so a stale page runs no copy to a refusal at
    its end. **A tuple refused after a `done` transfer reaches the page**: the refusal
-   is recorded on the transfer's row (`tuple_refused`), and the pane draws it, stops
-   re-fetching, and links back to the Confirm page read again, whose Confirm finds
+   is recorded on the transfer's row (`tuple_refused`), and the step draws it and says to press
+   Build it again once that is put right, whose Confirm finds
    every file already right.
 5. One transfer runs per setup at a time. A post while one runs is refused saying so,
    with no record, before step 2; the transfer row's index refuses a post that races
@@ -7535,22 +7529,15 @@ the appliance. In order:
 **The tuple's write after the transfer re-checks the person's live admin grant and that
 they are enabled, and not their session** (this document's election of 2026-11-29,
 which the Planner accepted): the post that asked the transfer checked the session, and
-a copy of 58.6 GB can outlast an idle hour, while the transfer's fragment is read
+a copy of 58.6 GB can outlast an idle hour, while the Build step is read again
 without refreshing the session's last use, as the downloads' fragment is. A grant
 withdrawn or a person disabled while the transfer runs writes no tuple, and the
-outcome is `failed`. While the transfer runs, the pane holds Confirm's
-button back; once it ended, the button reads "Confirm again". Once the setup is
-confirmed the fragment draws Check the model in the same pane (above), and once the check
-answers `model_checked` it leads straight to the next page on the path (the operator's
-second walk of 2026-12-03: "we just didnt go strait to the loop page, I had to click a
-sperate link"), which since the operator's design of 2026-12-15 is the agent page with its
-database open (section 6.3), for a person holding a role on the agent, as the confirming
-admin does by Confirm's grant; it leads to the setup's Agent step where no agent
-is paired or where the person holds no role on it, since the agent's pages answer such a
-person as an unknown agent (404), and that step then links none of them. A `done` transfer of a setup still
-open is re-fetched 30 seconds more for the tuple's write, and the pane then says to
-Confirm again. Where the agent's admin link is down or its admin-con takes no
-transfer, the pane says so beside the button before any post.
+outcome is `failed`. While a transfer runs the Build step holds its button, and once one ended short
+of the tuple the button asks what is left (section 6.6), which since the operator's design of
+2026-11-29 and
+second walk of 2026-12-03 ("we just didnt go strait to the loop page, I had to click a
+sperate link") carries the person on with no separate link: the check follows the tuple under the
+same press.
 
 The transfer row and its file rows are the record of what the box reported (migration
 `0039`). The tuple's members stay the pull's record: the box's report proves the copy,
@@ -7582,12 +7569,10 @@ model rows, once it is confirmed. A truncation fires no row trigger, so a statem
 trigger refuses a truncation of the model rows while any setup is confirmed, and a
 truncation of the setups is refused by the references to them and, cascaded, by the
 tuple's guard. So a second Confirm meets a confirmed setup, and the tuple's
-one-per-setup constraint stands behind it. **The confirm page's way forward is Confirm
-itself**: the next page is offered only once the setup is confirmed, and a confirmed
-setup's page draws the tuple from its row alone. **Where no adapter is picked, the
-confirm page reads "none picked: the agent loads its base alone"** in the adapter's
-place and draws no scale row, from the setup before Confirm and from the tuple's row
-after it.
+one-per-setup constraint stands behind it. **The way forward from Confirm is the check**: State is
+offered only once the setup is confirmed and its check passed, and a confirmed
+setup's steps draw what was kept. Where no adapter is picked the tuple holds none, and the agent
+loads its base alone, as the Adapter page says.
 
 **The box is laid from the tuple.** The tuple holds every member the agent is laid from:
 the decoder's artifact, each of its parts' SHA-256 in split order, its file type, the
@@ -8937,9 +8922,7 @@ tab hold them alone, until section 6.5's act (c) homes them on the data cycle.
 agent's state store as it stands now, through a widened seed: the person declares the
 entries the agent's loop reads, fills each with a value, and seeds the system prompt and
 every entry in one act while the agent is unloaded. The loop then reads an entry with its
-normal `read`. **Since act 2a both are the one agent page** (section 6.3): Confirm's Next and
-a passed check of the model open it with its database open, so the state is prepared first,
-and the loop is its other view.
+normal `read`. **Since act 2a both are the one agent page** (section 6.3), the loop its other view.
 
 **The page** (`GET /agents/{agent}/loop?database=open` since act 2a, its old address
 `GET /agents/{agent}/prepare` answering 303 there) stands under the Agent tab. It carries three
@@ -8978,7 +8961,8 @@ head; a file is read into the field by the page's module (`assets/surfaces/prepa
 at most 1 MiB, decoded strictly as UTF-8, a file that is not UTF-8 refused beside the picker
 with the field left as it stood and the picker's selection cleared, so the same file chosen
 again is read again, marking the source `file` until the field is typed in),
-its picker hidden without script, so no upload reaches the server. A save's value is checked by the write
+its picker hidden without script, so no upload reaches the server. A save's value is checked by the
+write
 grammar before any record (400, kept in its form, its refusal the grammar's sentence); its
 grant's refusal record names the draft's identity (`state_draft`); the entry is resolved
 among the live ones (unknown 404, no record) and **the value checked against the entry's
@@ -8990,11 +8974,10 @@ change and an elided line between groups, cut past 400 lines with a sentence; an
 a form carrying the same value over the head the difference was drawn against. The form
 above it keeps what was typed with the version first read, so only Confirm lands it over the
 moved head. A value the same as the head's, a shape revised meanwhile and an entry retired
-meanwhile are refused after the record, 409. **The setup's Agent step** (`/setup/{setup}/agent`,
-the old `/setup/{setup}/prepare` answering 303 there since act 2a) stands on the rail for a
-setup whose agent the person cannot open yet, and links the agent page where they can;
-Confirm's Next and a passed check of the model lead to the agent page with its database open,
-or to this step (section 6.2).
+meanwhile are refused after the record, 409. **The setup's Agent step went on 2026-12-31**: its
+address, `/setup/{setup}/agent`, and
+the old `/setup/{setup}/prepare` answer 303 to the Workbench (section 6.2), and the rail's Agent
+opens the agent's data cycle where the person may open it.
 
 **A declared entry** (`store::state`, migration `0068`, `state_entry`) is a key, a sentence on
 what it holds, and the shape of its value. The key is 1 to 255 bytes, the agent's bound; the
@@ -9634,12 +9617,11 @@ without a grant answers 404, as an unknown one). `run=<run>&turn=<turn>` selects
 window, since turn names begin again in each run. `turn=<turn>` alone selects that turn of the
 latest run holding one, and without `turn` the page opens on the latest turn and follows the
 next as it starts. **The Agent tab
-opens on it** since act (e)'s first stage (R0, 2026-12-24, below): the setup's rail's Agent step
-and the setup's Agent pane link this address where they linked the loop's, and the rail lists
+opens on it** since act (e)'s first stage (R0, 2026-12-24, below): the setup's rail's Agent links
+this address where it linked the loop's, and the rail lists
 the data cycle and the database. Since R1 (2026-12-24,
 below) the ring is gone: the loop's address answers 303 here wherever its query does not
-open the database, and the agent's own page links this address. Confirm's Next and a
-passed check of the model keep opening the database until act (c) lands whole (below). The
+open the database, and the agent's own page links this address. The
 address and the window below stand on the operator's word of 2026-12-17.
 
 **The lanes.**
@@ -10239,14 +10221,15 @@ Prepare state page holds until their pull requests land. Section 6.4's page no l
 
 **A new agent is a fresh appliance** (the operator's words of 2026-12-22). The operator
 makes a VM in the hypervisor, does the steps every VM appliance takes, and starts the
-appliance's setup. Then come New agent, the pairing and Confirm (section 8.2). After
+appliance's setup. Then come the pairing, on the Workbench's Pair step, and Confirm (section 8.2).
+After
 Confirm, the appliance's setup reads the laying and makes the agent, and a saved schema
 version is laid as that agent's first. The operator never makes an agent by hand. The
 page's note says so too: "After Confirm, the appliance makes the agent by itself, and the
 Workbench waits for it."
 
-**Once act (c) lands**, Confirm's Next and a passed check of the model open this page, and
-the Prepare state page stands until act (e) removes it.
+**Once act (c) lands**, the Prepare state page stands until act (e) removes it. Confirm's page and
+its Next went on 2026-12-31: the Workbench's Build step leads on to State (section 6.6).
 
 **Planned by the data cycle** (the operator's ruling of 2026-12-17). Act (a) is this
 section. Act (b) is the view-only page: the address, the four lanes and the band, a live
@@ -10435,9 +10418,10 @@ to: web-the-chat-places-a-turn-and-records-no-text
 approval of 2026-12-28 of the plan of that day, after the first full walk: "That whole
 workflow should have been on the same page, it feels like, and it should have been moving
 left to right." The brief is `docs/project/brief-2026-12-28-the-workbench.md`. Its jobs are
-**Make an agent** and **Talk**; Look at a turn follows in an act of its own. It is new
-screens over the handlers the older pages use: no frame, no verb and no connector's rule is
-new here, and every check a handler makes it makes for the Workbench too.
+**Make an agent** and **Talk**; Look at a turn follows in an act of its own. It was built as new
+screens over the handlers the older pages used: no frame, no verb and no connector's rule was
+new with it, and every check a handler makes it makes for the Workbench too. Since the operator's
+ruling of 2026-12-31 it is the one way to build an agent (section 6.2).
 
 **The addresses.**
 
@@ -10452,7 +10436,7 @@ new here, and every check a handler makes it makes for the Workbench too.
   page, both drawn for an agent they hold a live grant on.
 - Each step's writes are posts under its own address, listed with the step.
 
-Make an agent is an admin's, as the setup pages are (section 6.2), since a setup comes
+Make an agent is an admin's, as the Adapter and Pair pages are (section 6.2), since a setup comes
 before the agent's row. From State on, each act is asked as the person's own under their
 grants on the agent, which Confirm gave them (section 6.2).
 
@@ -10464,7 +10448,9 @@ scrolls in a box of its own, one at a time. It is drawn for a window of 1366 by 
 declaration's members as they are fixed, each from the row that holds it, a member not yet
 fixed said so. Below that width a button in the foot, "The agent so far", opens the same
 panel over the stage, and Escape or a click beside it closes it. The panel names no file of
-the appliance's, since nothing reports one to Weaver Web.
+the appliance's, since nothing reports one to Weaver Web. On a setup's steps it ends with a link,
+"What the appliance reported", to the setup's Pair page, which holds the report and the directories
+as mounted (section 6.2).
 
 **The steps are links, left to right**: a step done carries its result in a few words and
 opens it again; the one open is marked as the current step; one not yet reached is named and
@@ -10492,14 +10478,20 @@ window or a second person opens on the same step:
 | Load | the register's row reads the agent loaded, its state installed before it | the load state |
 | Talk | never: it is the last | |
 
-**A step's answer stays on the Workbench.** Each post runs the older page's handler and
+**A step's answer stays on the Workbench.** Each post runs its handler and
 reads its answer: a success draws the next step, which so opens by itself; **a refusal is
 drawn on the step it was posted from, in the handler's own words, with what to do next**, and
 the fields stand as they were. With no script the step is drawn whole again from what is
 stored, so there what was typed is typed again. A lost session says so and links to sign in.
 
-**Pair** draws New agent's one form (section 6.2): the appliances waiting, the fingerprint to
-compare, the agent's name with its rule in one line, and the code. The list of appliances
+**Pair** says what to do at the appliance in four steps: start it with its two disks and sign in at
+its console as its starting user; run `weaver-setup` with root's authority, which prepares its disks
+and marks its cards; give it Weaver Web's address and port, `link_address` else `link_listen` and
+never the data door's, with a warning where that address is a loopback or an unspecified one, since
+no appliance can reach it; and it shows a fingerprint and a code. The command and the starting user
+are each written once (`SETUP_COMMAND` and `STARTING_USER` in `surfaces::setup`). Then stands one
+form: the appliances waiting, the agent's name with its rule in one line, the code, and the
+fingerprint to compare (section 8.2). The list of appliances
 waiting is read again every 3 seconds, so no link refreshes it, and the read leaves the fields
 as they stand: it answers 204 while the same appliances wait, and none is made while the
 pairing is asked. One appliance alone is chosen already, its fingerprint and code still the
@@ -10510,12 +10502,14 @@ typed, as the appliance arrives and at the press.
 **Where the appliance chosen waits no longer, none is chosen in its place**: the list says so,
 and the code and the comparison are cleared, since both were that one's. Setups paired and not
 yet built are listed beside it, each opening on its own step: an open one, and a confirmed one
-whose model's check has not passed and which has no schema laid.
+whose model's check has not passed and which has no schema laid. Setups begun before and not paired
+are listed too, each with a link to its Pair page, and the list releases and deletes nothing (the
+Planner's decision of 2026-11-26 on the review of pull request 214, the operator's to overrule).
 
 **Model** lists the decoders picked before whose every file stands in this server's cache, and
 the models of a repository looked up by its name and branch, through section 6.2's models
 handlers. An adapter is optional: with none the agent loads its
-base alone, and the step links the older Adapter page. A pick begins its pull, and the next
+base alone, and the step links the Adapter page. A pick begins its pull, and the next
 step opens at once; the pull's progress is Build's to show.
 
 **Place** draws the appliance's cards and the context length, with section 6.2's bounds and
@@ -10533,7 +10527,11 @@ and the step draws each as it ends:
 3. **The appliance makes the agent.** Nothing reports that to Weaver Web. **It is read from
    the ceiling**: the agent stands made once an admission declares a ceiling carrying
    `check-model`, which the service names only for an agent it holds. The empty ceiling's
-   retry (section 7.2) is what reads it, at 30 seconds while a build waits.
+   retry (section 7.2) is what reads it, at 30 seconds while a build waits. While admin-con is not
+   connected the part says so as it waits. **"Read the grants
+   again"** (section 2.13) stands under this part where the connection states the model's check, its
+   ceiling lacks `check-model`, the person's grants carry it, and no build runs, or one runs over a
+   ceiling that is not empty; its way back is the Build step.
 4. **The model is checked**, by one `check-model` ask as the person who pressed the button,
    with its own first record and outcome (sections 6.2 and 7.6). The ask reads the person's
    session and grants as any ask does, so where the session ended meanwhile nothing is
@@ -10548,8 +10546,8 @@ admin-con or is older than it, or a registration that ended. The build is
 held in the server's memory, so a restart ends it: the rows then say what is done, and the
 button asks the rest. The press names the setup's version as the page read it, which guards the
 copy alone: once the setup is confirmed, the check is asked whatever version the form holds. A
-row written after a build stopped is drawn in place of its words, and a copy begun on the older
-page holds the button while it runs. **The step is read again every 3 seconds while its button
+row written after a build stopped is drawn in place of its words, and a copy that runs with no build
+holding it holds the button while it runs. **The step is read again every 3 seconds while its button
 is held**, without refreshing the session's last use (`GET /workbench/make/{su}/now`), and
 leads on once another step comes next. **A failure on a step opens with a plain sentence and
 what to do**, and the appliance's own words, a refusal's `kind` among them, stand last, so none
@@ -10853,10 +10851,18 @@ faint text stands at 5.4:1 or more on every surface, 4.2:1 before, and the borde
 clearer (`text-3`, `hair` and `hair-2` in `docs/design/system/tokens.json`).
 
 **The Board went by the operator's word of 2026-12-30** (section 6.3), and the Database view
-stands until its rows, prompt, save points and entries have a home. The
-Agents list's Make an agent button opens the Workbench, and the Workbench links the older New agent
-page. What each older page's removal needs
-is its own act's.
+stands until its rows, prompt, save points and entries have a home.
+
+**The older way to build an agent went by the operator's ruling of 2026-12-31**: New agent, Models,
+Placement, Confirm and Agent are pages no more, their addresses leading to the Workbench (section
+6.2), and the Pair page and the Adapter page stand. The Agents list's one button opens the
+Workbench. **What those pages drew and no screen draws now stays in the database**: Confirm's table
+of every member with its source, the tuple's identity and who confirmed it when, the sentence for a
+tuple confirmed before the precision was declared, the copy's table of every file, and the
+placement's table of the model's layers, and what a passed check read, its file type and its count
+of files. New agent's trusted-network note, its disk sizes and what
+an agent needs are said on no screen, and the "Not in this version" notes of those pages went with
+them, and so did the check's note that a load made at the appliance's console records no first load.
 
 ```graph
 node: web-the-workbench-opens-on-the-step-the-stored-facts-say-comes-next
@@ -16347,7 +16353,7 @@ part.
 An enrollment whose box and name match a live row, and the row's author with the
 exchange's audit principal, are settled below.
 
-**The pending enrollment is New agent's post**, on the operator's rulings of 2026-11-25
+**The pending enrollment is the Pair step's post**, on the operator's rulings of 2026-11-25
 and the brief of that date (section 6.2): the agent's name, the waiting appliance the
 operator chose by its handle, and the code, entered in one form, so the one-time code is
 bound to one connection the operator chose and cannot enroll an appliance the operator
@@ -16360,9 +16366,9 @@ built, on this document's election of 2026-11-17, and its code's field binds the
 to it. **As built, a
 pending enrollment cannot be a register row**, because a row holding no live credential
 is retired and never live again (section 2.12), so it stands apart from the register
-until its exchange writes the row with admin-con's credential live. It is an admin's, as the
-setup pages are (section 6.2) and as registration is (section 2.13). **Entering a code
-is an admin write** in section 2.13's order. On New agent: the name read by the start
+until its exchange writes the row with admin-con's credential live. It is an admin's, as the Adapter
+and Pair pages are (section 6.2) and as registration is (section 2.13). **Entering a code
+is an admin write** in section 2.13's order. On the Pair step: the name read by the start
 page's rule, the handle, the code and the comparison's box read to their shapes, each
 refused with no record; the admin gate with its one refusal record; the name checked
 free of an open setup, one refusal record where it is not, and the handle resolved to a
@@ -16371,9 +16377,9 @@ minutes passed lately, as its wait ended; the name checked free of a live agent 
 the chosen appliance claims to be, one refusal record where it is not; then the chosen
 connection's code compared alone, never another's. **A name taken on that machine is said
 beside the name**, that an agent of that name stands there and this one needs another, and
-no retire is offered: a new agent takes a new name. On the Workbench it is said while the
-name is typed, by a read of its own that writes nothing. On both pages it is said wherever
-the page is drawn with a name and an appliance chosen, and at the press, whose refusal at
+no retire is offered: a new agent takes a new name. It is said while the
+name is typed, by a read of its own that writes nothing, and wherever
+the step is drawn with a name and an appliance chosen, and at the press, whose refusal at
 the form's top says that nothing was sent to the appliance and that its code still counts.
 It goes with the appliance it is about. Where the row is written between that check and the
 exchange's own, the refusal at the form's top says it whole, and that the code is spent.
@@ -16391,7 +16397,8 @@ is never called gone, and whether its code was compared is not known. The form m
 choice, the comparison's box, the name and the code `required`, the server's checks
 standing beside, and offers Finalize the pairing only once an appliance is listed. On a
 setup begun the old way, a code that
-matches no waiting connection is one refusal record. **An entry runs from the field's lock to its outcome's
+matches no waiting connection is one refusal record. **An entry runs from the field's lock to its
+outcome's
 record in a task the request cannot cancel**, as a person's ask does (section 2.13), so
 a box whose code matched is answered and its act recorded though the request that
 entered it is gone. **The page reads an entry in Crockford's form** before
@@ -16399,21 +16406,22 @@ it compares: it uppercases the entry, drops spaces and hyphens, and reads I and 
 and O as 0. An entry that is not then ten characters of the code's alphabet (the
 one-time secret, below) is refused at section 2.13's first step and answered as
 malformed, so the operator knows to retype it, and it writes no record and is no miss.
-**On New agent a malformed entry is drawn back into the page** (the review of pull
+**On the Pair step a malformed entry is drawn back into the step** (the review of pull
 request 214, finding 7): a refused name, no appliance's handle, a code not of its
-alphabet and an unticked comparison each answer New agent drawn again at 400, with the
+alphabet and an unticked comparison each answer the Pair step drawn again at 400, with the
 words, the name as typed and the chosen appliance kept and the code's field empty, as
-every later refusal is drawn. To stay no miss it reads the admin's session as New agent's
+every later refusal is drawn. To stay no miss it reads the admin's session as the Pair step's
 own page reads it, mints no setup key, writes no record and asks no connection, and
-whoever is not an admin is answered as that page answers. **Every refusal New agent
-draws stands at the top of its form**, in a fail status, the form posting to
-`/pair#finalize` so the browser lands on it with no script, **and every one is logged**:
+whoever is not an admin is answered as that page answers. **Every refusal the Pair step
+draws stands on it**, in a fail status (section 6.6), **and every one is logged**:
 one line at warn naming the refusal, the admin who posted, the agent's name as typed and
 the words the page draws, the line's own time saying when, and never the code (the
 Planner's brief of 2026-11-28, part 2: a refusal the operator did not notice could not
 be read afterwards). The log line is the record of a refusal that writes no audit
-record, and stands beside the audit record of one that writes it. On a setup begun the old way, five misses close its code field for ten minutes from the
-fifth, the life of a waiting connection. A pending enrollment ends with its exchange, which links the
+record, and stands beside the audit record of one that writes it. On a setup begun the old way, five
+misses close its code field for ten minutes from the
+fifth, the life of a waiting connection. A pending enrollment ends with its exchange, which links
+the
 setup row to the row it writes. A waiting connection that expires leaves the setup in
 its pairing step, and the box dials again.
 
@@ -16439,7 +16447,8 @@ version, version 1 among them; a `format` missing, of another type or given twic
 the report's top; or a report from which the reader reads no member, though the
 frame's check took it as one JSON object (whitespace past one newline after it). A
 report opening with a byte-order mark is refused `report_refused` first, since the
-frame's check takes no U+FEFF as white space. The console cannot say such a report is version 2, so the box is
+frame's check takes no U+FEFF as white space. The console cannot say such a report is version 2, so
+the box is
 not listed. Nothing else of the report is judged at the frame: a report of version 2
 the reader refuses for another cause pairs, and the Pair page shows its cause. A
 report's text is the frame's JSON string, so it is UTF-8 by the frame's own grammar;
@@ -16458,8 +16467,8 @@ the frame could carry two reports of 64 KiB each escaped as JSON strings with ro
 the request, and kept, since one report needs less, so the table holds at
 most 16 such frames; a longer line is closed unanswered. The server sends a
 heartbeat while the box waits, and ten minutes from the dial it closes the connection
-`expired`, the life the rulings name. **New agent lists the appliances waiting**, under
-"Appliances awaiting final initialization", each by the name typed in its setup script,
+`expired`, the life the rulings name. **The Pair step lists the appliances waiting**, under
+"Appliances waiting", each by the name typed in its setup script,
 its peer address and how long it has waited, marked as the appliance's claim, beside the
 console's fingerprint and the form. **Each is chosen by its handle**: sixteen lowercase
 hex drawn from the operating system's random source when its connection takes its
@@ -16467,8 +16476,8 @@ place, which names the connection to the form and is never its code. The latest 
 handles whose wait ended are kept in memory, so a post choosing one says so. The Pair page
 of a setup begun the old way lists them as built. **The localhost warning of section 6.2
 reads the pairing connection's peer address** once a box has dialed: a box on a
-loopback address is the console's own machine, and with the setup a virtual machine, as
-New agent's always is, the page warns and never refuses.
+loopback address is the console's own machine, and with the setup a virtual machine, as the Pair
+step's always is, the step says so beside that appliance and never refuses.
 
 **The pairing.** The operator signs in at the appliance's console as its starting user,
 since the appliance ships with SSH off (the Planner's brief of 2026-11-28, on the
@@ -16477,25 +16486,29 @@ and runs the setup script by one command, with no auto-run at the first login (t
 operator's rulings of 2026-11-25, superseding the console prompt of the ruling of
 2026-11-23). The script walks the operator through finishing setup, the cards and the
 disks included, and ends in pairing with Weaver Web. It asks for the console's address
-on the management plane, and for the appliance's name. The box dials the console over TLS and shows a short one-time code and the
+on the management plane, and for the appliance's name. The box dials the console over TLS and shows
+a short one-time code and the
 fingerprint of the certificate it met, on the operator's rulings of 2026-11-16 (setup
 pages) and their addendum, which supersede the line the operator ran in the appliance
-over SSH; the script itself runs at the console. On New
-agent the operator compares the fingerprint with the console's own, chooses the
-appliance, names the agent and enters the code. **New agent says what to do at the
-appliance** in five steps: start it with its two disks and sign in at its console as its
-starting user, run the command, the script's work, Weaver Web's management address and
-port at step 4, and the script's dial, which lists the appliance below. The command is
+over SSH; the script itself runs at the console. On the Pair step the operator compares the
+fingerprint with the console's own, chooses the
+appliance, names the agent and enters the code. **The Pair step says what to do at the
+appliance** in four steps: start it with its two disks and sign in at its console as its
+starting user, run the command with root's authority, which prepares the disks and the cards, give
+it Weaver Web's management address and port, and the script shows a fingerprint and a code. The
+command is
 the WeaverAgent seat's script's name as it stands, written once (`SETUP_COMMAND` in
-`surfaces::setup`), and the starting user and the first password are named nowhere until
-the operator rules, each written once beside it, so the answer changes one line. The
+`surfaces::setup`), the starting user is written once beside it (`STARTING_USER`), and no first
+password is named. The
 Pair page of a setup begun the old way says what it said as built. The pairing belongs
-with the connectors and serves a host too. The members are ruled: the console's address and port, the code,
+with the connectors and serves a host too. The members are ruled: the console's address and port,
+the code,
 and the console's certificate fingerprint, which the operator compares. **As built, the
 link address `register` writes into admin-con's config is `link_address`, else
 `link_listen`, and into gate-con's `gate_address`, else `gate_listen`, else admin-con's**
 (`ServerConfig` in `src/config.rs`, the two doors of section 8), and that is the address
-a connector dials. The pairing dials the management door alone. **The fingerprint is the authority's**, on this document's election of
+a connector dials. The pairing dials the management door alone. **The fingerprint is the
+authority's**, on this document's election of
 2026-11-17: the certificate every connector pins (`link::authority`, `certificate_pem`)
 and `authority init` answers. As built the listener's handshake presents the server's
 own certificate alone (`server_tls`), so the pairing's configuration presents a chain of
@@ -16560,7 +16573,7 @@ which is why the fingerprint's comparison is never skipped: such a party holds n
 the console's, so it presents a chain of its own, and the fingerprint the box prints is
 not the console's. The code is single-use, since a match spends its connection, its life
 is its connection's ten minutes, and its attempts are three misses on its connection
-when chosen on New agent, or five on a setup begun the old way (the pending enrollment,
+when chosen on the Pair step, or five on a setup begun the old way (the pending enrollment,
 above). Every token the store holds as built is kept as its digest
 (sections 2.8 and 2.13), and the code is never held. **A match spends its connection
 only once its entry holds it**: a comparison the entry stopped waiting for, past the 5 s
@@ -16591,7 +16604,7 @@ authority's fingerprint at its console. Once the operator has compared the finge
 and entered the code on the Pair page, and the console has matched it to one waiting
 connection, the console takes six steps under the authority lock:
 1. It refuses `setup_closed` where the setup has left its pairing step since the entry,
-   or, for New agent's entry, where a setup of its identity stands or an open setup now
+   or, for the Pair step's entry, where a setup of its identity stands or an open setup now
    holds the name, and `box_and_name_live` where a live row holds the box the connection
    claims and the setup's name, with the register's retire offered on the Pair page of a
    setup begun the old way, whose name is set. **The check is a register write
@@ -16610,8 +16623,9 @@ connection, the console takes six steps under the authority lock:
 6. It writes the register row of section 2.12 with admin-con's fingerprint live and the
    gate plane not enrolled, the first frame's reports on the setup, each the latest of
    its stage, and the setup
-   row's link to it, for New agent's entry the setup itself made in the same write and
-   refused `setup_closed` where an open setup took the name since step 1, in one identity transaction that first re-checks the session and
+   row's link to it, for the Pair step's entry the setup itself made in the same write and
+   refused `setup_closed` where an open setup took the name since step 1, in one identity
+   transaction that first re-checks the session and
    the admin grant, with the audit's outcome naming the first record, and then sends its
    last word.
 
@@ -16649,7 +16663,7 @@ box's credentials, which match nothing the box holds. `pair`'s `unknown` line ca
 `admin`, the fingerprint of the answer's certificate, the setup script shows it and asks
 the operator whether the page shows the same, and it adopts only where the operator
 confirms it. Otherwise the box pairs again, so `pair` and `replace box` resolve one
-way. **New agent's unknown answer draws the same rows**, the register's live rows holding
+way. **The Pair step's unknown answer draws the same rows**, the register's live rows holding
 the name below its words, each by its agent, its box and its live credentials'
 fingerprints, since no other page shows a row's admin fingerprint (the review of pull
 request 214, finding 8). The rows are as read when the page is drawn, and the write's
@@ -16906,7 +16920,8 @@ loop's install, which enrolls gate-con, and the pairing runs neither:
    - `paired` (0), with `agent`, `agent_id` and `box`, the answer written
    - `refused` (4), with `reason`: `busy`, `box_and_name_live`, `setup_closed`,
      `request_refused`, `frame_refused`, `no_report`, `report_refused`,
-     `format_refused` or `code_missed`, the last when the operator's third miss on New agent closed the
+     `format_refused` or `code_missed`, the last when the operator's third miss on the Pair step
+     closed the
      connection, so the setup script dials anew
    - `expired` (5), the window past with no code entered
    - `unreachable` (3), with the address it dialed
@@ -16959,7 +16974,7 @@ ruling of 2026-11-15 that a new image is a new enrollment and on this document's
 election of 2026-11-17 that a row's box changes through this write alone (section 2.12).
 The keys and certificates stand on the root disk and the agent's state drive, its folder
 and its save points, carries over, so the new image runs `request` and `pair` as a new
-box does. New agent names the agent that stands, and the Pair page asks whether to
+box does. The Pair step names the agent that stands, and the Pair page asks whether to
 replace its box, saying that the old box's credentials end. After the fingerprint and
 the code, one audited write in section 2.13's order, its action `replace box`, does what
 `rotate` does as built, with the box changed: the old box's live credentials revoked and
@@ -17054,8 +17069,8 @@ operator's rulings of 2026-11-14 and 2026-11-15 and the operator's rulings of 20
 
 **The model store.** On the operator's rulings of 2026-11-16 (setup pages) the console
 pulls models from Hugging Face alone, a local source and the other sources being later,
-through the operator's Hugging Face account, connected once as a console setting before
-New agent with a read-only or a read-write token. A pull records the repository,
+through the operator's Hugging Face account, connected once as a console setting before the Pair
+step with a read-only or a read-write token. A pull records the repository,
 the commit, every file's SHA-256 and size, one per part for a split model, the account
 that pulled and the time. Each download goes through the commit and never through a
 branch name, and the console hashes each file after download and compares. The pulled
@@ -17139,7 +17154,7 @@ makes three asks:
   - `replacement`, `true` where the setup's pairing was the replace-box write (section
     8.2) and `false` where it wrote a new row. The drive setup does not read it, since it
     has no replacement case (the operator's ruling of 2026-11-24, section 8.2)
-  - `models`, absent until the models page's first pick, then one entry per role the
+  - `models`, absent until the first pick, then one entry per role the
     setup holds, `decoder` and, where one is picked, `adapter`, each with `repository`,
     `commit`, `artifact` (the path of the choice's first part, or of the adapter's one
     file), `files` (each with `path`, `blob`, `bytes` and `sha256`) and `pull`
@@ -17243,7 +17258,8 @@ These are this document's election of 2026-11-18.
 **A `cache_fault` tells the box neither to wait nor to retry**, since the fault is the
 console's and no rerun clears it. The console logs it, naming the agent, the blob and
 the cause. On an open setup the operator repairs the cache by picking the choice again
-on the models page, which asks a new pull that finds each blob hashing to its SHA-256
+on the Model step or the Adapter page, which asks a new pull that finds each blob hashing to its
+SHA-256
 and fetches the one that does not (section 2.15), and the box's next `setup pull` is
 served once that pull is verified. A confirmed setup takes no pick (section 6.2), so its
 own pages offer no repair. A pick of the same files on an open setup repairs it, since
@@ -18200,7 +18216,7 @@ ran.
 | a first frame without a `pairing` stage report is refused `no_report`, and one whose report is not one JSON object within 64 KiB is refused `report_refused`, each before the box is listed; a frame carrying a report at version 1's stage `drives`, alone or beside a `pairing` report, is refused `frame_refused` | perturbation in `src/link/pairing_tests.rs`, `a_first_frame_without_a_report_is_refused_no_report` and `a_report_that_is_not_one_object_within_64_kib_is_refused`: a hello with no report, one whose report is an array, one past 64 KiB and one naming `pairing` twice each hear their refusal and none is listed. Drop the checks at the first frame, and the box is listed. Read `drives` as `pairing` (a serde alias), and the two frames naming `drives` are not refused `frame_refused` (measured 2026-11-25) |
 | a first frame whose report's `format` does not read as `weaver-survey/2` is refused `format_refused` before the box is listed, whatever the cause, and a report of version 2 refused by the reader for another cause waits | perturbation in `src/link/pairing_tests.rs`, `a_report_not_of_version_2_by_its_format_is_refused_format_refused`, version 1's worked example, version 3, a version with a trailing space, `format` missing, null, a number or given twice, and whitespace past one newline each refused `format_refused`, a lone surrogate refused `frame_refused`, two reports of version 2 refused by the reader for other causes waiting, and a report opening with a byte-order mark refused `report_refused` first, and in `src/survey_tests.rs`, `the_first_frame_reads_the_format_alone`, each case by its outcome: drop the format's check at the frame, and the reports of other versions wait; take a `format` given twice, or read the report with its trailing whitespace trimmed, and both tests fail (each measured 2026-11-25); let the frame's check take a byte-order mark as white space, and the marked report hears `format_refused` (measured 2026-11-26) |
 | the Pair page's report draws the network as a group, each plane's address and prefix length and `separate` or `shared`, and where a drive is not mounted one sentence per case naming the report's place, none where both are mounted; the Pair page's directories as mounted name no default path | perturbation in `src/setup_panes_tests.rs`, `the_pair_page_draws_the_network_and_what_a_blank_appliance_lacks`, the laid report, the state drive alone and the models drive alone not mounted, and the image proof's shape (both not mounted, one address as both planes under `shared`): draw the state place where the models place belongs in the sentence for both, draw the data plane's address or its prefix length in the management row (one case gives the planes 26 and 22), draw no sentence, or put the default path back in the Pair page's directories, and the test fails (each measured 2026-11-26) |
-| the reports land with the row in one transaction, and nothing of a report is drawn before the code matches | perturbation in `src/enrollment_tests.rs`, `the_report_lands_with_the_row_in_one_transaction`, `a_lost_word_writes_no_row` and `nothing_of_a_report_is_drawn_before_the_code_matches`: a pairing leaves the first frame's `pairing` and `drives` reports on the setup byte for byte, a lost word leaves neither row nor report, and while two boxes wait with reports neither New agent nor the Pair page draws a member of either, though each lists both appliances. Drop the reports' insert, and the setup holds none; write the reports before the row's transaction, and a lost word leaves a report; draw a waiting box's report on its row, and the Pair page carries its member |
+| the reports land with the row in one transaction, and nothing of a report is drawn before the code matches | perturbation in `src/enrollment_tests.rs`, `the_report_lands_with_the_row_in_one_transaction`, `a_lost_word_writes_no_row` and `nothing_of_a_report_is_drawn_before_the_code_matches`: a pairing leaves the first frame's `pairing` and `drives` reports on the setup byte for byte, a lost word leaves neither row nor report, and while two boxes wait with reports neither the Pair step nor the Pair page draws a member of either, though each lists both appliances. Drop the reports' insert, and the setup holds none; write the reports before the row's transaction, and a lost word leaves a report; draw a waiting box's report on its row, and the Pair page carries its member |
 | at most 16 boxes wait in all and 4 from one peer address, the first frame within 10 s and 288 KiB, and ten minutes from the dial the console closes the connection `expired` | perturbation in `src/link/pairing_tests.rs`, each bound alone, the time bounds shortened: the fifth box from one address and the seventeenth in all are refused `busy`, a silent box and a first line past 288 KiB are closed unanswered and give their places back, and a box past its life hears `expired`. Drop any one bound, and its box is held |
 | the server never asks a verb outside the agent's ceiling | perturbation: drop the ceiling check, ask a verb admin-con's hello did not declare, and it leaves the server; and admin-con's half, drop its typed error answer, and it reaches the invoker. **One clause is owed**: check against the row's copy, narrow the ceiling by reconnecting between the check and the enqueue, and an ask outside the new ceiling leaves. The race has no deterministic staging, and the guard is held by review: the check reads the live connection's ceiling under the live map's lock that finds the connection |
 | a verb its principal may not ask is refused before an ask | perturbation, in `src/verbs_tests.rs` against the real listener and a fake admin-con: drop the grant check, and an observer's `stop` leaves the server; drop the session's re-check under the hold, disable the person between the gate and the check, and the ask leaves; release the hold before the enqueue, and a revocation commits while the frame of the ask it revoked is still to be sent; reserve the slot under the hold, and a grant's removal waits on a stalled connector; run the ask in the request's own future, and a dropped request loses an authorized ask after its first, and a refusal its record; admit every ask, and a client posting past its share detaches tasks without bound; drop the per-connection cap on persons' slots, and asks parked on the server's own waits take the channel and an opening's `show` waits behind them; read the grants without the deadline, and an ask stalled on the store never answers and keeps its place; answer no grant with 403, and the page tells a stranger the agent exists. The server's `show`-only rule stands in the row of its asks, and the register verbs through the server in their own row |
@@ -18236,7 +18252,7 @@ ran.
 | the host's write of a role refuses a stale version | perturbation in `src/host_tests.rs`: drop the version from the role's update, hold one write after its read while another commits, and the held write overwrites the other's verbs. A grant's removal carries its version too; the re-check of its liveness under the exclusion already refuses a grant another removal revoked, so the version adds no instrument of its own there |
 | a person's name stays unique in its canonical form at rename | perturbation in `src/admin_tests.rs`: drop the check at rename, and a rename to a name another person's form already holds, in case or in width, fails at the store's key as a fault rather than refusing; drop that key too, and it lands; leave the person's own row in the check, and a person renamed to their own name in another case is refused |
 | an admin's write to a person is refused without a live admin grant, re-checked in its transaction, never on their own row, never leaves no enabled admin, and a disable revokes the outstanding token | perturbation in `src/admin_tests.rs`: drop the page's admin check, and a person holding no live admin grant reads every person; drop the write's admin check at the surface, and such a person's write is audited as begun rather than refused; drop the live admin grant from the transaction's re-check, revoke the grant between the surface's read and the write, and the write lands; take the disable's transaction without the exclusion, have two admins disable each other at once, and no enabled admin remains; drop the session's standing from the re-check, and the second of those disables is refused only as the last admin; drop the count of the admins that would remain, and the last enabled admin is disabled; drop the disable's or the rename's own-row refusal, and an admin disables or renames themselves; drop the token's revocation from the disable, and a disabled person's token stays live; drop the passkey check at the admin's token, and a token is issued for a person holding a credential; drop the name's check at the admin's enroll, and a taken name fails at the store's key as a fault rather than refusing; drop the version from the rename, and a rename from a stale page lands; drop the identity shape's refusal from the rename, and a name spells an identity; drop the first record, and a write lands unaudited; drop `no-store` from the token's answer, and it may be cached; drop the parse of a submitted identity at the boundary, at any of the four writes naming a person, and a malformed one is the server's failure (500) rather than the ask's (400); drop it at a passkey's removal, and the audit's passkey target check refuses a malformed one as the server's failure (500); drop that check too, and a malformed passkey lands an audit row as the removal's target |
-| an admin write runs from its first record to its outcome in a task the request cannot cancel | perturbation, one test per surface file, each of the twenty-six writes in turn: its request dropped while its first record is held (`READ_HOLD`, at `first_of`), the write lands, its first record is answered by its `ok` outcome, and the next page view reads the state it left. `src/admin_tests.rs`: the five writes to persons. `src/grants_tests.rs`: grant add, grant remove and role set. `src/agents_tests.rs`: register, rotate, revoke and retire, a register's and a rotation's two client configs held for the session that minted them. `src/hugging_face_tests.rs`: connect, check and disconnect. `src/model_pull_tests.rs`: a pull's cancel, the puller still told.  `src/setup_tests.rs`: the Pair page's write; New agent's entry in `src/enrollment_tests.rs`. `src/setup_models_tests.rs`: a pick, its pull run to verified, and the adapter's drop. `src/setup_place_tests.rs`: a placement and Confirm. `src/claude_code_tests.rs`: the app prompt's save, restore and way back to the shipped text, and the mode's switch. Run step four in the request's own future (`admin::step_four` awaiting it in place), and the first write's outcome never comes in each of the ten tests. Leave the cancel's signal out of its task, and the next pull waits behind the cancelled one (each measured) |
+| an admin write runs from its first record to its outcome in a task the request cannot cancel | perturbation, one test per surface file, each of the twenty-six writes in turn: its request dropped while its first record is held (`READ_HOLD`, at `first_of`), the write lands, its first record is answered by its `ok` outcome, and the next page view reads the state it left. `src/admin_tests.rs`: the five writes to persons. `src/grants_tests.rs`: grant add, grant remove and role set. `src/agents_tests.rs`: register, rotate, revoke and retire, a register's and a rotation's two client configs held for the session that minted them. `src/hugging_face_tests.rs`: connect, check and disconnect. `src/model_pull_tests.rs`: a pull's cancel, the puller still told.  `src/setup_tests.rs`: the Pair page's write; the Pair step's entry in `src/enrollment_tests.rs`. `src/setup_models_tests.rs`: a pick, its pull run to verified, and the adapter's drop. `src/setup_place_tests.rs`: a placement and Confirm. `src/claude_code_tests.rs`: the app prompt's save, restore and way back to the shipped text, and the mode's switch. Run step four in the request's own future (`admin::step_four` awaiting it in place), and the first write's outcome never comes in each of the ten tests. Leave the cancel's signal out of its task, and the next pull waits behind the cancelled one (each measured) |
 | an admin write's step four is bounded from its place until its COMMIT is sent, never sends one past it, and runs to its end once it has | perturbation through the real router, session gate and store, the bound shortened. `src/deadline.rs`, `a_step_whose_commit_went_out_runs_past_its_deadline`, `a_step_short_of_its_commit_at_its_deadline_is_never_sent` and `a_mark_outside_a_bounded_step_is_no_mark`: the mark set by `store::commit` alone ends the bound. `src/admin_tests.rs`, `an_admin_write_stalled_past_its_bound_never_commits`: a rename held just before its COMMIT to its very deadline, the bound 1.5 s, is answered 503 at the bound, the hold never let go, the name stands, its first record reads with no outcome, and no connection stays lent or transaction open; a retry then lands. `an_admin_write_whose_commit_answers_past_its_bound_is_answered_as_made`, `a_token_whose_commit_answers_past_its_bound_is_shown_once` (`src/admin_tests.rs`), `a_rotation_whose_commit_answers_past_its_bound_hands_its_pair_over` (`src/agents_tests.rs`) and `a_cancel_whose_commit_answers_past_its_bound_reaches_the_puller` (`src/model_pull_tests.rs`): each held just after its COMMIT answered until past the deadline, and each answered as made, the name changed, the token shown once and live, both configs handed over and the new one admitted, the puller told and its held pull stopped. Their converses, `a_token_stalled_before_its_commit_is_not_issued`, `a_rotation_stalled_before_its_commit_is_not_made` and `a_cancel_stalled_before_its_commit_is_not_made`: held just before the COMMIT, each answered 503 "not made", the COMMIT never sent and nothing changed. `src/grants_tests.rs`, `a_dropped_grant_add_never_lands_after_its_retry_and_a_removal`: the add's request dropped while held before its first record, the bound 3 s, a retry lands and a removal follows before the deadline step four recorded, step four reports the first dropped, its hold is let go, and the removal stands, the add's one first record the retry's. Bound step four with `deadline::before`, and the four answered-past-the-bound tests fail, answered 503 "not made". Await it with no bound, and the held COMMITs go out, the stalled rename landing and the token issued, the rotation made and the pull cancelled with no 503, and the late grant is never reported dropped. Bound it with tokio's `timeout_at`, and both sets fail, the holds before the COMMIT let go at the deadline (each measured 2026-11-18) |
 | a registration asks for a key that offers itself and takes one that cannot, for a person's first passkey and for each one after it, and the ways a key is reached are kept as the browser reports them and listed with the key at sign-in and at the fresh assertion; a key whose row holds none signs in as it did (section 2.13) | perturbations, through a soft passkey, each measured to fail 2026-12-29: in `src/sign_in_tests.rs`, `a_key_is_asked_to_offer_itself_and_listed_with_its_ways`, leave the library's own options, and the key is asked not to offer itself; leave the library's own passkey, and no way is listed; keep an unknown way out and list the rest, and a list with a way missing is sent; keep what was named twice, and it is listed twice; in `src/keys_tests.rs`, `a_second_key_is_asked_to_offer_itself_and_listed_with_its_ways`, start the addition with the library's own call, or finish it with it, and the second key is asked as the library asks, or listed with no way. **What no test here shows** is whether a password manager's extension steps in: a person tries that with their own |
 | a credential ID belongs to one passkey of one person | perturbation in `src/passkeys_tests.rs` and `src/keys_tests.rs`, through a soft passkey: drop the addition's check of a credential ID already held, under the identity exclusion, and a registration whose ID another person holds fails at the store's key rather than refusing, its grant spent either way; drop that key too (the passkey table's primary key on the credential ID) with the checks, and the ID lands a second passkey row, so one credential signs in as either person |
@@ -18314,14 +18330,14 @@ ran.
 | the capability table is the vendor's page as read, and every row cites its source | perturbation in `src/declarations_tests.rs`, `the_capability_table_is_the_page_as_read_and_every_row_cites_its_source`: the table against the vendor's page as read, row for row, every capability and family citing its source, a family by statement citing a guide's passage and one by name holding the name |
 | a row saved with the withdrawn placement reads without it, and a document or a form carrying it is refused naming it | perturbation in `src/declarations_tests.rs`: `a_document_or_a_form_carrying_placement_is_refused_as_an_unknown_member`, admit the member on the parse, or on the form, and a document or a post carrying it is judged a declaration; `a_saved_body_carrying_placement_reads_without_it`, read a saved body with the parse alone, and a row saved before 2026-11-14 does not read, or discard every unknown member on read, and a body carrying a member no grammar held reads |
 | a declaration row's authored half never changes | perturbation in `src/declarations_tests.rs`, `a_declaration_rows_authored_half_never_changes`: an update of each authored member, a delete and a truncate are refused by the trigger, and the last `validate` reading moves; drop the trigger, and the update lands. The key is an identity column no update may set |
-| the bar stands in two rows: Agents, Analysis, Operations and IAM on top in that order, each opening the first sub-tab the person may open, then who is signed in, the open-alert count as a status and the sign-out at the right; beneath, the sub-tabs of the page's tab in their order, the current one marked and the row named by its tab, Agents holding the Workbench, for an admin, and the Agents list, which every other page of the tab marks; a person sees the sub-tabs they may open, and a page without a session Operations and sign-in alone | perturbation in `src/navigation_tests.rs`, `the_top_row_holds_four_tabs_and_the_status_at_the_right` and `the_second_row_holds_the_sub_tabs_of_the_pages_tab`, on the base template: swap Agents and Operations or put IAM before Operations, and the admin's top row fails on its order; open IAM at Passkeys for an admin, or at Persons for a person, and that person's top row fails; set the open-alert count among the tabs, before who or between Agents and Operations, and it fails on its place; drop Operations from a page without a session, put sign-in before it, or name the tab The Record, and that row fails; give a page of no tab the agents' tab, and the sign-in page fails on its second row; mark Operations on every page, and the second row's test fails on the tab; swap Persons and Grants, or put Passkeys before Persons, and the second row fails on its order; move Persons or Grants out of the admin's condition, and a person's row names it; leave The Record unmarked, and it fails on the current sub-tab; leave the IAM row unnamed, and it fails on the row's name; head The Record's page Record, and it fails on the name (each caught); open the admin's Agents tab at `/pair` again, and the admin's top row fails; put New agent back in the Agents row, and the second row fails on its links; mark the Agents sub-tab on the list alone, and New agent's page fails on the current sub-tab (each measured 2026-11-28) |
+| the bar stands in two rows: Agents, Analysis, Operations and IAM on top in that order, each opening the first sub-tab the person may open, then who is signed in, the open-alert count as a status and the sign-out at the right; beneath, the sub-tabs of the page's tab in their order, the current one marked and the row named by its tab, Agents holding the Workbench, for an admin, and the Agents list, which every other page of the tab marks; a person sees the sub-tabs they may open, and a page without a session Operations and sign-in alone | perturbation in `src/navigation_tests.rs`, `the_top_row_holds_four_tabs_and_the_status_at_the_right` and `the_second_row_holds_the_sub_tabs_of_the_pages_tab`, on the base template: swap Agents and Operations or put IAM before Operations, and the admin's top row fails on its order; open IAM at Passkeys for an admin, or at Persons for a person, and that person's top row fails; set the open-alert count among the tabs, before who or between Agents and Operations, and it fails on its place; drop Operations from a page without a session, put sign-in before it, or name the tab The Record, and that row fails; give a page of no tab the agents' tab, and the sign-in page fails on its second row; mark Operations on every page, and the second row's test fails on the tab; swap Persons and Grants, or put Passkeys before Persons, and the second row fails on its order; move Persons or Grants out of the admin's condition, and a person's row names it; leave The Record unmarked, and it fails on the current sub-tab; leave the IAM row unnamed, and it fails on the row's name; head The Record's page Record, and it fails on the name (each caught) |
 | the theme is chosen in the masthead, Auto, Dark or Light, and drawn by the server, an older theme read as the theme of its kind | perturbation in `src/navigation_tests.rs`, `the_theme_is_chosen_in_the_masthead_and_drawn_by_the_server`: drop the layer from `script_policy`, and a page with the cookie leaves with no theme; keep any value posted, and an odd one is kept; drop the drop-down from the page without a session, and the sign-in page has none; and in `src/surfaces/theme.rs`, `the_choice_is_set_on_the_root_and_the_drop_down`: select the value's option in the page's first drop-down whatever its name, or set `data-theme` for auto, and it fails; `the_choice_is_read_from_its_cookie_and_anything_else_is_auto` reads a cookie among others and every other value as auto; and `an_older_theme_falls_back_by_its_kind`: a stored `slate`, `graphite` or `umber` is drawn as Dark and a `chalk`, `mist` or `paper` as Light, and reading every older theme as auto fails it (measured 2026-12-04) |
 | build status stands behind the masthead's switch, off by default: a page without the cookie leaves with no attribute on its root and the box unchecked, the stylesheet hiding every backing mark under such a root; `show=on` keeps the cookie and its absence clears it, any other value refused keeping nothing; a page with the cookie leaves marked shown and the box checked | perturbation in `src/setup_grammar_tests.rs`, `build_status_stands_behind_a_switch_off_by_default`: draw every page shown, or drop the stylesheet's rule, and it fails (both measured 2026-11-29); the cookie's reading and the page's marking in `surfaces::build_status`'s own tests |
 | a page names its stage once: the agent page's step bar each of the eight once and no pane, the register and the hand-over one `2 Provision` above the title | perturbations in `src/reading_tests.rs`, `the_agent_page_carries_the_eight_stages_with_run_current`, and `src/agents_tests.rs`, `the_register_names_provision_once_above_its_title`: put a mark back on a pane's header, and each fails (measured 2026-11-29) |
-| what a version does not offer stands in one "Not in this version" note below a setup page's panes, no pane is unbuilt; a confirmed setup's pages hold no control and no "no pick" mark, but Check the model's one form on Confirm (section 6.2), its picks, context, turn context and card drawn as records; Confirm shows one hash per part kept in Git LFS, labelled as its blob's name | perturbations in `src/setup_grammar_tests.rs`, `what_this_version_does_not_offer_is_one_note_below_the_panes`, `a_confirmed_setups_pages_are_its_record` and `confirm_shows_one_hash_per_part`: put the fit's pane back on Placement, draw Placement open whatever the state, offer the browse on a confirmed Models page, or draw the blob's row beside the hash's, and each fails (measured 2026-11-29) |
-| every page declares its sub-tab, and one table names each sub-tab's tab | perturbation in `src/navigation_tests.rs`, `every_page_declares_its_tab_and_sub_tab`, over every page an admin opens and a scan of every `here` the surfaces declare: put Register back under Agents (measured 2026-11-28), Persons under Agents or The Record under Agents, or leave Passkeys of no tab, and a page fails on its tab; have the agent page declare The Record, the hand-over the Agents list or the agent's page Register, and that page fails on its tab and sub-tab; have the passkeys page name no sub-tab, and it fails on the page and the scan (8 cases, each caught); it walks New agent, the requirements page and the Pair page, each under Agents |
+| what a version does not offer stands in one "Not in this version" note below a page's panes, which the paired Pair page alone draws, no pane is unbuilt; a confirmed setup's Adapter page and Pair page, and the Workbench's Model and Place steps, hold no control and no "no pick" mark, its picks, context, turn context and card drawn as records (section 6.2) | tests in `src/setup_grammar_tests.rs`, `what_this_version_does_not_offer_is_one_note_below_the_panes` and `a_confirmed_setups_pages_are_its_record` |
+| every page declares its sub-tab, and one table names each sub-tab's tab | perturbation in `src/navigation_tests.rs`, `every_page_declares_its_tab_and_sub_tab`, over every page an admin opens and a scan of every `here` the surfaces declare: put Register back under Agents (measured 2026-11-28), Persons under Agents or The Record under Agents, or leave Passkeys of no tab, and a page fails on its tab; have the agent page declare The Record, the hand-over the Agents list or the agent's page Register, and that page fails on its tab and sub-tab; have the passkeys page name no sub-tab, and it fails on the page and the scan (8 cases, each caught); it walks the Pair page, under Agents, and the Workbench, under the Workbench |
 | the Agents list is the Agents tab's one page: for an admin every agent and every setup waiting for its appliance, by name with one plain state word, and one button, Make an agent, which opens the Workbench; a setup's row opens its declaration, an agent no setup names its own page under a grant and its register row without one; a load state is said only under a grant; a person who is not an admin sees the agents they hold a grant on, each opening its page, and no button; a paired agent is one row; a name retired and registered again is a live row and, under the line that opens the retired agents, one marked beside its label; a retired agent is in no list a person works from and its open alerts are not in the count at the top, and the register folds its own rows | perturbation in `src/navigation_tests.rs`, `the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration`, over seven rows registered and retired of one box and name, registered, paired, declaring, confirmed or loaded, and waiting for its appliance: say the load state without a grant, and jane reads loaded to an admin holding none; drop the button's admin condition, and the page of a person without the grant holds it; open an admin's setup row at its agent's page, and mara's row fails; leave the setups in their pairing step out, and otto is missing; list every open setup as a row of its own, and the count fails; drop the retired row's note, and it is missing (each measured 2026-11-28); in `a_retired_agent_is_in_no_working_list_and_one_line_opens_it`: count a retired agent's alerts, leave it in the Agents list, in `standing_agents`, in the grants page's pick or in the register's first table (each measured 2026-12-31) |
-| a page's way forward stands where its condition holds and nowhere else | perturbation in `src/navigation_tests.rs`: let the register's form fill any name, or none, or drop the field's value, and `the_registers_form_fills_a_name_of_its_grammar_alone` fails on the prefill; invert the hand-over's read of the admin's grant, or fix it either way, drop the box sentence under a grant, or point the Grants link at the agent's page, and `the_hand_over_leads_on_to_the_agents_page_or_says_why_not` fails (11 cases, each caught); in `src/surfaces/agents.rs`, read a failed grant read as none held, and `a_grant_read_is_held_not_held_or_unread` fails; render an unread grant as none held, or drop either of its two links, and `the_hand_over_says_an_unread_grant_is_unread` fails (4 cases, each caught); in `src/setup_place_tests.rs`, `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`: draw Confirm's form with a member unread, or the confirm page's next page before Confirm, and the held page offers it, `src/setup_tests.rs`'s walk naming the second too; drop Confirm's refusal of a member unread before its first record, and the refused post records one (each measured); in `src/enrollment_tests.rs`, `a_pairing_issues_one_certificate_and_leaves_the_gate_not_enrolled`, once the box is paired the Pair page's way on is the Models page and New agent no longer lists the agent: offer no way on once paired, or list paired setups on New agent too, and it fails (each measured 2026-11-24); in `src/setup_tests.rs`, `a_declaration_opens_once_its_box_is_paired`, every declaration page of an unpaired setup leading to its Pair page and its pick, drop, placement and Confirm refused 409 with no record: serve the page, or take the placement, drop or Confirm, or the pick, or serve the header or the pull fragment, and it fails (each measured 2026-11-24) |
+| a page's way forward stands where its condition holds and nowhere else | perturbation in `src/navigation_tests.rs`: let the register's form fill any name, or none, or drop the field's value, and `the_registers_form_fills_a_name_of_its_grammar_alone` fails on the prefill; invert the hand-over's read of the admin's grant, or fix it either way, drop the box sentence under a grant, or point the Grants link at the agent's page, and `the_hand_over_leads_on_to_the_agents_page_or_says_why_not` fails (11 cases, each caught); in `src/surfaces/agents.rs`, read a failed grant read as none held, and `a_grant_read_is_held_not_held_or_unread` fails; render an unread grant as none held, or drop either of its two links, and `the_hand_over_says_an_unread_grant_is_unread` fails (4 cases, each caught); in `src/setup_place_tests.rs`, `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`: drop Confirm's refusal of a member unread before its first record, and the refused post records one (measured); in `src/enrollment_tests.rs`, `a_pairing_issues_one_certificate_and_leaves_the_gate_not_enrolled`, once the box is paired the Pair page's way on is the Workbench and the Pair step no longer lists the agent: offer no way on once paired, or list paired setups on the Pair step too, and it fails (each measured 2026-11-24); in `src/setup_tests.rs`, `a_declaration_opens_once_its_box_is_paired`, the Adapter page and the Workbench's steps of an unpaired setup leading to its Pair page and its pick, drop, placement and Confirm refused 409 with no record: serve the page, or take the placement, drop or Confirm, or the pick, or serve the header or the pull fragment, and it fails (each measured 2026-11-24) |
 | the agent page leads every reader on to The Record and links no retired screen, and no mark of its rail is a link | perturbation in `src/navigation_tests.rs`, `the_agent_page_leads_on_to_record_and_links_no_retired_screen`: drop the way on to The Record or its words that the record is not filtered by the agent, and it fails; draw a way back to a declaration, or link a mark of the rail, and it fails on the rail, before or after two versions of the lineage are saved |
 | the retired declaration screen and SSH keys page answer not found, and no page links them | perturbation in `src/navigation_tests.rs`, `the_retired_screens_answer_not_found`: serve `/declarations` or `/admin/ssh-key` again, and its case answers; the pages' own tests (`src/setup_tests.rs`, `src/declare_pane_tests.rs`, `src/navigation_tests.rs`) assert that no walked page links either |
 | the reported members are the agent's as read: each member the Declare pane reads from `show`'s facts or a load event is a field of that shape's struct at the pin, of the type it reads, under the rename it reads, and each it takes as absent is not one | `the_reported_members_are_the_agents_as_read` and `the_reported_members_were_read_at_the_builds_pin` in `src/declaration/reported.rs`, against the dated copy `src/declaration/reported-5ec7ecf8.md`: misname `show`'s state election, read a turn context from `show` or an artifact from a load event, read the load event's election by `show`'s name, or spell either flag as the other shape does, and it fails on the reader's tables; rename `LoadFacts`'s members, name the tee otherwise, give the serving record a turn context, add an engine or a turn context the reader does not read, or make the artifact optional, and it fails on the copy; move the pin without a reread, and the second fails (13 cases, each caught) |
@@ -18342,85 +18358,85 @@ ran.
 | a FIFO at a blob's name or at the seal key's is refused and never waited on | perturbation in `src/model_pull_tests.rs`, `a_fifo_at_a_blobs_name_is_refused_and_never_waited_on`, and in `src/hugging_face/seal.rs`'s tests: open the blob or the key waiting, and the puller, or the key's read, waits on the FIFO until a writer opens it |
 | the Hugging Face client reads no proxy from the environment | perturbation in `tests/hugging_face_proxy.rs`, a test binary of its own: drop `.no_proxy()`, and with the proxy variables naming a port where nothing listens, a request to the fake fails to connect |
 | a snapshot's link never replaces a file the repository holds | perturbation in `crates/weaver-link/src/hugging_face/cache.rs`'s tests: stage the link under a fixed name beside its place, and a repository file of that name loses its link |
-| every pane of every setup page and of New agent carries a backing and a status word and no stage mark, every such page names its stage once, at its rail's head or above its title, and every such page carries at its foot the previous page on the left, or Start, and the next on the right where its condition holds, and a held pane names what it waits on with no input holding a value; no page of the setup names a Pairing step, its pages stand in the order Models, Adapter, Placement, Confirm, Loop, the paired Pair page ends with the directories as mounted, read only, naming the model cache where set, the unpaired one drawing neither, the directories page's address leads to the Pair page, and no page holds "the image's setup script", "first boot" or the held setup command's pane | test in `src/setup_tests.rs`, `every_pane_carries_its_backing_and_status_and_each_page_its_foot`, walking every page's rendered panes in each state it draws, and `src/setup_place_tests.rs` walking the placement and confirm pages in each of theirs: drop a pane's status mark from a template, or fill a held pane's input, and the walk names the pane (both measured); judge a pane's text areas together, and an empty one masks another that holds a value (measured); the walk's own perturbations run on every build in `the_walk_names_a_pane_without_a_status_or_with_a_filled_input`; New agent (held here; live in `new_agent_holds_what_an_agent_needs_the_steps_and_one_form` and, in `src/enrollment_tests.rs`, `an_appliance_that_dialed_before_its_agent_was_named_is_listed_and_pairs`) and the Pair page before and after its box is paired are walked as the setup's pages are, for no stage mark and for their foot (the operator's walk notes of 2026-11-29): put a stage mark back on a pane, and the walk names it (`the_walk_names_a_pane_without_a_status_or_with_a_filled_input` holds the case); put it back on the rail's tab, drop the mark at the rail's head (measured 2026-11-29), drop a page's foot or give the Models page another previous, and `every_pane_carries_its_backing_and_status_and_each_page_its_foot` fails (measured 2026-11-29); put a Pairing step back on the setup's rail, a Directories tab back on it, the held setup command's pane back, or the image's setup script in a pane's text, and the same test fails (each measured 2026-11-24) |
+| every pane of the Pair page and of the Adapter page carries a backing and a status word and no stage mark, each page names its stage once, at its rail's head or above its title, and carries at its foot the previous page on the left and the next on the right where its condition holds, and a held pane names what it waits on with no input holding a value; no page of the setup names a Pairing step, the Adapter page's rail holds Model, Adapter, Place, Build, Agent, the paired Pair page ends with the directories as mounted, read only, naming the model cache where set, the unpaired one drawing neither, the directories page's address leads to the Pair page, and no page holds "the image's setup script", "first boot" or the held setup command's pane | test in `src/setup_tests.rs`, `every_pane_carries_its_backing_and_status_and_each_page_its_foot`, walking the Pair page in each state it draws and the Adapter page: drop a pane's status mark from a template, or fill a held pane's input, and the walk names the pane (both measured); judge a pane's text areas together, and an empty one masks another that holds a value (measured); the walk's own perturbations run on every build in `the_walk_names_a_pane_without_a_status_or_with_a_filled_input`; put a stage mark back on a pane, and the walk names it (the case that test holds); put it back on the rail's tab, drop the mark at the rail's head, or drop a page's foot, and `every_pane_carries_its_backing_and_status_and_each_page_its_foot` fails (measured 2026-11-29); put a Pairing step back on the setup's rail, a Directories tab back on it, the held setup command's pane back, or the image's setup script in a pane's text, and the same test fails (each measured 2026-11-24) |
 | with one download slot, a pull asked while one runs is queued and runs when the one before it ends; a queued pull is cancelled and never runs; an ask past the queue's eight is refused, writing nothing | perturbation in `src/model_pull_tests.rs`, `a_pull_asked_while_one_runs_is_queued_and_runs_next`, `a_queued_pull_is_cancelled_and_never_runs` and `an_ask_past_the_queues_bound_is_refused_writing_nothing`: refuse an ask while one runs, as before migration `0035`, and the second ask is refused; cancel only a running pull, and the queued one's cancel is refused; drop the bound, and the ask past it is queued |
 | three pulls download at once at the default and a fourth waits queued; a pull the running ones' owed bytes would overrun waits for space, saying so, and runs when one ends; a found part's check runs while every download slot is taken | perturbation in `src/setup_slots_tests.rs`, `three_pulls_download_at_once_and_a_fourth_waits_queued`, and `src/model_pull_tests.rs`, `a_pull_waits_for_the_space_the_running_ones_still_owe` and `a_found_parts_check_runs_while_a_download_runs`: read the bound as one, count no running pull's owed bytes, or start no check while the slots are taken, and each fails (measured 2026-11-29) |
 | a pull of a file another download still writes waits for it, even once that download's row is cancelled, and a waiting pull holds no other back; a blob standing whole is found where its part was marked to fetch; a panic in a download gives its pull back; the page says what a queued pull waits for (section 2.15) | perturbations in `src/model_pull_tests.rs`: `a_pull_of_a_file_another_still_writes_waits_and_holds_no_other_back`, a second pull of a file held at its fetch waits naming the first, and with the first's row written `cancelled` unsignalled a later pull of another file runs while the second still waits, the file asked once; count only the rows that run, and the second fetches beside the first; stop at the oldest waiting pull, and the later one never runs. `a_standing_blob_is_found_where_its_part_was_marked_to_fetch`: the blob placed whole with no kept check, the second pull records it `found` and asks nothing; hash no part marked to fetch, and it fetches from zero. In `src/setup_reads_tests.rs`, `a_blobs_check_is_kept_and_the_next_pull_reads_none_of_it`, a changed blob is hashed once and fetched again; forget the failed check, and the download stage hashes it a second time. `a_panic_in_a_download_gives_its_pull_back`: the first task panics and the pull is verified; give the hold back after the task's match alone, and it is held. In `src/setup_slots_tests.rs`, `three_pulls_download_at_once_and_a_fourth_waits_queued`, the fourth's pane says it waits for a slot, all three taken; count the downloads ahead, and it says behind three. The partial's lock on the console and the stopped puller's spawn have no test, since the wait above keeps a second writer from starting: review, over `lock_partial` and `spawn` in `src/hugging_face/pull.rs` (each measured 2026-11-29) |
 | a part whose check failed is drawn as its download, never as found; a re-pick cancels the pull it replaces, queued or running, and a pull another setup names stands | perturbation in `src/setup_slots_tests.rs`, `a_part_whose_check_failed_is_drawn_as_its_download` and `a_re_pick_cancels_the_pull_it_replaces`: mark a part found wherever its blob stands at its size, or cancel nothing at a re-pick, and each fails (measured 2026-11-29) |
 | a part found on this server is marked at once, provisionally, while its check runs, and never drawn as a download; a pick made while that check runs is taken and queued; Confirm says it waits while a pull is queued or runs, and names a failed check with its reason | perturbation in `src/setup_queue_tests.rs`, `a_found_model_is_marked_at_once_and_the_next_pick_is_queued_while_its_check_runs` and `a_failed_check_is_named_at_confirm`, a found blob's check held as a long one would be: refuse an ask while a pull runs, and the adapter's pick is refused; read no blob's metadata for the mark, and the found parts show a download's bar; let a running pull's model be read, and Confirm no longer names the check it waits on; read the pull's state alone, and the failed part goes unnamed |
-| a refusal of a setup page's write is drawn on the page it was posted from, in its notice region, never as a bare body: the page again at the refusal's status to a plain post, the notice alone retargeted to the region to htmx, and a page of its own with the way back where the page cannot be drawn | perturbation in `src/setup_refusal_tests.rs`, one test per route (the pick refused past a full queue, the adapter's drop, the placement, Confirm, the Pair page's checkbox and code, New agent's Finalize): answer the write's own answer as it stands, and each refusal is the bare text again |
-| New agent, by the start page's rule, refuses every name admin's name rule or the box's agent-creation rule refuses | perturbation in `src/setup_tests.rs`, one case per clause, each refused and opening no setup: an uppercase letter, a `-`, a `_`, a leading digit, one character, seventeen characters, each of the two names `weaver-admin-Spec` section 4 reserves whole, which the character rule admits, and `admin` and `adminx`, refused as beginning `admin`, and `stack`, the appliance's two folders, each refused with its own sentence; a name of sixteen characters opens one. `the_store_refuses_every_reserved_name_by_its_check` inserts each of the four past the page's rule: drop `admin` from `0034`'s CHECK, and its insert writes a row; drop it from the page's rule, and New agent's post takes it past the rule (both measured 2026-11-25); drop `admin%` from `0044`'s CHECK, and `adminx`'s insert writes a row; drop the beginning from the page's rule, and `admin` passes it to the next refusal, never the rule's 400 (both measured 2026-11-26). Drop a clause from the page's rule and its case meets the store's CHECK, which holds the same rule, and answers as a fault rather than a refusal; drop it from the CHECK too and its case opens a setup (each clause measured from the page, the reserved names from both). A name ending in one of section 4's reserved suffixes carries a `-`, so the character rule refuses it. Skip the rule at New agent, and an uppercase name meets only the store's CHECK, answered as a fault (measured 2026-11-24). `new_agent_holds_what_an_agent_needs_the_steps_and_one_form`: say the rule beside the field without the names it refuses, and the page is short of them; `an_agent_whose_name_new_agent_refuses_still_opens` in `src/reading_tests.rs`: judge the row's name by the rule on the agent's page, and an agent named `my-agent` answers as unknown; drop the rule from the Register page, and it is missing (each measured 2026-12-27) |
+| a refusal of a setup page's write is drawn on the page it was posted from, in its notice region, never as a bare body: the page again at the refusal's status to a plain post, the notice alone retargeted to the region to htmx, and a page of its own with the way back where the page cannot be drawn | perturbation in `src/setup_refusal_tests.rs`, one test per route (the pick refused past a full queue and on the Model step, the adapter's drop, the placement, a build's press, the Pair page's checkbox and code, the Pair step's press): answer the write's own answer as it stands, and each refusal is the bare text again |
+| the Pair step, by the start page's rule, refuses every name admin's name rule or the box's agent-creation rule refuses | perturbation in `src/setup_tests.rs`, one case per clause, each refused and opening no setup: an uppercase letter, a `-`, a `_`, a leading digit, one character, seventeen characters, each of the two names `weaver-admin-Spec` section 4 reserves whole, which the character rule admits, and `admin` and `adminx`, refused as beginning `admin`, and `stack`, the appliance's two folders, each refused with its own sentence; a name of sixteen characters opens one. `the_store_refuses_every_reserved_name_by_its_check` inserts each of the four past the page's rule: drop `admin` from `0034`'s CHECK, and its insert writes a row; drop it from the page's rule, and the Pair step's post takes it past the rule (both measured 2026-11-25); drop `admin%` from `0044`'s CHECK, and `adminx`'s insert writes a row; drop the beginning from the page's rule, and `admin` passes it to the next refusal, never the rule's 400 (both measured 2026-11-26). Drop a clause from the page's rule and its case meets the store's CHECK, which holds the same rule, and answers as a fault rather than a refusal; drop it from the CHECK too and its case opens a setup (each clause measured from the page, the reserved names from both). A name ending in one of section 4's reserved suffixes carries a `-`, so the character rule refuses it. Skip the rule at the Pair step, and an uppercase name meets only the store's CHECK, answered as a fault (measured 2026-11-24). `an_agent_whose_name_a_pairing_refuses_still_opens` in `src/reading_tests.rs`: judge the row's name by the rule on the agent's page, and an agent named `my-agent` answers as unknown; drop the rule from the Register page, and it is missing (each measured 2026-12-27) |
 | the Pair page says what to do at the appliance, lists the waiting box as it claims, shows Weaver Web's fingerprint in four rows of four groups, and warns where the console's link address is a loopback address and the checkbox says virtual machine, and where it is an unspecified address, for a host and a virtual machine alike | perturbation in `src/setup_tests.rs`, `the_loopback_warning_shows_for_a_virtual_machine_alone` and `the_unspecified_warning_shows_for_a_host_and_a_virtual_machine`, and in `src/surfaces/setup.rs`'s tests, `the_link_address_is_read_for_its_port_its_loopback_and_unspecified`: draw the loopback warning for a host too, and the host's page warns; drop the unspecified check, or drop its paragraph from the template, and `link_listen` at `0.0.0.0` with no `link_address` draws no warning; draw it for a virtual machine alone, and the host's page draws none; read `link_listen` over `link_address`, and a `link_address` the box reaches beside it warns; take IPv4's unspecified address alone, and `::` draws none (each measured); in `src/setup_tests.rs`, `the_pair_page_says_what_to_do_at_the_appliance`: drop the step giving the script Weaver Web's address and port, and it fails; in `src/enrollment_tests.rs`, `the_pair_page_shows_the_fingerprint_in_four_rows_of_four_groups`: draw the sixteen groups in one row, or name the row the console's fingerprint, and it fails; in `src/enrollment_tests.rs`, `the_pair_page_lists_the_waiting_box_as_it_claims`, no box waiting said so and a dialed box's row by its claim, peer address and wait: drop the row, and it fails; in `src/setup_tests.rs`, `a_console_serving_no_pairing_says_so_past_the_admin_gate`, the 503 naming Weaver Web: call the server the console, and it fails (each measured 2026-11-24) |
 | a crafted post naming a second model, a second adapter role or the CPU is refused, saving nothing | perturbation in `src/setup_models_tests.rs`, `a_crafted_pick_is_refused_saving_nothing`, against a fake Hugging Face that counts every request, and in `src/surfaces/setup/models.rs`'s tests: take a field the pick does not take, or a field given twice, and a crafted pick is no longer refused by its shape (each measured). The same test holds a role beyond the roster and a field the pick does not take to their refusals' words, which name the roster as one decoder and at most one adapter on it and no one agent's |
 | a pick asks Hugging Face only after the admin gate | perturbation in `src/setup_models_tests.rs`, `a_pick_asks_hugging_face_only_after_the_admin_gate`, against the fake: read the listing before the gate, and the fake counts a request from a person holding no admin grant (measured) |
 | the GGUF reader refuses a length or a count past its buffer, a header cut short and a header past its bound, without a panic or an unbounded allocation, keeps no fact past its bounds, and refuses a named fact of the wrong kind | perturbation in `src/gguf.rs`'s tests: allocate a string's claimed length before checking it against the bytes held, and the test process aborts on an allocation of 2^63 - 1 bytes; drop an array's room check, and the hostile header's test fails; let an array of arrays nest deeper, and the nesting test fails; drop the kept string's bound or the kept list's, or keep a fact under any prefix, and `a_kept_fact_past_its_bound_is_refused` fails; drop a named fact of the wrong kind as absent, and `a_named_fact_of_the_wrong_kind_is_refused` and `src/setup_models_tests.rs`'s `a_named_fact_of_the_wrong_kind_refuses_the_pick` fail (each measured) |
 | a context length above the header's maximum is refused | perturbation in `src/setup_place_tests.rs`, `a_context_length_above_the_headers_maximum_is_refused_and_one_at_it_kept`: drop the bound, and a context length past the maximum is kept (measured) |
-| a context length below the box's max-tokens-per-turn is refused, and the tuple carries it | perturbation in `src/setup_place_tests.rs`, `a_context_length_below_the_boxs_max_tokens_per_turn_is_refused` and `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`: drop the floor from the save, and 4095 is kept; drop the refusal where no length fits, and a post to a decoder whose maximum is below the floor is refused for another reason; draw the field's floor as 1, and the page says so; drop the floor from the members, and the confirm page reads 2048 as a member; drop the tuple's check, and a copy of the tuple at 4095 is refused by the one-per-setup constraint instead; carry another bound, and the tuple's member is not 4096 (each measured) |
+| a context length below the box's max-tokens-per-turn is refused, and the tuple carries it | perturbation in `src/setup_place_tests.rs`, `a_context_length_below_the_boxs_max_tokens_per_turn_is_refused` and `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`: drop the floor from the save, and 4095 is kept; drop the refusal where no length fits, and a post to a decoder whose maximum is below the floor is refused for another reason; draw the field's floor as 1, and the step says so; drop the floor from the members, and 2048 is read as a member; drop the tuple's check, and a copy of the tuple at 4095 is refused by the one-per-setup constraint instead; carry another bound, and the tuple's member is not 4096 (each measured) |
 | the deployment tuple refuses any update or delete, and a setup is confirmed once | perturbation at the schema, in `src/setup_place_tests.rs`, `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`: drop the tuple's trigger, and an update of the tuple lands; drop the one tuple per setup, and a second tuple of the setup lands; drop the trigger on a confirmed setup, or on its model rows, and an update of the setup, or of its adapter's scale, lands; drop the trigger refusing the model rows' truncation, and their truncation after Confirm lands, while the same truncation before Confirm stands (each measured). A plain truncation of the setups is refused by the references to them, and a cascaded one by the tuple's guard. A second Confirm meets the confirmed setup and is refused, recording nothing |
-| the turn context is required and never defaulted, and each word says what it means | perturbation in `src/setup_place_tests.rs`, `the_turn_context_is_required_and_never_defaulted`: draw continuous checked where none is kept, or keep a post without one as continuous, and the test names it (each measured); draw the words without their meanings, and the first read fails (measured 2026-11-28) |
-| the declaration runs in the order of the work: Models picks the decoder and its pick lands on Adapter, which picks an adapter or none; a header offers the pick for its page's role alone; a repository's choices are listed by name, each a `<details>` whose header is read when it opens; the downloads show each file's bytes done of its size, a whole percentage and a bar, and the same in all, re-fetched every 3 s until nothing on them can move, the counts summed saturating, an identity unread 30 minutes after its download stopping the poll with the word to reload; a failed header offers to read again | perturbation in `src/setup_models_tests.rs`, `the_adapters_step_follows_the_models_and_the_downloads_show_their_progress`: land the decoder's pick on Models again, and the location fails; offer a header's pick whatever page asked, and the model's header offers it on Adapter; draw both roles on both pages, and Models holds the adapter's pane; load each header on the page's load, and the trigger fails; drop a file's row or the row in all, and each is missing; and in `src/surfaces/setup/models.rs`, `a_downloads_progress_is_bytes_a_whole_percentage_and_a_bar`: round the percentage up, or leave the bytes done uncapped at the size, and the test fails; `byte_counts_sum_saturating`: sum with `Iterator::sum`, and the test build panics; and in `src/setup_models_tests.rs`, `the_downloads_poll_stops_once_nothing_on_it_can_move`: answer 200 always, and the fragment of no pull fails; answer 286 once no pull runs whatever the identity, and the owed case fails; drop the 30 minutes' bound, and the stalled case answers 200; put `once` back on the header's trigger, and it fails; `the_header_is_read_by_range_and_one_past_the_bound_is_not_read`: leave the way to read again off a failed read, and the long header's fragment has none; offer it on every read, and the split header's has one (each measured 2026-11-28) |
-| the devices are a non-empty set of the survey's cards, by ordinal | perturbation in `src/setup_place_tests.rs` with a survey supplied through the box seam, `the_devices_are_a_non_empty_set_of_the_surveys_cards_by_ordinal` and `the_devices_and_the_fit_are_held_until_the_survey_reports`: drop the empty set's refusal, or the check against the survey's ordinals, and the refused post lands; take a device before the survey reports, and the held field keeps one (each measured) |
+| the turn context is required in a post and never defaulted by it, and each word says what it means | perturbation in `src/setup_place_tests.rs`, `the_turn_context_is_required_and_never_defaulted`: keep a post without one as continuous, and the test names it (each measured); draw the words without their meanings, and the first read fails (measured 2026-11-28) |
+| the declaration runs in the order of the work: the Model step picks the decoder and links the Adapter page, which picks an adapter or none; a header offers the adapter's pick alone; a repository's choices are listed by name, each a `<details>` whose header is read when it opens; the downloads show each file's bytes done of its size, a whole percentage and a bar, and the same in all, re-fetched every 3 s until nothing on them can move, the counts summed saturating, an identity unread 30 minutes after its download stopping the poll with the word to reload; a failed header offers to read again | perturbation in `src/setup_models_tests.rs`, `the_adapters_step_follows_the_models_and_the_downloads_show_their_progress`: offer a model's header a pick on the Adapter page, and it offers one; load each header on the page's load, and the trigger fails; drop a file's row or the row in all, and each is missing; and in `src/surfaces/setup/models.rs`, `a_downloads_progress_is_bytes_a_whole_percentage_and_a_bar`: round the percentage up, or leave the bytes done uncapped at the size, and the test fails; `byte_counts_sum_saturating`: sum with `Iterator::sum`, and the test build panics; and in `src/setup_models_tests.rs`, `the_downloads_poll_stops_once_nothing_on_it_can_move`: answer 200 always, and the fragment of no pull fails; answer 286 once no pull runs whatever the identity, and the owed case fails; drop the 30 minutes' bound, and the stalled case answers 200; put `once` back on the header's trigger, and it fails; `the_header_is_read_by_range_and_one_past_the_bound_is_not_read`: leave the way to read again off a failed read, and the long header's fragment has none; offer it on every read, and the split header's has one (each measured 2026-11-28) |
+| the devices are a non-empty set of the survey's cards, by ordinal | perturbation in `src/setup_place_tests.rs` with a survey supplied through the box seam, `the_devices_are_a_non_empty_set_of_the_surveys_cards_by_ordinal` and `the_devices_are_held_until_the_survey_reports`: drop the empty set's refusal, or the check against the survey's ordinals, and the refused post lands; take a device before the survey reports, and the held field keeps one (each measured) |
 | a report is read only as `weaver-survey/2` that passes every refusal of the format's section 3, and no member of a refused one is read; a version 1 report is refused under cause 4 by its version's name | perturbation in `src/survey_tests.rs`, one test per cause of the format's section 3, `refusal_1_bytes_that_are_not_one_json_object_in_utf_8` to `refusal_12_a_planes_address_its_prefix_or_planes`, each case asserting its cause, beside `the_worked_example_reads_whole` on the format's example carried byte for byte (`tests/fixtures/weaver-survey-2-worked-example.json`, its sha256 checked first), `the_image_proofs_shape_reads`, `each_bound_reads_at_it_and_refuses_one_past_it`, `a_string_without_a_pattern_may_be_empty_and_one_with_a_pattern_may_not` and `an_ipv6_address_reads_in_rfc_5952s_spelling_alone`. Measured 2026-11-25, each failing its test: take a leap second; compare card addresses by their bytes; skip the place's grammar; judge one place inside another by its bytes; parse an address without writing it again; drop the refused kinds; drop the `separate` check; bound an IPv4 prefix length at 128; drop the earlier version's name from the detail. Measured 2026-11-26, each failing `refusal_12_...` on the cases the fix round added (the `separate` pairs at `/24` across `.128`, at `/32`, `/127` and `/128`, and the addresses just outside each refused kind): an IPv4 mask one bit too long; an IPv6 network answering "inside" whatever its addresses; IPv6's link-local widened to `fe00::/8` or to `fe80::/9`, neither of which failed a test before. A name given twice is found by a walk that builds the path only where it finds one (`a_long_name_over_a_long_array_reads_and_the_path_is_built_once`), its time linear in the report, measured 2026-11-26 at three sizes each twice the last |
 | a member the reader does not know is kept and ignored, at any depth, whatever its value | perturbation in `src/survey_tests.rs`, `a_member_the_reader_does_not_know_is_kept_and_ignored_at_any_depth`: refuse a top-level member the reader does not know, and the report carrying one at the top, in `cpu`, in a card and in a drive is refused (measured); `an_unknown_member_with_a_number_past_any_float_is_ignored`: read a number by its value, and an unknown member written `1e400` refuses the report (measured); `an_unknown_member_with_a_lone_surrogate_is_ignored_and_names_compare_by_code_units`: decode a string to UTF-8, and an unknown member holding `"\ud800"` refuses the report; compare names by their text, and two lone surrogates read as one name given twice (each measured) |
 | nesting past 127 arrays and objects is refused under cause 1 | perturbation in `src/survey_tests.rs`, `nesting_is_read_to_the_parsers_own_bound_and_refused_past_it`: double the bound, and 128 levels read (measured) |
 | a refusal's detail quotes a value the report chose cut to 64 bytes and escaped as the box's printer escapes | perturbation in `src/survey_tests.rs`, `a_refusals_detail_quotes_a_value_cut_to_its_bound` and `a_refusals_detail_escapes_a_control_or_non_ascii_byte`: drop the bound, and a 1000-byte `format` is quoted whole; drop the escaping, or quote the `format` or a name given twice in Rust's debug form, and ESC or a non-ASCII byte reaches the detail (each measured) |
 | a member name given twice in one object, at any depth, refuses the whole report | perturbation in `src/survey_tests.rs`, `refusal_3_a_member_name_given_twice_in_one_object_at_any_depth`: drop the check, and `stage` given twice reads its first; look at the top object alone, and a name given twice in `kernel`, in `cards[1]`, in a drive and in an unknown member reads (each measured) |
 | an integer is judged by its written form | perturbation in `src/survey_tests.rs`, `refusal_6_an_integer_negative_fractional_with_an_exponent_or_past_2_53_less_1`: read a whole number the parser gives as a float as an integer, and `1.0` and `1e3` read; drop the 2^53 - 1 bound, and 2^53 is refused as past the family's bound, not as an integer (each measured) |
-| the cards the placement page offers and Confirm checks are the report's, as the box's members are, and none is offered where it does not read; a row kept under version 1's stage `drives` feeds no card, no member and no directory | perturbation in `src/box_report_tests.rs`, `the_cards_are_the_reports_and_a_drives_row_feeds_none` and `a_drives_row_is_named_by_its_arrival_and_read_by_nothing`, in `src/setup_panes_tests.rs`, `the_placement_page_names_a_kept_device_a_later_report_lacks`, a second run's report with one card naming the kept card it lacks beside a `drives` row of two, and in `src/setup_place_tests.rs`, `confirm_writes_its_tuple_from_the_report_and_never_a_drives_row`: read a `drives` row as the report, and each fails (measured 2026-11-25); in `src/setup_panes_tests.rs`, `the_placement_page_names_a_kept_device_a_later_report_lacks`, a save while the report does not read keeping the devices stored before it, the pane saying they stand and Confirm's devices line naming the report's state: bind the posted devices, none, or drop the pane's note, or give the old reason, and it fails (each measured 2026-11-24); end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`, the first report's one card offered, then a second run's two |
-| Confirm's box members are the report's, typed as section 6.2 lists them, the survey's `image` members named the appliance's version, and Confirm holds naming why while none has arrived or it is refused | perturbation in `src/box_report_tests.rs`, `the_box_members_are_the_reports_typed_as_ruled` and `confirm_reads_the_report_and_holds_naming_why`, and in `src/setup_place_tests.rs`, `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`, the report of disks laid before pairing standing, a `drives` row read by nothing, the member "virtual machine or host" linking to the Pair page while the setup is open and not once it is confirmed: drop the link, and the confirm page fails; once confirmed, the Pair page shows the machine's kind as text and its post is refused with no record: draw the form, or take the post to the store, and it fails (each measured 2026-11-24); name the row Image version again, and the confirm page fails (measured 2026-11-24); end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`, the tuple written with the members |
-| Confirm writes the tuple only once its transfer's end is landed `done`, answers at once, refuses a link down, a transfer not offered and a post while one runs with no record, and leaves a failed or stale transfer's setup open (section 6.2, steps 1 to 5) | perturbation in `src/confirm_transfer_tests.rs`, over a stand-in for the listener's transfer: `confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk`, the transfer held, the post answers 303 to Confirm with the setup open, no tuple and no outcome, the pane drawing each file's bar and re-fetching it with no form, a second post refused with no ask and no record; released `done`, the tuple and an `ok` outcome, and the fragment's `HX-Redirect` straight to the agent's Loop page as it stood when measured (the agent page since act 2a of 2026-12-15): write the tuple without waiting for the end, check no running transfer before the post's record, send no redirect, or send it to the build page (the setup's Agent step since act 2a), and it fails; `a_failed_file_writes_no_tuple_and_confirm_again_resumes`: a failed file writes no tuple, a `failed` outcome, the page naming the reason with "Confirm again" and no re-fetch, and Confirm again writes the tuple; write the tuple on any landed state, and it fails; `confirm_refuses_a_link_down_or_a_transfer_not_offered_and_writes_nothing`: refused 503 and 409 naming `admin-con setup pull`, no record, no ask, no row; drop the offer's check, and a record is written; `a_version_moved_during_the_transfer_writes_no_tuple` (each measured 2026-11-29); `a_version_moved_during_the_transfer_writes_no_tuple` and `a_transfer_outliving_its_session_lands_and_one_outliving_the_grant_does_not` also read the fragment, which names the refusal, answers 286 and links to the Confirm page, whose form stands; record no refusal on the row, and both fail; `a_stale_page_asks_no_transfer`: a post naming a version the setup no longer holds is refused 409 with no record, no ask and no row; check the version only at the tuple's write, and the transfer is asked (each measured 2026-11-30) |
+| the cards the Place step offers and Confirm checks are the report's, as the box's members are, and none is offered where it does not read; a row kept under version 1's stage `drives` feeds no card, no member and no directory | perturbation in `src/box_report_tests.rs`, `the_cards_are_the_reports_and_a_drives_row_feeds_none` and `a_drives_row_is_named_by_its_arrival_and_read_by_nothing`, in `src/setup_panes_tests.rs`, `the_place_step_names_a_kept_device_a_later_report_lacks`, a second run's report with one card naming the kept card it lacks beside a `drives` row of two, and in `src/setup_place_tests.rs`, `confirm_writes_its_tuple_from_the_report_and_never_a_drives_row`: read a `drives` row as the report, and each fails (measured 2026-11-25); in `src/setup_panes_tests.rs`, `the_place_step_names_a_kept_device_a_later_report_lacks`, a save while the report does not read keeping the devices stored before it, the step saying they stand and Confirm's devices line naming the report's state: bind the posted devices, none, or drop the pane's note, or give the old reason, and it fails (each measured 2026-11-24); end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`, the first report's one card offered, then a second run's two |
+| Confirm's box members are the report's, typed as section 6.2 lists them, and Confirm holds naming why while none has arrived or it is refused | perturbation in `src/box_report_tests.rs`, `the_box_members_are_the_reports_typed_as_ruled` and `confirm_reads_the_report_and_holds_naming_why`, and in `src/setup_place_tests.rs`, `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`, the report of disks laid before pairing standing, a `drives` row read by nothing: once confirmed, the Pair page shows the machine's kind as text and its post is refused with no record: draw the form, or take the post to the store, and it fails (each measured 2026-11-24); end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`, the tuple written with the members |
+| Confirm writes the tuple only once its transfer's end is landed `done`, answers at once, refuses a link down, a transfer not offered and a post while one runs with no record, and leaves a failed or stale transfer's setup open (section 6.2, steps 1 to 5) | perturbation in `src/confirm_transfer_tests.rs`, over a stand-in for the listener's transfer: `confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk`, the transfer held, the post answers 303 to the Build step with the setup open, no tuple and no outcome, the step drawing the copy's bar and reading itself again with its button held, a second post refused with no ask and no record; released `done`, the tuple and an `ok` outcome, and the step offers Check the model: write the tuple without waiting for the end, or check no running transfer before the post's record, and it fails; `a_failed_file_writes_no_tuple_and_confirm_again_resumes`: a failed file writes no tuple, a `failed` outcome, the Build step naming the file's reason and read again no more, and Confirm again writes the tuple; write the tuple on any landed state, and it fails; `confirm_refuses_a_link_down_or_a_transfer_not_offered_and_writes_nothing`: refused 503 and 409 naming `admin-con setup pull`, no record, no ask, no row; drop the offer's check, and a record is written; `a_version_moved_during_the_transfer_writes_no_tuple` (each measured 2026-11-29); `a_version_moved_during_the_transfer_writes_no_tuple` and `a_transfer_outliving_its_session_lands_and_one_outliving_the_grant_does_not` also read the Build step, which names the refusal; record no refusal on the row, and both fail; `a_stale_page_asks_no_transfer`: a post naming a version the setup no longer holds is refused 409 with no record, no ask and no row; check the version only at the tuple's write, and the transfer is asked (each measured 2026-11-30) |
 | Confirm's tuple write after the transfer re-checks the poster's live admin grant and that they are enabled, not their session (section 6.2, the election of 2026-11-29) | perturbation in `src/confirm_transfer_tests.rs`, `a_transfer_outliving_its_session_lands_and_one_outliving_the_grant_does_not`: the poster's session closed while the transfer runs, its end writes the tuple; a second admin's grant withdrawn while theirs runs, its end writes none and its outcome is `failed`; check the session as before, and the first tuple is not written (measured 2026-11-29) |
-| the person whose Confirm writes the tuple holds `operator` on the paired agent from that commit, audited as a grant, never twice, and a refused tuple grants nothing (section 6.2, the operator's ruling of 2026-12-02) | perturbation in `src/confirm_transfer_tests.rs`: `the_person_who_confirms_opens_the_agent_page_the_agent_step_links`, over the rig's real listener with the reading surface beside the setup pages, an admin holding no grant on the agent confirms, follows the Agent step's link (the Build page's when measured) and the agent page answers 200 naming `operator`, the grant authored by them and one `grant add` by the person whose outcome is `ok`; write no grant at Confirm, and the loop page answers 404; `a_grant_held_is_not_granted_again`: a live `operator` grant held before Confirm stays the one, with no `grant add`; drop the check for it, and the tuple is not written; `a_refused_tuple_grants_nothing`: a version moved during the transfer leaves no grant and no `grant add`; write the grant in a transaction of its own before the tuple's, and the grant stands (each measured 2026-12-02) |
-| an admin holding no role on the paired agent is not sent to its pages: once a check passed, the check's fragment sends them to the setup's Agent step, which links none of the agent's pages for them, and the rail's Agent step leads them to the setup's Agent step (sections 6.2, 6.3, 6.4) | perturbation in `src/confirm_transfer_tests.rs`, `an_admin_holding_no_role_is_not_sent_to_the_agents_pages`: send every admin to the agent's page, and the second admin's redirect is a page that answers 404 (measured 2026-12-04; again on 2026-12-10, when the redirect moved from the transfer's fragment to the check's; on 2026-12-11, when it moved to Prepare state; and on 2026-12-15, when it moved to the agent page with its database open, act 2a) |
-| a kept device that a later report lacks is named on the placement page, status fail, and refused at Confirm, naming the ordinal | perturbation end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`: drop the check, and Confirm stands after a report carrying one card with card 1 kept (measured); on the placement page, perturbation in `src/setup_panes_tests.rs`, `the_placement_page_names_a_kept_device_a_later_report_lacks`, and end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`: drop the note, and card 1 kept and lacking goes unnamed (each measured) |
-| a base outside the closed list is refused at Confirm, naming its file type and the list | perturbations in `src/setup_place_tests.rs`, `a_base_outside_the_closed_list_is_refused_at_confirm`, against the fake and a decoder whose header names Q4_K_M (15): admit every file type at the member, and the confirm page draws the Q4_K_M base read, with no refusal; in `src/hugging_face/base_identity.rs`, `the_file_type_is_part_ones_and_a_header_naming_none_is_refused`: read the listing's first file rather than part 1, and the split reads part 2's type; in `src/store/tuple.rs`, `the_closed_list_is_three_by_number_and_word`: map `q8_0` to 8, and its row is red (each measured 2026-12-10). The type is read from the verified pull's own header and kept, or kept refused with its reason (section 6.2, the operator's ruling of 2026-12-10, Q3) |
+| the person whose Confirm writes the tuple holds `operator` on the paired agent from that commit, audited as a grant, never twice, and a refused tuple grants nothing (section 6.2, the operator's ruling of 2026-12-02) | perturbation in `src/confirm_transfer_tests.rs`: `the_person_who_confirms_opens_the_agent_page_the_agent_step_links`, over the rig's real listener with the reading surface beside the setup pages, an admin holding no grant on the agent confirms, follows the rail's Agent link (the Build page's when measured) and the agent page answers 200 naming `operator`, the grant authored by them and one `grant add` by the person whose outcome is `ok`; write no grant at Confirm, and the loop page answers 404; `a_grant_held_is_not_granted_again`: a live `operator` grant held before Confirm stays the one, with no `grant add`; drop the check for it, and the tuple is not written; `a_refused_tuple_grants_nothing`: a version moved during the transfer leaves no grant and no `grant add`; write the grant in a transaction of its own before the tuple's, and the grant stands (each measured 2026-12-02) |
+| an admin holding no role on the paired agent is not sent to its pages: the Workbench draws them no link to the agent's pages, before a check passed or after, and the rail's Agent leads them to the Workbench (sections 6.2, 6.3, 6.4) | perturbation in `src/confirm_transfer_tests.rs`, `an_admin_holding_no_role_is_not_sent_to_the_agents_pages`: send every admin's rail to the agent page, and the second admin's Agent link is a page that answers 404 |
+| a kept device that a later report lacks is named on the Place step, status fail, and refused at Confirm, naming the ordinal | perturbation end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`: drop the check, and Confirm stands after a report carrying one card with card 1 kept (measured); on the Place step, perturbation in `src/setup_panes_tests.rs`, `the_place_step_names_a_kept_device_a_later_report_lacks`, and end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`: drop the note, and card 1 kept and lacking goes unnamed (each measured) |
+| a base outside the closed list is refused at Confirm, naming its file type and the list | perturbations in `src/setup_place_tests.rs`, `a_base_outside_the_closed_list_is_refused_at_confirm`, against the fake and a decoder whose header names Q4_K_M (15): admit every file type at the member, and the Build step draws the Q4_K_M base read, with no refusal; in `src/hugging_face/base_identity.rs`, `the_file_type_is_part_ones_and_a_header_naming_none_is_refused`: read the listing's first file rather than part 1, and the split reads part 2's type; in `src/store/tuple.rs`, `the_closed_list_is_three_by_number_and_word`: map `q8_0` to 8, and its row is red (each measured 2026-12-10). The type is read from the verified pull's own header and kept, or kept refused with its reason (section 6.2, the operator's ruling of 2026-12-10, Q3) |
 | the laying carries the decoder's SHA-256 and its file type, one part's digest a string and a split's a list in split order | perturbations in `src/setup_place_tests.rs`, `a_setup_with_no_adapter_confirms_a_tuple_and_a_laying_with_none`: send no `file_type`, and the described laying's is absent; in `src/store/tuple.rs`, `one_parts_digest_is_a_string_and_a_splits_a_list`: send a list always, and the one part's row is red (each measured 2026-12-10; section 8.3, WeaverAgent #750's serving decode binding) |
-| a tuple confirmed before the precision was declared stays as it is, its laying carrying no file type and its page saying so, and every tuple written from migration 0065 names one of the list | perturbation in `src/setup_place_tests.rs`, `a_setup_with_no_adapter_confirms_a_tuple_and_a_laying_with_none`, on a row whose file type is cleared as 0065 leaves an older one: draw it as any unread member, and its page holds "Not read" and Blocked (measured 2026-12-10); at the schema, in `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`, a copy with no file type, one outside the list and an update of the type are each refused (section 6.2, CLAUDE.md rule B, the operator's ruling of 2026-12-10, Q4) |
-| Check the model follows Confirm in Confirm's own pane: its post answers at once, the pane draws the check running with no form and polls, a second post while it runs is refused with nothing asked, and once it passes the fragment leads to the agent page with its database open, where the Prepare state page stood until act 2a (sections 6.2, steps 1 to 4, 6.3 and 6.4; the operator's rulings of 2026-12-10, Q2 and the path) | perturbations in `src/confirm_check_tests.rs`, `check_the_model_follows_confirm_and_once_passed_leads_to_the_database`: take no place for the tuple, and the second post is asked; keep no row, and no check is kept (each measured 2026-12-10) |
-| each model's check is kept against the tuple, one row of its kind per outcome, the latest standing, and one that did not pass is named with Check the model again; admin-con's own refusals are refusals, its `fault` a fault and an answer that never came unknown; a superseded setup's pane names the later setup's Confirm page and leads nowhere, its own check passed or not (section 6.2, steps 1, 3 and 4) | perturbation in `src/confirm_check_tests.rs`, `each_check_is_kept_and_one_not_passed_is_named_and_offered_again`: read admin-con's `busy` as a fault, and its row's kind is `fault`; redirect a passed check before its supersession is read, and the superseded setup's passed pane answers an `HX-Redirect`; draw the way on for a superseded pass, and the pane links to the Loop page (each measured 2026-12-10) |
+| a tuple confirmed before the precision was declared stays as it is, its laying carrying no file type, and every tuple written from migration 0065 names one of the list | at the schema, in `src/setup_place_tests.rs`, `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`, a copy with no file type, one outside the list and an update of the type are each refused (section 6.2, CLAUDE.md rule B, the operator's ruling of 2026-12-10, Q4) |
+| Check the model follows Confirm on the Build step: its press answers at once, the step draws the check running with its button held and reads itself again, a second press while it runs is refused with nothing asked, and once it passes a person waiting there is brought to State while the step opened later stays, drawn as done (sections 6.2, steps 1 to 4, and 6.6; the operator's ruling of 2026-12-10, Q2) | perturbations in `src/confirm_check_tests.rs`, `check_the_model_follows_confirm_and_once_passed_leads_to_the_state_step`: take no place for the tuple, and the second ask is taken; keep no row, and no check is kept (each measured 2026-12-10) |
+| each model's check is kept against the tuple, one row of its kind per outcome, the latest standing, and one that did not pass is named with Check the model again; admin-con's own refusals are refusals, its `fault` a fault and an answer that never came unknown; a superseded setup asks nothing, its own check passed or not, the refusal naming the later setup (section 6.2, steps 1, 3 and 4) | perturbation in `src/confirm_check_tests.rs`, `each_check_is_kept_and_one_not_passed_is_named_and_offered_again`: read admin-con's `busy` as a fault, and its row's kind is `fault` (measured 2026-12-10) |
 | a model's check not passed says the contract's words in plain words: each of `model_unread`'s twelve reasons with what it means, a word outside the list said as it came and marked, and a mismatch's found value as section 8.13 writes it, the digest counts at a digest of the wrong shape (section 6.2, step 4) | perturbations measured 2026-12-11: in `src/store/model_check.rs`, `each_reason_and_found_value_is_said_as_the_contract_writes_it`: drop `ambiguous` from the list, and its word is said as outside it; in both tests: say digits alone as a GGUF's file type only, though a safetensors `dtype` may be digits, and the found value's words are wrong; in the first: change one meaning in the list, and its meaning, pinned as the contract writes it, is missing; label every value not digits as the safetensors dtypes, and `hello!` is labelled; in `src/confirm_check_tests.rs`, `each_check_is_kept_and_one_not_passed_is_named_and_offered_again`: draw the reason as it came, and `header-bound`'s plain words are missing; never read a digest mismatch as counts, and `1 digests` is missing |
 | an agent's `load` is refused before any frame while its latest tuple has no `model_checked` as its latest check, one refusal record, and an agent whose row records a load at any time, or that has no confirmed tuple, is not held; the row records its first load from a gate-admitted `load` answered at exit 0, its outcome's write tried again, an admission's tries kept inside its deadline, and never from a load state, so a console load after this change's install is held, an agent standing loaded at the install is not; the check goes only to a connection that stated `check`; an unedited `operator` gains `check-model` and an edited one is left (section 6.2; sections 2.13, 7.6 and 8; rule B) | perturbations in `src/confirm_check_tests.rs`, `a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held`: read the gate on no verb, and the first `load` is sent to the connection and waits past the test's bound on an answer; record a first load from a load state, and the console's load standing at the reconnect lets the first `load` through; `the_agent_row_keeps_its_first_load_and_the_rows_standing_are_filled`: drop the trigger's keep, and a write clearing the first load clears it; drop the audit's half of the backfill, and the row loaded once is held; record a first load from a load state, and the `idle` row records one; `a_check_goes_only_to_a_connection_that_stated_check`: drop the capability's check, and the unstated connection is asked the check; in `src/store/identity_tests.rs`, `the_unedited_operator_gains_the_checks_line_and_an_edited_one_is_left`: drop the statement's superset test, and the narrowed operator is widened; in `src/link/server_asks_tests.rs`, `an_admissions_outcome_tried_again_leaves_its_landing_inside_the_deadline`: pause after every failed try, and the admission closes `admission_incomplete` (each measured 2026-12-10) |
-| a store that fails to answer the box's reports is a fault, never an absent report | perturbation in `src/setup_place_tests.rs`, `a_store_that_fails_to_answer_is_a_fault_never_an_absent_report`: read a store's error as no report, and the placement page draws its devices held (measured); end to end, the kept source made to read nothing, and the end-to-end test fails (measured) |
+| a store that fails to answer the box's reports is a fault, never an absent report | perturbation in `src/setup_place_tests.rs`, `a_store_that_fails_to_answer_is_a_fault_never_an_absent_report`: read a store's error as no report, and the Place step draws its devices held (measured); end to end, the kept source made to read nothing, and the end-to-end test fails (measured) |
 | a drive not mounted holds Confirm, and a state drive whose filesystem is under 9 GiB is a warning and holds nothing | perturbations in `src/box_report_tests.rs`: `confirm_holds_for_a_drive_not_mounted_naming_it`: drop the unmounted drive's hold, and Confirm stands with the models drive not mounted (measured); `the_state_drives_size_never_holds_confirm`: hold Confirm for a state drive under the figure again, and the drive a byte under it is held (measured 2026-12-12); end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`, the warning drawn and Confirm offered with a state drive a byte under the figure, and in `src/setup_panes_tests.rs`, `the_pair_page_draws_the_directories_as_mounted_with_their_judgments`, the warning drawn a byte under the figure and "at least 9 GiB" at it |
-| a models directory's free space under the need is a warning, not a hold, on the Pair page and the models page | perturbation in `src/setup_panes_tests.rs`, `the_pair_page_draws_the_directories_as_mounted_with_their_judgments`, and end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`: drop the warning, and a models drive with 1 byte free under the picks' need is drawn with none; hold Confirm on a models drive's free space under 1 GiB, and the end-to-end Confirm with 1 byte free holds (each measured). The same test reads a second run's report on both pages beside a `drives` row, and the models page naming a refused report, and no report where a `drives` row alone stands |
-| no page judges the models disk's margin | perturbation in `src/setup_panes_tests.rs`, `the_pair_page_draws_the_directories_as_mounted_with_their_judgments`: a models directory whose filesystem is short of the 10 GB margin and holds the picks' need is judged `room` on the Pair page and the models page, and neither page holds "margin", "10 GiB" or "10 GB"; judge the margin again, and the short filesystem warns (measured 2026-11-24) |
+| a models directory's free space under the need is a warning, not a hold, on the Pair page and the Adapter page | perturbation in `src/setup_panes_tests.rs`, `the_pair_page_draws_the_directories_as_mounted_with_their_judgments`, and end to end in `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`: drop the warning, and a models drive with 1 byte free under the picks' need is drawn with none; hold Confirm on a models drive's free space under 1 GiB, and the end-to-end Confirm with 1 byte free holds (each measured). The same test reads a second run's report on both pages beside a `drives` row, and the Adapter page naming a refused report, and no report where a `drives` row alone stands |
+| no page judges the models disk's margin | perturbation in `src/setup_panes_tests.rs`, `the_pair_page_draws_the_directories_as_mounted_with_their_judgments`: a models directory whose filesystem is short of the 10 GB margin and holds the picks' need is judged `room` on the Pair page and the Adapter page, and neither page holds "margin", "10 GiB" or "10 GB"; judge the margin again, and the short filesystem warns (measured 2026-11-24) |
 | a refused report is shown by its arrival and cause, never its verbatim text or the refusal's detail, and holds what it would feed | perturbation in `src/setup_panes_tests.rs`, `the_pairing_pages_report_is_served_waiting_refused_and_read`: draw the detail in place of the cause's words, and the page carries the refused format (measured); end to end in `src/enrollment_tests.rs`, `the_panes_are_served_in_each_status_as_the_box_reports`, a refused report drawn by its cause and holding Confirm; a refused report carries no survey (`box_report::Report::Refused`), so no page reads its cards (measured 2026-11-24) |
-| each pane a report feeds carries the report's status, read, refused or waiting, and the Pair page's directories as mounted show each directory's judgment on it, at the place the report names | perturbation in `src/setup_panes_tests.rs`, `the_pairing_pages_report_is_served_waiting_refused_and_read`, `the_pair_page_draws_the_directories_as_mounted_with_their_judgments` and `the_placement_page_names_a_kept_device_a_later_report_lacks`, and end to end in `src/enrollment_tests.rs`, `the_panes_are_served_in_each_status_as_the_box_reports` and `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`: draw a waiting report healthy, and the Pair page's pane and the end-to-end panes fail; draw the devices refused as waiting, and the placement page fails; drop the unmounted drive's judgment, or judge the state drive under at the figure, and the Pair page's directories fail (each measured) |
+| each pane a report feeds carries the report's status, read, refused or waiting, and the Pair page's directories as mounted show each directory's judgment on it, at the place the report names | perturbation in `src/setup_panes_tests.rs`, `the_pairing_pages_report_is_served_waiting_refused_and_read`, `the_pair_page_draws_the_directories_as_mounted_with_their_judgments` and `the_place_step_names_a_kept_device_a_later_report_lacks`, and end to end in `src/enrollment_tests.rs`, `the_panes_are_served_in_each_status_as_the_box_reports` and `src/enrollment_tests.rs`, `the_reports_a_box_sends_feed_placement_and_confirm`: draw a waiting report healthy, and the Pair page's pane and the end-to-end panes fail; draw the devices refused as waiting, and the Place step fails; drop the unmounted drive's judgment, or judge the state drive under at the figure, and the Pair page's directories fail (each measured) |
 | once the box is paired, the Pair page shows the report in a pane that holds no form, saying before it arrives what sends it, and names a row kept under version 1's stage `drives` by its arrival; an unpaired setup's Pair page shows none | perturbation in `src/setup_panes_tests.rs`, `the_pairing_pages_report_is_served_waiting_refused_and_read`, and end to end in `src/enrollment_tests.rs`, `the_panes_are_served_in_each_status_as_the_box_reports`: draw the pane whether or not the box is paired, and the unpaired setup's Pair page draws it; read no report for the Pair page, and the paired one draws none (each measured 2026-11-24); drop the `drives` row's line, and the Pair page test fails (measured 2026-11-25) |
 | a new setup's checkbox starts checked, and a setup saved unchecked stays unchecked | perturbation in `src/setup_tests.rs`, `a_name_outside_the_rule_is_refused_opening_no_setup` and `the_loopback_warning_shows_for_a_virtual_machine_alone`: begin a setup with the column's default, and its checkbox starts unchecked (measured 2026-11-24) |
-| New agent holds what an agent needs, the steps at the appliance and one form, with no click before them | perturbation in `src/setup_tests.rs`, `new_agent_holds_what_an_agent_needs_the_steps_and_one_form`, against the real listener: its five panes in order, the brief's sentences in order, the command from `SETUP_COMMAND`, the starting user and the first password unnamed, the name's bounds with the number from `NAME_MOST`, one form holding the comparison's box, the name, the code and Finalize the pairing, no polling and no "box" in the page's body, and no page of a setup holding the form, read with no setup, with a setup begun the old way and unpaired, and once paired; drop the number from the name's rule, or close the form before the name's pane, and it fails (each measured 2026-11-25) |
-| New agent gives Weaver Web's management address and never the data door's, and says so where one door serves both planes | perturbation in `src/setup_tests.rs`, `new_agent_gives_the_management_address_and_never_the_data_doors`, over five configs: draw `gate_address()` in step 4, and the data door's address shows; say "Both planes share one door." whatever the doors, and a data door apart is said to share (each measured 2026-11-25) |
-| an appliance that dialed before its agent was named is listed on New agent and pairs, the exchange making its setup with the row | perturbation in `src/enrollment_tests.rs`, `an_appliance_that_dialed_before_its_agent_was_named_is_listed_and_pairs`: no setup stands before the post, the appliance is listed by its claim and chosen by its handle, the page never holds the code, and the post makes the setup, a virtual machine begun by the admin, linked to the row as `pair`; run the exchange as for a setup that stands (`begun_by` none), and the post makes no setup and pairs nothing (measured 2026-11-25) |
+| the Pair step holds the steps at the appliance and one form, with no click before them | perturbation in `src/setup_tests.rs`, `the_pair_step_holds_the_steps_at_the_appliance_and_one_form`: drop the number from the name's rule, or close the form before the name's field, and it fails |
+| the Pair step gives Weaver Web's management address and never the data door's, and warns where that address is a loopback or an unspecified one | perturbation in `src/setup_tests.rs`, `the_pair_step_gives_the_management_address_and_never_the_data_doors`: draw `gate_address()` in the step, and the data door's address shows; drop the warning, and the loopback case fails |
+| an appliance that dialed before its agent was named is listed on the Pair step and pairs, the exchange making its setup with the row | perturbation in `src/enrollment_tests.rs`, `an_appliance_that_dialed_before_its_agent_was_named_is_listed_and_pairs`: no setup stands before the post, the appliance is listed by its claim and chosen by its handle, the page never holds the code, and the post makes the setup, a virtual machine begun by the admin, linked to the row as `pair`; run the exchange as for a setup that stands (`begun_by` none), and the post makes no setup and pairs nothing (measured 2026-11-25) |
 | a code that matches another waiting appliance and not the chosen one is a miss, one refusal record, and writes no setup | perturbation in `src/enrollment_tests.rs`, `a_code_of_another_waiting_appliance_is_a_miss_and_pairs_nothing`: match the code across the table (`Waiting::take`) in place of the chosen connection, and the post pairs the other appliance (measured 2026-11-25) |
 | three misses close the chosen connection alone, the box told `code_missed` | perturbation in `src/enrollment_tests.rs`, `three_misses_close_the_chosen_connection_alone`: send the last try's miss as any other and keep the connection, and the box hears no refusal; count no miss on the connection, and the third still leaves a try (each measured 2026-11-25) |
 | misses on one chosen connection leave another's tries whole | perturbation in `src/enrollment_tests.rs`, `misses_on_one_appliance_leave_anothers_tries_whole`: count the misses in one counter shared by every waiting connection, and the other's first miss closes it (measured 2026-11-25) |
-| every compared miss New agent learns of leaves its record | perturbation in `src/enrollment_tests.rs`, `a_miss_compared_as_its_connection_ends_still_leaves_its_record`, the connection ending as it answers (`pairing::Lever::EndOnMiss`): count the miss at the entry on the table's slot, and the miss is answered as gone with no record (measured 2026-11-25) |
+| every compared miss the Pair step learns of leaves its record | perturbation in `src/enrollment_tests.rs`, `a_miss_compared_as_its_connection_ends_still_leaves_its_record`, the connection ending as it answers (`pairing::Lever::EndOnMiss`): count the miss at the entry on the table's slot, and the miss is answered as gone with no record (measured 2026-11-25) |
 | a chosen appliance that does not answer is said so, and never called gone | perturbation in `src/enrollment_tests.rs`, `a_chosen_appliance_that_does_not_answer_is_said_so_and_never_called_gone`, the connection reading the probe and answering none (`pairing::Lever::Silent`): answer it as gone, and the post says "no longer waiting" while the list still shows it (measured 2026-11-25) |
 | a chosen appliance whose wait ended is said so, apart from one gone, with no record | perturbation in `src/enrollment_tests.rs`, `a_chosen_appliance_whose_wait_ended_is_said_so_apart_from_one_gone`: keep no handle when a wait ends, and the ended wait is answered as gone (measured 2026-11-25) |
-| a name an open setup holds is refused on New agent before any code is compared | perturbation in `src/enrollment_tests.rs`, `a_name_an_open_setup_holds_is_refused_before_any_code_is_compared`: drop the name's check before the comparison, and the code is spent on an exchange the store's insert refuses, the appliance's connection closed (measured 2026-11-25); where the setup holding the name is not paired, the refusal points to its own Pair page, listed below the form (`SetupNameHeldUnpaired`), and a paired holder's keeps the way on under Declarations: answer an unpaired holder with the paired holder's words, and the test fails (measured 2026-11-26) |
-| New agent lists each open setup not paired with a link to its own Pair page | perturbation in `src/setup_tests.rs`, `new_agent_lists_each_unpaired_setup_with_a_link_to_its_pair_page`: list no setup, and the setup begun is never listed; list every open setup, paired or not, and the paired one is listed too (each measured 2026-11-26) |
-| New agent's entry runs from its comparison to its outcome in a task the request cannot cancel | perturbation in `src/enrollment_tests.rs`, `new_agents_entry_dropped_once_matched_still_pairs_and_makes_its_setup`: run `continue_finalize` in the request's own future, and the dropped request takes the box's connection with it (measured 2026-11-25) |
+| a name an open setup holds is refused on the Pair step before any code is compared | perturbation in `src/enrollment_tests.rs`, `a_name_an_open_setup_holds_is_refused_before_any_code_is_compared`: drop the name's check before the comparison, and the code is spent on an exchange the store's insert refuses, the appliance's connection closed (measured 2026-11-25); where the setup holding the name is not paired, the refusal points to its own Pair page, listed beside the form (`SetupNameHeldUnpaired`), and a paired holder's keeps the way on under Declarations: answer an unpaired holder with the paired holder's words, and the test fails (measured 2026-11-26) |
+| the Pair step lists each open setup not paired with a link to its own Pair page | perturbation in `src/setup_tests.rs`, `the_pair_step_lists_each_unpaired_setup_with_a_link_to_its_pair_page`: list no setup, and the setup begun is never listed; list every open setup, paired or not, and the paired one is listed too (each measured 2026-11-26) |
+| the Pair step's entry runs from its comparison to its outcome in a task the request cannot cancel | perturbation in `src/enrollment_tests.rs`, `the_pair_steps_entry_dropped_once_matched_still_pairs_and_makes_its_setup`: run `continue_finalize` in the request's own future, and the dropped request takes the box's connection with it (measured 2026-11-25) |
 | a name a live agent holds on the appliance's machine is said beside the name before its code is spent, with no retire offered | perturbations in `src/enrollment_tests.rs`, `a_name_a_live_agent_holds_on_that_machine_is_refused_before_its_code_is_spent`: drop the check before the comparison, and the code is spent on an exchange that refuses; `a_name_taken_as_the_pairing_ran_is_said_in_the_same_words`: draw the exchange's own words, and the page names a row, a box and a connection; `src/workbench_tests.rs`, `a_name_taken_is_said_beside_it_as_it_is_typed_and_at_the_press`: say nothing of a name as it is typed, or as the appliance arrives, and that read is empty; leave it out of the press's answer, and it is not beside the name; leave it standing where the appliance is gone, and the list takes nothing back |
-| a malformed entry on New agent is drawn back into the page, with no record; every refusal New agent draws stands at the top of its form in a fail status, and is logged with its refusal and the admin, never the code | perturbation in `src/enrollment_tests.rs`, `a_malformed_entry_on_new_agent_is_drawn_back_into_the_form`: answer the four early refusals with bare text, and the page is gone; draw the page for whoever is not an admin, and they are answered 400 and not as New agent's page answers them (each measured 2026-11-26); draw the refusal above the panes again, or post to `/pair` with no fragment, and the first fails at the form's top; drop the log line, and none of the four and the code's miss after them is logged (each measured 2026-11-28) |
-| on an unknown outcome New agent draws the register's live rows holding the name | perturbation in `src/enrollment_tests.rs`, `on_an_unknown_outcome_new_agent_draws_the_registers_rows_holding_the_name`: the pairing's COMMIT held past the read-back's bound, draw no rows on the unknown answer, and the live row holding the name and its admin fingerprint are absent; with no earlier row of the name, say the register holds no row, and the test fails (each measured 2026-11-26) |
+| a malformed entry on the Pair step is drawn back into the step, with no record; every refusal the step draws stands on it in a fail status, and is logged with its refusal and the admin, never the code | perturbation in `src/enrollment_tests.rs`, `a_malformed_entry_on_the_pair_step_is_drawn_back_into_it`: answer the four early refusals with bare text, and the page is gone; draw the page for whoever is not an admin, and they are answered 400 and not as the step's own page answers them (each measured 2026-11-26); drop the log line, and none of the four and the code's miss after them is logged (measured 2026-11-28) |
+| on an unknown outcome the Pair step draws the register's live rows holding the name | perturbation in `src/enrollment_tests.rs`, `on_an_unknown_outcome_the_pair_step_draws_the_registers_rows_holding_the_name`: the pairing's COMMIT held past the read-back's bound, draw no rows on the unknown answer, and the live row holding the name and its admin fingerprint are absent; with no earlier row of the name, say the register holds no row, and the test fails (each measured 2026-11-26) |
 | a value a report chose is drawn through the templates' escaping | perturbation in `src/setup_panes_tests.rs`, `a_value_a_report_chose_is_drawn_escaped`, and end to end in `src/enrollment_tests.rs`, `the_panes_are_served_in_each_status_as_the_box_reports`: draw the machine's product through askama's `safe` filter, and a script element stands on the page (each measured) |
 | a refused report is logged once, at its arrival, with its detail, and its log can change neither the write nor its answer | perturbation in `src/enrollment_tests.rs`, `a_refused_reports_arrival_is_logged_once_with_its_detail_escaped`: drop the line, and none is logged; log the detail in its debug form, and the escape is doubled; log at each page's read as well, and two views add lines; refuse the write where the reader refuses, and the box's report is not accepted (each measured) |
 | the base's identity is BLAKE3 over the parts in split order | perturbation in `src/hugging_face/base_identity.rs`'s tests: hash in the listing's order, or part 1 alone, and the digest differs from BLAKE3 over part 1's bytes, then part 2's (each measured) |
 | the base's identity is computed at a start that finds it owed, and once the puller verifies a decoder's pull, and is "not read" until then | perturbation in `src/setup_models_tests.rs`, `the_base_identity_is_owed_until_a_start_hashes_it` and `a_verified_pull_wakes_the_hasher`, each waiting ten seconds against the hasher's idle recheck of fifteen: let the hasher wait before its first read, and a start with no word pending leaves the identity owed; drop the puller's word at a verified pull, and the running hasher misses it; show the identity read while it is owed, and the first test names it (each measured). `a_git_kept_decoder_part_is_hashed_from_its_blob`: hash the pull's rows as read, so a part kept in git is opened under its computed SHA-256, and the identity stays owed (measured) |
 | a choice is offered only where every part stands, and its header's split count agrees with its names | perturbation in `src/hugging_face/choice.rs`'s tests and `src/setup_models_tests.rs`, `the_header_is_read_by_range_and_one_past_the_bound_is_not_read`: offer a choice with a part missing, or group parts by their stem alone, and the grouping's test fails; never see a split count the names contradict, and that choice offers a pick (each measured) |
 | a header is read by range through the commit, bounded at 16 MiB, kept in memory, and at most four are read at once | perturbation in `src/setup_models_tests.rs`, `the_header_is_read_by_range_and_one_past_the_bound_is_not_read` and `at_most_four_header_reads_run_at_once`: read without the range, keep no answer, or let a header past the bound be read on to its end, and the first fails; allow eight reads in flight, and the second counts more than four (each measured). Dropping only the memory's check before the slot leaves the test passing, since the check after the slot keeps it. `a_404_is_never_kept_so_another_account_reads_through`: keep every answer, and one account's 404 stands for another that sees the file; keep none, and an answer of the file's own asks Hugging Face again (each measured) |
-| a repository that is not there blames no token where none was sent (section 2.15) | perturbation in `src/setup_models_tests.rs`, `a_repository_that_is_not_there_blames_no_token`, against a Hugging Face that answers it as the real one does: know it by its error code alone, and the Models page, the Workbench's Model step and a pick each say that a token was refused (measured) |
+| a repository that is not there blames no token where none was sent (section 2.15) | perturbation in `src/setup_models_tests.rs`, `a_repository_that_is_not_there_blames_no_token`, against a Hugging Face that answers it as the real one does: know it by its error code alone, and the Adapter page, the Workbench's Model step and a pick each say that a token was refused (measured) |
 | a gated repository the account lacks offers no pick (section 2.15) | perturbation in `src/setup_models_tests.rs`, `a_gated_repository_offers_no_pick_until_it_is_granted`: skip the gate's check, and a pick is offered (measured) |
 | the model cache is a value in the puller, the link listener and the pages: no code holds a server with none (section 2.15) | compile-fail: the doctests on `Puller::start` (`src/hugging_face/pull.rs`) and `Listener::start` (`src/link/listener.rs`), each given `None` for its cache, do not compile (E0308), and the same call with a cache does; take an `Option<Cache>` again in either, and its doctest fails "Test compiled successfully, but it's marked `compile_fail`" (measured 2026-12-24). `Puller::cache` answers a cache and `Refusal::NoModelCache` is gone, so a no-cache branch has nothing to read |
 | a decoder's pick of an adapter's file, or an adapter's pick of a model's, is refused | perturbation in `src/setup_models_tests.rs`, `an_adapters_pick_carries_a_finite_scale`: drop the check of the role against the header's type, and the crossed pick is not refused (measured) |
-| the models directory's need, on the models page, counts a blob two paths share once | perturbation in `src/setup_models_tests.rs`, `the_models_drives_need_counts_a_shared_blob_once`: count each path's bytes, and two parts of the same bytes count twice (measured); drop the need's pane from the models page, and it fails (measured 2026-11-24) |
+| the models directory's need, on the Adapter page, counts a blob two paths share once | perturbation in `src/setup_models_tests.rs`, `the_models_drives_need_counts_a_shared_blob_once`: count each path's bytes, and two parts of the same bytes count twice (measured); drop the need's pane from the Adapter page, and it fails (measured 2026-11-24) |
 | an adapter's pick carries a finite scale within the range the appliance takes | perturbation in `src/setup_models_tests.rs`, `an_adapters_pick_carries_a_finite_scale`, and in `src/surfaces/setup/models.rs`'s tests: take a scale that is not finite, and the form no longer refuses it (measured). The store's CHECK (migration `0026`) holds a finite scale beside the form's; drop `scale_refused` from the form, and -2 is taken. In `src/setup_place_tests.rs`, `a_stored_scale_the_appliance_refuses_holds_confirm`: drop it from the members' read, and a stored -2 is confirmed (each measured 2026-12-25) |
 | the adapter's page has its own title, names the model picked and offers "No adapter, go on" while no adapter is picked, and the adapter's scale field carries its one line, on no decoder's header | perturbation in `src/setup_adapter_tests.rs`, `the_adapters_page_names_the_model_and_offers_no_adapter_and_the_scale_says_what_it_is`: drop the title, the model's line, the way on or the scale's line, and it fails (measured 2026-11-29) |
 | an adapter this server holds is offered for its base and not for another, only while its files stand in the cache, by the base it was picked with, and its pick downloads nothing | perturbation in `src/setup_adapter_tests.rs`, `a_cached_adapter_is_offered_for_its_base_and_not_for_another`: drop the decoder's match from the read, match on the setup's current decoder (before migration `0038`), or drop the cache's check, and it fails; a decoder re-picked keeps its adapter's row, which is not offered for the new decoder (measured 2026-11-29) |
 | migration `0038` runs over a store holding a confirmed setup with an adapter, leaving it no base, and backfills an open setup's adapter from its decoder (section 6.2) | perturbation in `src/migration_0038_tests.rs`, `migration_0038_runs_over_a_confirmed_setups_adapter_and_leaves_it_no_base`: a database migrated to `0037` alone holds a confirmed setup and an open one, each with a decoder and an adapter, and the rest run; backfill a confirmed setup's rows too, and 0029's trigger refuses the migration (measured 2026-11-29) |
 | a blob's check is kept with its fingerprint and the next pull of an unchanged blob reads none of it, while a blob whose fingerprint moved is hashed again and a changed one is fetched again | perturbation in `src/setup_reads_tests.rs`, `a_blobs_check_is_kept_and_the_next_pull_reads_none_of_it`: drop the kept check's use in step 2, or the fingerprint's comparison, and it fails (measured 2026-11-29) |
 | the members the box is laid from are the confirmed tuple's, and none stand before Confirm | perturbation in `src/setup_place_tests.rs`, `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`: read them from the open setup rather than the tuple, and they stand before Confirm (measured) |
-| a setup with no adapter's pick confirms a tuple with none, its confirm page reading "none picked: the agent loads its base alone" with no scale row, and its laying carries no adapter | perturbation, end to end from the pairing through Confirm in `src/enrollment_tests.rs`, `a_setup_with_no_adapter_confirms_a_tuple_with_none` (a box enrolled against the real listener sends its reports through it, its adapter is picked and dropped, and its `setup describe` names the decoder alone), and in `src/setup_place_tests.rs`, `a_setup_with_no_adapter_confirms_a_tuple_and_a_laying_with_none` (the page before Confirm and after it, from the tuple's row, and the tuple's six adapter columns absent): read a setup with no adapter row as one with an adapter unread, and Confirm holds on "no adapter is picked" in both (measured 2026-11-18) |
+| a setup with no adapter's pick confirms a tuple with none, and its laying carries no adapter | perturbation, end to end from the pairing through Confirm in `src/enrollment_tests.rs`, `a_setup_with_no_adapter_confirms_a_tuple_with_none` (a box enrolled against the real listener sends its reports through it, its adapter is picked and dropped, and its `setup describe` names the decoder alone), and in `src/setup_place_tests.rs`, `a_setup_with_no_adapter_confirms_a_tuple_and_a_laying_with_none` (the tuple's six adapter columns absent): read a setup with no adapter row as one with an adapter unread, and Confirm holds on "no adapter is picked" in both (measured 2026-11-18) |
 | a tuple's adapter members are all present or all absent, and its base's identity is required either way | perturbation at the schema in `src/setup_place_tests.rs`, `a_tuples_adapter_members_are_whole_or_absent`: copies of a confirmed tuple under a second setup, each with one of the six adapter members absent, are each refused by the check, one with all six and the base's identity absent by the base's own constraint, and one with all six absent accepted; drop migration `0032`'s check, and a tuple holding five of the six adapter members lands (measured 2026-11-18) |
 | an open setup's adapter pick can be dropped, in a task the request cannot cancel, and a confirmed setup's cannot | perturbation in `src/setup_models_tests.rs`: `an_open_setups_adapter_pick_is_dropped_and_a_confirmed_setups_is_not`, the drop's refusals (a field beside the version 400 and no record, a stale version 409 after its first record, no adapter picked 409 and no record), the drop landing (the adapter's row gone, the version moved, the pane `ok` saying the agent loads its base alone and drawing no Drop, the dropped pick's files in the cache), and a confirmed setup's drop refused 409 with no record and its adapter row standing: drop the handler's check that the setup is open, and the confirmed setup's drop writes a first record before the store refuses it as stale; `a_pick_and_a_drop_dropped_at_their_first_records_still_land`: run the drop's step four in the request's own future, and a drop whose request is dropped at the hold leaves its first record without its outcome (each measured 2026-11-18) |
 | `describe`'s laying names an adapter only where the tuple holds one | perturbation through the real listener in `src/enrollment_tests.rs`: `a_setup_with_no_adapter_confirms_a_tuple_with_none`, the box reading a laying with no `adapter` member, and `the_reports_a_box_sends_feed_placement_and_confirm`, the box reading a tuple's adapter back whole (its artifact, SHA-256, base's identity and scale); and `a_setup_with_no_adapter_confirms_a_tuple_and_a_laying_with_none` in `src/setup_place_tests.rs`: answer the laying's `adapter` member always, and the laying of a tuple with no adapter carries the member, null, in both (measured 2026-11-18) |
@@ -18477,7 +18493,6 @@ ran.
 | admin-con's progress reaches the server after a full write path, holds only the plan's blobs, and never another transfer's (section 8.3) | perturbations: in `crates/weaver-connectors/src/link/transfer_box.rs`, `a_snapshot_the_full_path_refused_is_sent_at_a_later_tick`: mark nothing changed again on a full path, and the later tick sends nothing; in `src/transfer_link_tests.rs`, `a_transfer_is_asked_only_where_offered_and_ends_with_its_link`: keep progress whatever transfer it names, and the listener writes no line dropping it; keep every blob a frame names, and a stranger's name is held (each measured 2026-11-30) |
 | a transfer's end the store refuses is written again until it lands, and every read Confirm makes comes before the row is begun (sections 6.2, 8.3) | perturbations: in `src/transfer_link_tests.rs`, `a_transfer_is_asked_only_where_offered_and_ends_with_its_link`, the link's end refused twice, the row still ends `ended`; in `src/confirm_transfer_tests.rs`, `a_transfer_begun_and_not_asked_is_ended_though_the_store_refuses_its_end`, the link gone at the ask and the end refused twice, the row ends and Confirm again writes the tuple; write a refused end once, and both rows stay `running` (each measured 2026-11-30) |
 | the verified-blob memory's staging write fails at a FIFO without waiting (section 8.3) | perturbation in `crates/weaver-connectors/src/link/verified.rs`, `a_fifo_at_the_staged_name_fails_the_write_without_waiting`: open the staged memory without `O_NONBLOCK`, and the write waits past two seconds (measured 2026-11-30) |
-| Confirm's pane names each bar by its file, an ended transfer's fragment links to the Confirm form, and a transfer not offered names the way on, never a copy by hand as an alternative (section 6.2) | perturbations in `src/confirm_transfer_tests.rs`: `confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk`, draw a bar with no name, and its name is not its row's; `a_failed_file_writes_no_tuple_and_confirm_again_resumes`, draw no link in the ended fragment, and it leaves no way to the form; `confirm_refuses_a_link_down_or_a_transfer_not_offered_and_writes_nothing`, offer the copy by hand as an alternative, and it fails (each measured 2026-11-30) |
 | each door refuses the other plane's credential `wrong_door` before the first frame, and admits its own (section 8) | perturbation in `src/link/tests.rs`, `each_door_refuses_the_other_planes_certificate`: drop the door check, and a gate credential at the management door is not refused (measured 2026-11-25) |
 | one door for both planes admits both and says so on the register page and the agent page (section 8) | perturbation in `src/link/tests.rs`, `a_shared_door_admits_both_planes_and_says_so`: let the shared door admit the admin plane alone, and the gate's admission fails; in `src/agents_tests.rs`, `the_register_page_and_the_agent_page_say_how_many_doors`: drop the line from the register page, and it fails (each measured 2026-11-25) |
 | the data door never serves the pairing protocol (section 8) | perturbation in `src/link/pairing_tests.rs`, `the_data_door_never_serves_the_pairing_protocol`: serve the pairing at every door, and a box dialing the data door waits there (measured 2026-11-25) |
@@ -18539,7 +18554,7 @@ ran.
 | each turn's agent's prepared state is laid before its send by `lay_state` asks that each name every live entry and carry the files that fit under the line bound; each ask stands on its own, a retired entry's file removed at the first, and a laying refused refuses the turn | `src/claude/laying.rs`, `a_laying_splits_under_the_bound_each_ask_naming_every_live_entry`: name in each ask only the entries it carries, and the second ask's live set misses the first's; `src/claude_tests.rs`, `the_prepared_state_is_laid_by_asks_that_each_name_every_live_entry`: keep every file whatever `live` names, and the retired entry's file stands; remove what the ask does not carry rather than what `live` does not name, and the second ask removes the first's files; `src/prepare_tests.rs`, `a_turns_laying_names_every_live_entry_and_a_refused_one_stops_the_send`: send the turn whatever the laying answered, and the refused laying's turn is sent (each measured 2026-12-11) |
 | each turn's note to Claude Code carries the agent's prepared state, before the loop's line so the tail's cut reaches it late, with no value; the fake harness may start a pass with the prepared state preloaded | `src/prepare_tests.rs`, `the_turns_note_carries_the_prepared_state_early_and_no_value`: write the prepared state after the selection's line, at the note's tail, and it stands after the loop's; `src/wire_test_tests.rs`, `a_pass_starts_with_the_prepared_state_preloaded`: preload nothing (the pin moved with it), and the read finds neither head (each measured 2026-12-11) |
 | `web-the-console-stands-on-the-loop-page-and-the-prepare-page-as-one-conversation`: the Claude Code panel stands on the Prepare state page and the agent's Claude Code page as the agent's one conversation, each turn recording which of the two it was asked from (`loop` for the Claude Code page, as a row before `0070` reads), its facts naming that page and, on the Prepare state page, the entry tied to the send, an entry tie refused from the Claude Code page, or for no live entry; each box says the page and both outcomes, the state file's linked to its page; on the Prepare state page an ended turn's re-read carries the entries pane's note out of band and the Claude Code page's none; the Prepare state page's panel keeps its width (sections 2.16, 6.3, 6.4) | `src/prepare_console_tests.rs`, `the_panel_on_prepare_draws_the_one_conversation_and_records_its_page`: record every turn as the Loop page's, and the turn posted from Prepare reads `loop`; `an_entry_selected_on_prepare_ties_the_send_and_names_it_in_the_facts`: name no page in the facts, and the send carries no "Asked from" line; `a_turns_box_says_both_outcomes_and_prepare_reads_its_entries_note`: carry the note whatever the page, and the Loop page's re-read carries it; `src/surfaces/claude_conversation.rs`, `the_entries_note_stands_for_an_ended_turn_on_prepare_alone` (the rule `drawn` sets the note by, whatever `posted`): drop `!running` from it, and a running turn's box carries the note; `an_entry_selected_on_prepare_ties_the_send_and_names_it_in_the_facts` also pins the page and the entry at the note's head in the least room; `src/surfaces/columns.rs`, `a_write_applies_one_change_and_refuses_any_other` (each measured 2026-12-11) |
-| Agent stands on the setup's rail after Confirm, the last step, in the place of Prepare state and the Loop (act 2a), opening the agent page where the person may open it and the setup's Agent step otherwise, and Confirm's Next and a passed check of the model lead to the agent page with its database open (sections 6.2, 6.3, 6.4) | perturbations in `src/confirm_transfer_tests.rs`, `the_agent_tab_opens_the_agent_page_in_its_grid`: put Agent before Confirm, and the database's rail is out of order; in `src/setup_place_tests.rs`, `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`: lead Confirm's Next to the agent page's loop, and the foot's Next is not the database (each measured 2026-12-15); and the row of an admin holding no role on the paired agent |
+| Agent stands on the setup's rail after Build, the last step, in the place of Prepare state and the Loop (act 2a), opening the agent's data cycle where the person may open it and the Workbench otherwise (sections 6.2, 6.3, 6.4) | perturbation in `src/confirm_transfer_tests.rs`, `the_agent_tab_opens_the_agent_page_in_its_grid`; and the row of an admin holding no role on the paired agent |
 | each of the System prompt box's writes answers in the box where htmx posted it, at 200 with its outcome above it, a refusal by its words alone drawn as the box with the words above and a refused Save's text kept as typed, a plain post keeping its own status | perturbation in `src/prompt_box_tests.rs`, `each_write_answers_in_the_box_where_htmx_posted_it`: answer htmx at the write's own status, and the unchanged save comes back 422, which the page's htmx does not swap; answer a bare refusal by its words alone, and the observer's typed text is lost; drop Save's `hx-post`, and its form is not the box's (each measured 2026-12-10) |
 | Seed on the Prepare state page sends the system prompt's latest saved version and every live entry's head, in the order first declared, as section 8.14's frame through admin-con's `seed_state` at version 6, a verb ask by `seed` with no new grant line: offered only where the grant carrying `seed`, a connected admin-con stating `seed`, the ceiling, a load state read and unloaded and no transition hold, each refusal its first failing condition in one short line; refused before any record or frame with no prompt saved, an entry valueless or not of its shape (422), a change held for a confirm (409), or the frame past 262,144 bytes, said beside the disabled button (422); refused stale (409) where the prompt's version or the frame's digest is not the page's; the frame checked again by admin-con's intake and its invoker before a byte reaches the service, and never sent to a service below version 6 or by a connection that did not state `seed`; the record keeps the prompt's version, digest and length and each entry's versions, key, digest and length in order, and the answer's save point, never a value; admin's `state_seeded` is checked at the door against what was sent, entries in order, and admin's refusal naming `entries` is said in Weaver Web's sentence (sections 6.4, 7.2, 7.7) | perturbations, each measured 2026-12-11: in `crates/weaver-link/src/state_value.rs`, `a_seeds_frame_is_written_and_read_as_the_contract_writes_it`: write a space after a value's colon, and the frame is not the contract's 162 bytes; in `src/link/state_seed.rs`, `a_seed_is_the_contracts_frame_and_names_each_entry`: keep each entry's digest over the frame, and the entries' digests are not the transcript's; `a_seed_that_cannot_be_sent_is_refused_when_it_is_made`: drop the frame's bound in `StateSeed::new`, and the five values are read back refused rather than past the bound; in `crates/weaver-connectors/src/link/service_seed_tests.rs`, against the fake service: `version_6_names_version_5s_sixteen_lines`: open at 5, and the version pin fails; `the_seed_is_carried_as_sent_and_answered_as_admin_wrote_it`: send the seed as an `install_prompt`, and the service answers `prompt_seeded` over the whole frame; `a_seed_is_checked_before_a_byte_is_sent`: drop the frame's check in `seed_state`, and the null value reaches the service; `a_version_5_service_is_sent_no_seed`: drop `Sent::needs`'s arm for the seed, and its line reaches the version 5 service, which refuses it `ask_malformed`; in `src/link/admin_con_tests.rs`, `admin_con_carries_the_states_seed_at_version_6`: drop the frame's rule at admin-con's intake, and the null value reaches the invoker, refused by its own check rather than as a malformed frame; in `src/prepare_seed_tests.rs`: `seeds_offer_is_its_first_failing_condition`: offer Seed on a connection that did not state `seed`, and the version 5 row is offered; `seed_sends_the_prompt_and_every_head_and_keeps_the_save_point`: drop the digest's comparison, and the stale post is asked of admin-con; give the connection's `record_outcome` no save point (measured 2026-12-18), and the answer's row is missing; compare the answer's entries as a set at the door, and the swapped answer is taken; `a_seed_past_the_frames_bound_is_refused_before_it_is_sent`: drop the frame's bound in `StateSeed::new`, and the page says the frame is refused rather than past the bound; `a_seed_goes_only_to_a_connection_that_stated_seed`: drop the `seed` capability's check in `connection_check`, and the seed is asked of the version 5 connection; in `src/prepare_tests.rs`, `seed_is_refused_while_a_change_is_held`: drop the held change's check in `prepared`, and the post is refused as stale instead |
 | a run's time is carried at version 7 and shown beside the exit status (section 7.8): admin-con opens at 7, a `ran`'s `started_ms` and `elapsed_ms` reach the server as the outcome's `took`, beside the answer and never in it, a `fault`'s are said in its message, a service of version 6 names neither and nothing is said, an outcome naming no `took` reads as before both ways, and the pane and the answer page say "took 1.84 s, started ..." through the one fragment | perturbations, each measured 2026-12-12: `crates/weaver-connectors/src/link/service_seed_tests.rs`, `version_7_names_version_6s_lines`: open at 6 (`TIMED_VERSION`), and the pin on the version that carries the time fails (measured 2026-12-15); `src/link/service_invoker_tests.rs`, `a_final_line_at_7_carries_the_runs_time_and_at_6_none`: drop the time from `ran`'s outcome in `ServiceInvoker::ended`, and the `took` is missing; `a_held_runs_time_starts_with_its_root_program`: read the fake's clocks at the admission, before the hold, and the final line's start differs from the standing entry's; `a_reads_fault_says_its_time_at_7_and_none_at_6`: say a read's fault without its time, and the version 7 message lacks it; `crates/weaver-link/src/link/frames.rs`, `a_verbs_time_is_beside_its_answer_and_optional_both_ways`: drop `skip_serializing_if` from `took`, and an outcome with no time names `"took":null`; `src/verbs_tests.rs`, `the_runs_time_is_said_beside_the_exit_in_the_pane_and_on_the_page`: leave the time out of `answer.html`, and neither the pane nor the page says it. `src/link/service_transcript_tests.rs` reads the transcript's version 7 lines with their times |
@@ -18604,7 +18619,7 @@ ran.
 | a step stands on its name and its symbol alone: its ends and legs may be empty; code held against it is not compared on its ends or asks; an object's card still needs both ends and a leg (section 6.3) | perturbation in `src/store/loop_object.rs`, `a_steps_card_stands_on_its_symbol_alone`: compare a coded end against an empty drawn end, or asks against a step with no legs, and a difference is named (measured 2026-12-08) |
 | an end a drawn card leaves empty is its wires': the lowest-numbered flow wire into it gives its start and the lowest-numbered flow wire out of it its end, read at the save, never stored on the card; a card its wires do not complete refused 422 with its start, its end and a leg together before either read, the form checking the card's shape alone; the filled card is checked whole, its length among it, a card the wires make too long refused 422 with the bound's sentence and never a fault; a card whose wires would take an end from a step named for a fixed piece refused; a step placed with no ends, its asks then drawn, wired from `turn-in` and to `turn-ends`, takes the save and lands an object from `turn-in` to `turn-ends`, its own card keeping its ends empty (section 6.3) | perturbations in `src/loop_tie_tests.rs`: `a_step_with_no_ends_takes_its_draft_by_its_wires`: take no end from the wires at the save, and the last save is refused; write the filled ends onto the step's card at the save, and the test fails; `a_card_too_long_once_its_wires_fill_it_is_refused_as_input`: take the filled card without checking it whole, and the save answers 500; `a_card_wired_from_a_step_named_for_a_fixed_piece_is_refused`: take every end the wires give, and the save lands (each measured 2026-12-08, CodeRabbit on #384, rounds 3 to 5) |
 | each ask a step's legs name is said with what answers it and the contracts behind it, as the carried loop contract's closed list and its words say, the list a constant held to the copy's table; an ask outside the list flagged, `classify` and `score` as the harness's own (section 6.3) | perturbations in `src/surfaces/step_contracts.rs`, `the_closed_list_is_the_carried_copys_table`: write `decode` in `shape`'s place, and it fails; `each_ask_lands_where_the_carried_loop_contract_says`: land `decode` on the state member's contract, and it fails; `an_ask_outside_the_closed_list_is_flagged`: give every ask a landing, and `turn` is not flagged |
-| the setup's last step is named Agent and opens the agent page once Confirm stands and the box is paired, the data cycle since 2026-12-24 (section 6.5, act (e), R0), the page's rail marking it (section 6.3; named Loop until act 2a) | perturbation in `src/confirm_transfer_tests.rs`, `the_agent_tab_opens_the_agent_page_in_its_grid`: leave the step on the setup's Agent step, and the rail's Agent links no agent page (measured 2026-12-03 as the Loop tab, and 2026-12-15 as Agent) |
+| the setup's last step is named Agent and opens the agent page once Confirm stands and the box is paired, the data cycle since 2026-12-24 (section 6.5, act (e), R0), the page's rail marking it (section 6.3; named Loop until act 2a) | test in `src/confirm_transfer_tests.rs`, `the_agent_tab_opens_the_agent_page_in_its_grid` |
 | the confirmed setup read for an agent's facts is the latest confirmed one, an open `replace box` setup begun since hiding none (section 6.3) | perturbation in `src/confirm_transfer_tests.rs`, `an_open_replacement_setup_hides_no_confirmed_record`: read the latest setup begun, and the replacement is read (measured 2026-12-03) |
 | a drawn card's version lands at its name's head plus one before any Python, never changed or removed, its digest its card's, its record naming the version and holding none of its text, the save re-checking the `operator` grant inside its write, and a name an object bears left off the board and refused (section 6.3) | perturbations in `src/store/loop_sketch_tests.rs`, `a_drawn_card_lands_at_its_head_and_reads_back`: drop the head check from the insert, and a save naming a version past the head lands; `a_drawn_card_gives_way_to_an_object_of_its_name`: drop the object check from the save, and the card lands under the object's name; `a_drawn_card_is_never_changed_or_removed`: drop migration `0049`'s row trigger, and the update lands; `a_drawn_cards_save_rechecks_the_operator_grant`: a save after the grant's removal lands nothing (each measured 2026-12-04) |
 | `columns.js` has one write, htmx posting to `POST /loop/columns`, no other channel and nothing stored in the browser, the arrows moving the gap a step, Home and a double-click resetting it (section 6.3) | perturbation in `src/surfaces/columns.rs`, `the_columns_module_has_one_write`: drop `cancelKeep()` from the reset, and it is named (measured 2026-12-05) |
@@ -18627,7 +18642,7 @@ ran.
 | a reload asks `load` only after `unload` exits 0 (section 6.3) | perturbation in `src/loop_tests.rs`, `a_reload_asks_load_only_after_unload_exits_0`, against the real listener and a fake admin-con at the frame level: ask `load` after any answer, and an `unload` refused is followed by a `load` frame; say a step's refusal by its kind alone, and the refused `load` names no member (measured 2026-12-01) |
 | only a person holding `operator` on the agent reloads, whatever verbs another role carries, each refusal one record before any frame (section 6.3) | perturbation in `src/loop_tests.rs`, `only_an_operator_holder_reloads`: drop the handler's `operator` check, and the observer's reload sends an `unload` frame |
 | a reload left half done draws the unload that ran at the refusal's status and raises one alert, the door's or its own (sections 2.14, 6.3) | perturbations in `src/loop_tests.rs`: `a_refused_load_draws_the_unload_that_ran`, answer a 500 with nothing drawn, and the page is the plain fault; raise the reload's alert whether or not the door raised one, and a second alert stands; `a_reload_left_half_done_raises_an_alert`, raise nothing from the reload, and no alert stands |
-| the Agent tab replaces Prepare state and the Loop: the setup's rail is Models, Adapter, Placement, Confirm, Agent, Agent opening the agent page, and the two old steps answer 303 to the Agent step (sections 6.2, 6.3) | perturbations in `src/setup_tests.rs`, `the_agent_tab_replaces_prepare_state_and_the_loop`: answer the old steps 200 in the place of 303, and their status is 200; name the Agent tab Loop, and no step named Agent is marked |
+| the Agent tab replaces Prepare state and the Loop: the setup's rail is Model, Adapter, Place, Build, Agent, and the two old steps' addresses answer 303 to the Workbench (sections 6.2, 6.3) | perturbations in `src/setup_tests.rs`, `the_agent_tab_replaces_prepare_state_and_the_loop`: name the Agent tab Loop, and no step named Agent is marked |
 | the Prepare state address answers the agent's loop address with the database open, carrying an entry's identity, and the loop address draws the database where its query opens it (section 6.3) | perturbations in `src/prepare_tests.rs`, `the_prepare_address_answers_the_agents_loop_address`: answer the Prepare address 200 in the place of 303, and its status is 200; take out the loop address's branch on `database=open`, and the address answers 303 to the data cycle in the database's place |
 | the agent's chat, the data cycle's right column, holds the composer where the person's grants carry `turn` and gate-con is connected, and otherwise says why; its form posts to the agent's turn route and appends each answer to the chat's log, empty at every load, its field never restored; a turn's text reaches gate-con and no answer, record or later load; the chat's module draws the person's words as text, clears the field on a 2xx answer alone and only while it holds the words sent, says a turn left unanswered, and opens no request and no storage (section 6.5; section 6.3's act 2c built it as the ring's far column) | perturbation in `src/chat_tests.rs` (moved from `src/ring_tests.rs` with the ring's removal at R1 of section 6.5's act (e), 2026-12-24, the tests reading the data cycle): `the_chat_holds_the_composer_where_turn_is_carried_and_gate_con_is_connected`: draw the composer whatever the grants and gate-con, swap the answer into the log's place, or drop the field's `autocomplete="off"`, and it fails; `the_chat_places_a_turn_and_records_no_text`: draw anything in the log at the load, and the reload's log is not empty; `the_chats_module_draws_words_as_text_and_keeps_nothing`: write the words through `innerHTML`, clear the field on htmx's `successful` or whatever it holds, drop the no-answer line, or call `sendBeacon`, and it fails (each measured 2026-12-15 on the ring, which drew the same chat body) |
 | the data cycle draws four lanes, Loop, Trace, Filter and State, in that order, and a band from State back to the loop along their foot, which only reads: no form stands on the lanes, nor on the opened column but the loops', the channels' and the tables' of act d and the loop's text's and the schema's of act c, the chat's posting only the agent's turn; the Filter lane says "The filter's rules will show here." and the page its "Not in this version" note; an agent without a grant answers its page and its stream as an unknown one (section 6.5, act b) | perturbation in `src/cycle_routes_tests.rs`: draw the State lane before the Filter lane, and the order fails; put a form posting to the agent's loop before the band, and the lanes' check fails |
@@ -18638,7 +18653,7 @@ ran.
 | the loop's text is edited in place (section 6.5, act c): opening the loop draws a box over the saved head with Save and the newest versions with who saved each and when, asking nothing; a save lands back on the column as the next version, its records naming the digest and never the text; a save over a moved head is 409 and draws the page again with the head now standing beside the person's text, kept in the box over the new head; no grant answers as an unknown agent, an `observer` reads the box read only with Save disabled and its reason, a save posted anyway 403, each refusal one record; a form not of its shape 400 with no record | `the_loops_text_is_saved_in_place_over_the_head_read` in `src/cycle_loop_tests.rs`: draw the head's text in the box at 409, and the person's text is lost; land a done save on the board's address, and the save does not return to the column; `the_loop_editor_is_drawn_by_grant_and_saves_by_operator_alone`: take every grant holder as holding `operator`, and an observer's box is a form (each measured 2026-12-22) |
 | the schema is edited in place (section 6.5, act c, item 2): the State lane links the schema and the lanes hold no form; the column draws the library with Load this version, the loaded version's parts, the Adds of the fixed tables, New template, Stage this version and Lay the schema, asking nothing and writing nothing; a table, a query and the whole file are each saved from their form as the template's next version over the newest the page read, a landed save 303 to the column on it, a refused one drawing the page again with the form as typed over the number it read, marked for a turn drawn in place; a query that does not prove is refused 422 by the proof of the one query saved, a stored version holding another unproved query still loading and saving its others; a refused file names its line; no grant answers as an unknown agent and a grant lacking `seed` 403, each one record before the version is resolved, and a save over a moved newest is 409; a version is staged by `seed`, a staging of another refused 409 once one is laid; the schema is laid by `lay-schema` through section 6.4's steps, admin's object drawn in `pre.raw`, and a lay of another version than the one laid is refused before anything is sent; a form that does not apply is drawn disabled with its reason; from a version the rules for a saved version refuse, New table is no link, Save, Add, New template and Stage are disabled with the reader's reason and each post is 409 with it, no record and no version written; a query's `translate-returns` is said on its form and kept by its save; every page a post draws names the column's own address for a turn drawn in place, and the version picker is kept through one. **Landed**: the table's form, the query's form, the whole file, the fixed tables, New template, Stage and Lay. **Not landed**: the named append's form, the election's form | `src/cycle_schema_tests.rs`: `the_fixed_tables_are_added_from_the_column`: judge no version as declaring them, and a second Add saves a version; offer an Add whatever is declared, and the disabled one is not found; `a_new_template_is_made_from_the_column`: keep no name on a refusal, and the field is empty; take the newest version's bytes, and the template made from an older one holds others; `a_version_that_does_not_read_offers_no_add_and_no_template`: offer New template on such a version, and the disabled one is not found (each measured 2026-12-30); `a_version_that_does_not_read_is_no_base_of_any_post`: drop the check of `schema_edit::not_a_base` in a table's, a query's or Add's save, in `new_asked` or in `stage_asked`, and that post is not 409; `a_version_that_does_not_read_offers_no_post_where_it_is_staged` in `src/prepare_schema_tests.rs`: ask that the staged version parses before another is staged over it, and that staging answers 500; draw Save whatever the version reads, or link New table there, and it is found; and in `src/prepare_schema_tests.rs` `a_version_that_does_not_read_offers_no_post_where_it_is_staged`: read a version that does not parse as template 1, and the page of rows is not drawn; `the_schema_column_draws_the_library_and_the_parts_and_asks_nothing`: draw a form in the State lane, and the lanes hold a form; drop the picker's `data-keep`, and the picker's form is not found; mark no version of a template not loaded, or no type of the Add column row, and a kept select marks none; `a_querys_translate_returns_is_said_and_kept`: read every query as not translating, and the sentence is not drawn; `an_observer_reads_the_forms_disabled_with_their_reason`: take every reader as carrying `seed`, and the observer's Stage is drawn enabled; `a_table_is_saved_in_place_as_the_next_version`: land a done save on the page of rows' address, and its `Location` is not the column's; redraw a refusal with no form kept, and the typed column is gone; drop the script's loop over the forms marked `data-keep`, and it keeps no schema form; `a_query_is_proved_before_it_is_saved`: take every query as proved, and the query reading no declared table is saved; `the_whole_file_is_saved_in_place_and_a_refusal_names_its_line`: say the refusal without its line, and the answer names none; `every_save_is_refused_by_the_grant_and_over_a_moved_newest`: resolve the version before the grant, and a save over an unknown version writes no record; send the store the newest number, and the stale saves land; `a_version_is_staged_from_the_column`: send the store no `read`, and the staging over the version read is refused as moved; offer Stage whatever is laid, and the laid agent's Stage is drawn enabled; name the page's address only where a form is unsaved, and a refused staging's page and a refused lay's name none; `an_answer_outlives_the_page_it_could_not_be_drawn_on`: answer the failed draw itself, and a refused save is 500; `the_schema_is_laid_from_the_column_and_never_over_a_laid_one`: drop the check of another version laid, and its lay is sent; do not read the lay laid, and Lay is offered on the laid agent; draw no object, and the answer holds no `pre.raw`; skip the grant of `lay-schema`, and the person without it is answered 422; leave the link out beside a loaded agent's reason, or draw it beside another (2026-12-31), and the test fails; `lay_is_disabled_with_the_first_reason_that_holds` in `src/surfaces/cycle_schema.rs`: judge the connection before the laid schema, and a laid agent reads "admin-con not connected" (each measured 2026-12-24; the picker's, the selects', the translating query's, the page's address's and the outliving answer's 2026-12-25); and, measured 2026-12-30, `the_page_of_rows_reads_what_the_column_saves_and_stages`: link the column with no version, and the link is not found; `a_table_save_of_a_two_column_key_lands`: read the form's key alone, and the saved key is one column; `a_save_from_a_version_saved_before_todays_rules_meets_them`: read a stored version by today's rules, and no table form is drawn |
 | a save that changes a rule, a query or a table says first that it makes a new agent (section 6.5, act c): the sentence "Saving makes the next version of this schema. A changed schema is a new agent: this agent keeps the schema laid on it." stands above Save in the table's form, the query's form and the whole file's, through which a rule, a named append today, is saved. **Not landed**: the rule's own form | `a_table_is_saved_in_place_as_the_next_version`, `a_query_is_proved_before_it_is_saved` and `the_whole_file_is_saved_in_place_and_a_refusal_names_its_line` in `src/cycle_schema_tests.rs`: draw the sentence after the button, and each fails "the sentence stands above Save" (measured 2026-12-24) |
-| the three views' retirement begins by removing none (section 6.5, act (e), R0): the Agent tab opens the data cycle, on the setup's rail and in the setup's Agent pane, neither linking the loop's address; the rail lists the data cycle and the database, no ring and, since 2026-12-30, no board; and a Claude Code turn's page link opens the agent's Claude Code page, and a Prepare state turn's the database | `the_agent_step_links_the_agent_page_once_confirmed` in `src/setup_panes_tests.rs`: open the Agent tab on the loop's address again, and the pane links no data cycle; `the_rail_lists_the_data_cycle_and_the_database` in `src/cycle_routes_tests.rs`: put the ring's link back in the rail, and the rail's views are not the two; `a_turns_page_link_leads_where_its_outcome_is_drawn` in `src/store/claude_conversation.rs`: lead the Loop page's turns to the data cycle, and the link is not the Claude Code page's address (each measured 2026-12-24) |
+| the three views' retirement begins by removing none (section 6.5, act (e), R0): the Agent tab opens the data cycle, on the setup's rail, which links no loop's address; the rail lists the data cycle and the database, no ring and, since 2026-12-30, no board; and a Claude Code turn's page link opens the agent's Claude Code page, and a Prepare state turn's the database | `the_rails_agent_step_opens_the_agent_page_once_confirmed` in `src/setup_panes_tests.rs`: open the Agent tab on the loop's address again, and the rail links no data cycle; `the_rail_lists_the_data_cycle_and_the_database` in `src/cycle_routes_tests.rs`: put the ring's link back in the rail, and the rail's views are not the two; `a_turns_page_link_leads_where_its_outcome_is_drawn` in `src/store/claude_conversation.rs`: lead the Loop page's turns to the data cycle, and the link is not the Claude Code page's address (each measured 2026-12-24) |
 | a channel's conversation on the Loop lane (section 6.5, act d): the channels are the positions the stored `routes` rows hold and nothing else, a set the trace records of another channel not drawn; opening them asks nothing; each says the conversation the window's latest serving run records, its opening's sets, each later change and each turn's `conversation`, the last word standing, a `null` clearing and an absent member saying nothing, a `Seeding` run passed over and a serving run's turn writes not taken for one; a channel none names has no conversation, and a run whose `load` has left the window, a tail of it alone in the window or after the serving run's `load`, cannot be told; a set naming no `conversation` says nothing; a set kept and not yet on the record is said beside it until a load's opening records it, and where the record cannot tell, as one it cannot confirm; after an `install-state`, `install-tables` or `restore` answered `ok`, and only at `ok`, each channel whose last set was kept before it is said emptied, the kept sets and the emptying read at one snapshot, and the button sets each such channel again to its last kept conversation, never a refused one, one at a time, a refusal of one by this server said beside its channel and the next asked; admin's answer is said by its exit, kept at 0, refused at 1 (`invocation_in_flight` in the lock's words), not known at any other; sent and not confirmed is 502, past the silence bound 202 naming each channel as answered, asked with no answer yet (from its enqueue) or not asked yet, the asks running on past it; the heading says the channels were set again only where admin kept every set asked, and one channel's set is headed as one; the set is drawn where `set-conversation` is granted, its channel a choice from the rows, the observer's post refused with its one record and nothing sent, whatever the channel; a channel no route holds, a conversation out of the grammar or a form of another shape is 400, framed, with no frame and no record | perturbations in `src/cycle_channels_tests.rs`, measured 2026-12-18 and again on the rebased tree on 2026-12-19: `the_channels_are_the_routes_positions_and_nothing_else`: draw the channels from the trace's sets too, and channel 9 is drawn; `the_conversation_is_the_serving_runs_last_word`: keep each channel's first word, and channel 0 reads `a`; `what_the_record_cannot_tell_is_said_so`: say a run with no load in the window has no conversation, and the channel does not say it cannot tell; take only a `turn.started` for a run's sign, and a `conversation.set` alone is said no run; draw a kept setting only beside a record, and it is not said where the record cannot tell; drop `seeding_mark`'s turn test, and the serving run with a turn's write is taken for a `Seeding` run; read only the serving run (CodeRabbit on #484), and a later run's set after its `load` shows the serving run's word; take a set naming no `conversation` for a `null`, and it clears the channel; `a_kept_setting_shows_until_the_record_shows_it`: say the kept setting whatever the record shows, and it stands beside the load that took it; `an_emptying_is_said_and_set_again_asks_each_last_kept`: read the last set whether or not it was kept, and channel 5's last kept conversation is said to be the refused one; `the_set_is_drawn_by_its_grant_and_a_bad_one_asks_nothing`: draw the set whatever the grants, and the observer's column offers it; take a field the form does not carry, or a body on set-again, and the set is asked or set-again says nothing was emptied; answer a channel no route holds as plain text, and the page is not framed; judge the channel whatever the grants, and the observer's set of channel 7 is 400 with no record; `src/cycle_routes_tests.rs`, `a_turn_is_drawn_with_its_marks_and_the_band_lights_on_a_read`: draw the channels' link without the turn, and it names none; measured 2026-12-19: `a_sets_answer_is_said_by_its_exit`: say "not kept" at every exit but 0, and exit 2 is said refused; `sent_and_not_confirmed_is_502_and_past_the_wait_202`: answer 200 where every set was unconfirmed, and the page is not 502; cancel the sets' task at the silence bound (CodeRabbit on #484), and channel 4 is never asked; `a_refusal_of_set_agains_first_channel_lists_them_all`: return at the first refusal, and channel 4 is not listed; `each_emptying_line_empties_at_its_ok_and_set_again_skips_a_later_set`: drop `install-state` or `install-tables` from `EMPTYING`, and its emptying is not said; drop the emptying read's `ok` filter, and the refused `restore` is said; drop set-again's filter by the emptying's time, and the channel set after it is asked again; `the_kept_and_the_emptying_are_read_at_one_snapshot` (CodeRabbit on #484): read at `READ COMMITTED`, and the emptying is read without the keep after it; `an_emptying_is_said_and_set_again_asks_each_last_kept`: head every answer as set again, and the page whose channel 4 was not kept is headed so (2026-12-20); `a_refusal_of_set_agains_first_channel_lists_them_all`: head a single set by set-again's headings, and its refusal says the channels were not set again (2026-12-20); `past_the_wait_each_channel_is_said_as_it_stands`: say every channel asked and unanswered past the wait, and channel 0's answer is lost; `a_set_not_yet_enqueued_is_not_said_asked`: mark a channel asked before its ask is taken to the listener, and the one held short of its enqueue is said asked; do not say that it is on its way (2026-12-31), and it is said that nothing was sent |
 | the tables installed alone from the State lane (section 6.5, act d): the form is drawn where `install-tables` is granted, disabled saying so where installs are switched off (the post 403), offered where the agent is down with what it sends and what it does, drawn with nothing asked and no record, disabled with its reason where the agent is loaded; the observer sees no form and the grant's lack; the install sends the rows Install state sends for the nine tables and `queries` alone, `routes`' approved row spelled as Install state spells it and a table outside the ten not sent; a form of another shape is 400 and one not the install the page showed 409, each with no frame and no record, and the observer's post is refused with its one record, its stale form and its install that cannot be made now 403 with one record each, never 409 or 422, the page saying the grant's lack and nothing of the tables; a refusal before any ask is framed under "Refused here", never under admin's answer, the 409 and the 422 alike; at exit 0 the page names the save point, what was kept and that the channels were emptied, linking the channels' column; a save point this server did not keep is said not kept, and one kept that cannot be read back is said not checked, never not kept; `save_point_not_taken` and `malformed` are said not known, never as the rows refused; a check's refusal names its table, its row by key and its column; the heading says the tables installed only at exit 0, an answer otherwise headed as answered, a 502 or a 202 as asked with no answer read, and a refusal before any ask (admin-con away: 503) as not asked, under "Refused here"; sent and not confirmed is 502, past the server's wait 202 with this page's own sentence; the State lane's links keep the turn shown; the latest tables-form run's clear and each turnless write after it are drawn from the trace, an earlier run's and a turn's write not; a chrome that cannot be read once admin has answered leaves the answer page drawn, never a fault | perturbations in `src/cycle_tables_tests.rs` unless named, each with the dates it was measured: `the_install_form_is_drawn_where_granted_and_the_agent_is_down`: offer the form whatever the load state, and the loaded agent's is not disabled (2026-12-18, 2026-12-19); `the_install_sends_the_rows_install_state_sends`: build the install from no rows, and none can be made, the stale form answered 422 where 409 is due (2026-12-18, 2026-12-19); answer the stale form as plain text, and the page is not framed (2026-12-19); `a_published_save_point_is_shown_and_the_channels_are_said_emptied`: drop the emptied sentence from the answer, and the page does not say it (2026-12-18, 2026-12-19); `a_save_point_not_kept_or_not_read_back_is_said`: read a failed read back as unkept, and the unreadable install's page says it was not kept (2026-12-19); leave an unkept save point unsaid, and the page does not say it was not kept (2026-12-19); `a_refusal_at_the_leave_is_said_not_known`: say them as any other refusal, and the page does not say not known (2026-12-18, 2026-12-19); head every answer as installed, and these pages are headed so, the 502's below too (2026-12-20); `a_check_refusal_names_its_table_row_and_column`: say it without the rows sent, and the row is not named by its key (2026-12-18, 2026-12-19); `an_unconfirmed_install_is_502_past_the_wait_202_and_one_not_made_now_422`: answer every refusal as the link's busy, past the shared answer mapping's 502, and the page is not 502; give the 202 the box's sentence, and the page tells the person to read a box it has not; draw a refusal before any ask under admin's answer, and the 422 is (each 2026-12-20); `the_clear_and_each_row_laid_are_drawn_from_the_trace`: draw every write of the run, and the turn's write is drawn (2026-12-18, 2026-12-19); `a_turn_is_drawn_with_its_marks_and_the_band_lights_on_a_read` in `src/cycle_routes_tests.rs`: link the State lane's tables without the turn shown, and the tables' link drops the turn (2026-12-19); `an_install_refused_before_any_ask_is_headed_not_asked`: class a refusal before the ask as unanswered, and the page is headed asked with no answer read (2026-12-20); `the_grant_of_install_tables_is_judged_before_the_form_and_the_install`: judge the grant on `show`, a line the observer holds, and the observer's stale form is answered 409 (2026-12-20); `an_installs_outcome_is_drawn_though_the_chrome_cannot_be_read`: answer a failed chrome read with a fault, and the page is a 500 (2026-12-20) |
 | where the tables' install is disabled because the agent is loaded, its reason is followed by a plain link to the agent's own page, where Load and Unload stand, and the data cycle page holds no verb form; a form disabled for another reason carries no such link (section 6.5) | `the_install_form_is_drawn_where_granted_and_the_agent_is_down` in `src/cycle_tables_tests.rs`: drop the link from `cycle_page.html`, and it fails "no link to the agent's page beside the reason" (measured 2026-12-24) |
@@ -18759,6 +18774,9 @@ ran.
 | what came of a staging is told: the Loop lane draws the agent's open requests of both kinds to every grant holder, with each try and what came of it, its link counting them; the Agents list counts beside the agent's word the requests the person may carry out, install requests under `install-loop` and removal requests under `remove-loop`, and says to every admin where an open request stands that no enabled person can carry out; `changes` names each request that ended since the session's last ask, by its kind, loop, version, cap and end; `brief` lists the open requests and the ten latest ended, and says to save and stage and that a person installs and removes, the lines a session must act on standing before the requests; a request that ends as the open and the ended are read is in one list alone (sections 2.8, 2.17 and 6.5) | perturbation in `src/staging_tests.rs`, `the_agents_list_counts_the_requests_a_person_may_carry_out`: count every open request whatever the grants, and the observer is counted one (measured 2026-12-25); `a_staged_removal_is_removed_by_a_persons_click_and_ends_removed` for the lane drawn to an observer; `a_request_that_ends_as_the_lists_are_read_is_in_one_alone`: read the open and the ended by a statement each, and a read holds one in both; in `src/hooks_tests.rs`, `a_brief_of_many_requests_keeps_what_the_session_must_act_on`: list the requests first, and the bound cuts the line on untrusted data (each measured 2026-12-25); in `src/hooks_door_tests.rs`, `brief_and_changes_tell_the_session_what_came_of_its_stagings` |
 | `facts` and `changes` say what is laid without a read of the agent: `facts` names the installs and removals recorded `ok` since the latest load the window holds, by that load's own clock, or all where it holds none or names no time, each by its loop's name, version and cap, and the agent's open requests, the newest installs and removals kept at the bound and the older said left out; `changes` names each install's and removal's name, version, kind and outcome, and the requests replaced or dropped, and says where more moved than it names (section 2.17) | perturbation in `src/staging_tests.rs`, `facts_names_the_installs_since_the_latest_load_and_the_open_requests`: read every install whatever the load, and the note after a later load names it; `facts_names_the_newest_installs_and_says_older_ones_are_left_out`: order the tries oldest first, and the note names the first and leaves the newest out; in `src/hooks_door_tests.rs`, `changes_says_where_more_moved_than_it_names`: read the acts at the bound and not one past it, and the line is missing (each measured 2026-12-25); `the_four_asks_are_no_asks_and_their_stored_records_read_as_saved` for `changes` |
 | the Workbench opens on the step the stored facts say comes next: `/workbench` leads to Make an agent, an unpaired setup to its Pair page, a setup with no model opens Model whatever step is asked past it, a picked decoder Place, a saved placement Build, and a step done opens again with what it kept (section 6.6) | perturbation in `src/workbench_tests.rs`, `the_workbench_opens_on_the_step_the_stored_facts_say_comes_next`: answer Build for a decoder with no placement, and the page after the pick opens Build (measured 2026-12-28) |
+| an address of the older way to build an agent leads to its step and writes nothing: `/pair` to the Pair step, a setup's `models` to Model, `placement` to Place, `confirm`, its `check` and its `transfer` to Build, and `agent`, `prepare` and `build` to the step that comes next, by 303, or by `HX-Redirect` to an htmx request, a setup identity of another shape refused 400; the Adapter page's own pick is still taken (sections 6.2 and 6.6) | perturbation in `src/setup_tests.rs`, `the_new_agent_pages_address_leads_to_the_workbench_and_writes_nothing` and `the_agent_steps_addresses_lead_to_the_workbench`, in `src/setup_models_tests.rs`, `the_model_pages_address_leads_to_the_workbench_and_writes_nothing`, and in `src/setup_place_tests.rs`, `the_placement_and_confirm_addresses_lead_to_the_workbench_and_write_nothing`: lead every address to the Pair step, take an identity of any shape, answer htmx by 303, lead the Agent step to itself, or hand a model's pick on to the Adapter page's handler, and each fails (measured 2026-12-31) |
+| the Build step offers "Read the grants again" where the connection's ceiling lacks `check-model` and the person's grants carry it, and its way back is the Build step (sections 2.13 and 6.6) | perturbation in `src/confirm_check_tests.rs`, `the_build_step_offers_the_grants_read_again_where_the_ceiling_lacks_the_check`: offer it to whoever holds no grant, or never, and each fails; in the same file, `the_check_is_not_asked_where_admin_con_is_down_or_takes_none`: offer it whatever the connection states, or leave the link that is down unsaid while the build waits, and each fails; in `src/surfaces/grants_again.rs`, `the_way_back_is_a_closed_set`: take the Build step for no page of its own, and the way back is the agent's page (measured 2026-12-31) |
+| "The agent so far" on a setup's steps links its Pair page, which holds what the appliance reported, and the Pair step with no setup links none (section 6.6) | perturbation in `src/workbench_tests.rs`, `the_agent_so_far_links_what_the_appliance_reported`: hand the panel no setup, and no step links the page (measured 2026-12-31) |
 | a Workbench step's answer stays on the Workbench: a post that lands leads to the setup's address with no step named, a refusal is drawn on the step it was posted from, whole to a plain post and alone to htmx, with nothing written, and the pick that is made already goes on with nothing written (section 6.6) | perturbation in `src/workbench_tests.rs`, `a_workbench_steps_answer_stays_on_the_workbench`: pass the older handler's redirect through, and a pick that landed leads to the older page; read a queued download as no pick, and the second press writes a second version; `a_pairing_from_the_workbench_leads_to_its_model_step`: fails on the first of the two as well (each measured 2026-12-28) |
 | every Workbench step has one main button at its foot: one primary element on the page, inside the foot, and one step marked open (section 6.6) | perturbation in `src/workbench_tests.rs`, `every_workbench_step_has_one_main_button_at_its_foot`: give Model's look-up button the class `primary`, and the page holds two (measured 2026-12-28); `the_list_of_appliances_is_read_again_and_an_unchanged_one_is_204` for Pair with an appliance waiting |
 | a build runs its parts in order and stops at the first failure: one press begins the copy, waits for the agent to be made and its grants read, and then asks the one check; a part that fails or does not pass ends the build, said on the step with what to do next, and nothing after it is asked; a second press while one runs begins nothing (section 6.6) | perturbation in `src/workbench_build_tests.rs`, `a_build_runs_its_parts_in_order_and_stops_at_the_first_failure`: ask the check before the agent is made, and it is asked early; let the wait's end answer as made, and a check of no agent is asked; ask again where one did not pass, and it is asked twice; take the place whatever holds it, and a second press begins another; hold a confirmed setup to the page's version, and the press after a stop is refused; and in `src/grants_again_tests.rs`, `an_empty_ceiling_is_read_again_soon_while_a_build_waits`: leave the waiting build unread by the retry, and the ceiling is not read within the bound (each measured 2026-12-28) |
@@ -18953,7 +18971,7 @@ a `web-` assertion beside `weaver-admin`'s.
 - **A fine-grained token's scopes, opened 2026-11-16** (section 2.15). The console reads
   a token's role from `whoami-v2` and shows a fine-grained token as such, without
   reading which repositories its scopes reach. Open: whether the console reads the
-  scopes and says which a pull would need. Settled by the models page's act or by a
+  scopes and says which a pull would need. Settled by the Model step's act or by a
   refusal met in use.
 - **Removing a pulled model, opened 2026-11-16** (section 2.15). The rulings keep a
   pulled model in the cache and reuse it, and name no removal. Open: whether and how an
@@ -19202,7 +19220,7 @@ a `web-` assertion beside `weaver-admin`'s.
   8.2**, opened 2026-11-15 (section 8.2). Both ends derive it from the pairing
   connection's TLS exporter: fifty bits, shown as ten characters of Crockford's base32
   in two groups of five, single-use, living with its connection's ten minutes and never
-  held by the console. Three misses on the chosen connection close it on New agent, and
+  held by the console. Three misses on the chosen connection close it on the Pair step, and
   five misses on a setup begun the old way close its code field for ten minutes.
 - **The link port's default, opened 2026-11-15** (section 8.2). As built, `link_listen`
   defaults to `127.0.0.1:8081`, a loopback address that no appliance on another machine
@@ -19260,7 +19278,7 @@ a `web-` assertion beside `weaver-admin`'s.
   machine. Open: whether an act gives it another path. Settled by the act of the
   authority's rotation with enrolled boxes, with the operator.
 - **An enrollment over a live row, closed 2026-11-17 by section 8.2**, opened 2026-11-15
-  (section 8.2). Refused `box_and_name_live`, on New agent with another name asked, by a
+  (section 8.2). Refused `box_and_name_live`, on the Pair step with another name asked, by a
   register write of the exchange's own, so registration's re-registration stays
   registration's alone. A new image for an agent that stands takes the replace-box
   write, which keeps the row's identity and its box history (section 2.12).
@@ -19364,14 +19382,16 @@ a `web-` assertion beside `weaver-admin`'s.
   2026-11-16 (setup pages) and their addendum rule the start page, the setup pages in
   their order and the build page, the operator's rulings of 2026-11-23 move the pairing
   to a page of its own and start the declaration at directories, the ruling of
-  2026-11-25 makes that page New agent, the first page of stage 1, and section 6.2
-  builds them to the confirm page, the
-  placement page taking the turn context and the box's max-tokens-per-turn bounding the
+  2026-11-25 makes that page New agent, the first page of stage 1, and section 6.2 built them to the
+  confirm page, with the
+  placement taking the turn context and the box's max-tokens-per-turn bounding the
   context length. Open, since no ruling places them: the page that holds the system
   prompt, the trace's destination (a field of the declaration page on the ruling of
   2026-11-15), the two decoder elections, the store and the state election, and the
-  gate's tool. Also open: whether the class form of a GPU requirement stands beside the
-  placement page's placement on a device. Settled by the operator, then by the act that
+  gate's tool. Since 2026-12-31 the Workbench's steps stand in place of those pages but for the
+  Adapter and Pair pages (section 6.2). Also open: whether the class form of a GPU requirement
+  stands beside the Place step's placement on a device. Settled by the operator, then by the act
+  that
   builds each page.
 - **What crosses the link for the setup, opened 2026-11-16** (section 8.2), narrowed
   2026-11-17 by sections 8.2 and 8.3 and 2026-11-18 by section 8.3. The code crosses in
@@ -19398,12 +19418,12 @@ a `web-` assertion beside `weaver-admin`'s.
   a name, and no route drops one, so a setup begun by mistake holds its name until it is
   confirmed. Open: whether an admin abandons an open setup, and what an abandoned one
   keeps. Settled by the operator.
-- **The room plan's answer, opened 2026-11-16** (section 6.2). The placement page draws
+- **The room plan's answer, opened 2026-11-16** (section 6.2). The Place step is to draw
   the fit as planned, from the box's room plan, which runs on the box without a load and
   crosses over TLS as the survey's report does. Open: the room plan's terms (the weights
   per device in shard order, the KV term, the headroom) and its frame, an ask on
   WeaverAgent (`weaver-web-PRD` section 8). Settled by WeaverAgent's answer, then by the
-  act that lights the placement page.
+  act that lights the Place step's fit.
 - **The box's members of the tuple, closed 2026-11-17 by sections 6.2 and 8.3**,
   opened 2026-11-16 (section 6.2). The report's form is `weaver-survey/2` since
   2026-11-25 (section 8.3), and the members are typed as section 6.2's table lists them,

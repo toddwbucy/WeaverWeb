@@ -1,3 +1,3 @@
-{#- What is said beside the name on New agent and the Workbench's Pair, by
+{#- What is said beside the name on the Workbench's Pair step, by
     the page, by a refusal and by the read a typed name makes (Spec 8.2). -#}
 {% if swapped %}<div id="name-said" hx-swap-oob="innerHTML">{% endif %}{% if !beside.is_empty() %}<p><span class="status fail">name taken</span> {{ beside }}</p>{% endif %}{% if swapped %}</div>{% endif %}

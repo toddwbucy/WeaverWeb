@@ -1,33 +1,34 @@
-//! conforms: web-every-setup-pane-carries-its-backing-and-status-and-each-page-its-foot
+//! conforms: web-every-pane-of-the-pair-and-adapter-pages-carries-its-backing-and-status-and-each-page-its-foot
 //! conforms: web-the-agent-tab-replaces-prepare-state-and-the-loop
-//! conforms: web-the-start-page-refuses-every-name-the-box-refuses
+//! conforms: web-a-pairing-refuses-every-name-the-box-refuses
 //! conforms: web-the-pairing-page-warns-where-the-box-cannot-dial-the-link
 //! conforms: web-a-pages-way-forward-stands-where-its-condition-holds
 //! conforms: web-an-admin-write-runs-from-its-first-record-to-its-outcome-in-a-task-the-request-cannot-cancel
 //! conforms: web-the-pair-page-shows-the-pairing-stages-report-read-only-once-paired
-//! conforms: web-new-agent-holds-what-an-agent-needs-the-steps-at-the-appliance-and-one-form-with-no-click-before-them
-//! conforms: web-new-agent-gives-weaver-webs-management-address-and-never-the-data-doors-and-says-so-where-one-door-serves-both-planes
-//! conforms: web-new-agent-lists-each-open-setup-not-paired-with-a-link-to-its-own-pair-page
+//! conforms: web-the-pair-step-holds-the-steps-at-the-appliance-and-one-form
+//! conforms: web-the-pair-step-gives-weaver-webs-management-address-and-never-the-data-doors
+//! conforms: web-the-pair-step-lists-each-open-setup-not-paired-with-a-link-to-its-own-pair-page
 //! conforms: web-the-retired-screens-answer-not-found
 //!
-//! **New agent, and Declare's path** (Spec 6.2, 8.2), an admin's, the
-//! server-wide admin grant. **New agent is the first page of stage 1**
+//! **The Pair step, and Declare's path** (Spec 6.2, 8.2), an admin's, the
+//! server-wide admin grant. **The Pair step is the first page of stage 1**
 //! (the operator's ruling of 2026-11-25; and of 2026-11-23: "Pairing is its
-//! own page", and "the agent is named at pairing"): `GET /pair` holds, with
-//! no click before them, what an agent needs, the steps at the appliance,
-//! Weaver Web's management address and fingerprint, and the appliances
-//! awaiting final initialization; `POST /pair` names the agent and enters
-//! the chosen appliance's code, and the exchange makes the setup with the
+//! own page", and "the agent is named at pairing"): `GET /workbench/make`
+//! (`setup/workbench.rs`, Spec 6.6) holds, with no click before them, the
+//! steps at the appliance, Weaver Web's management address and fingerprint,
+//! and the appliances waiting; its post names the agent and enters the
+//! chosen appliance's code, `GET /pair` leads to it, and the exchange makes the setup with the
 //! row, so nothing is written before the code matches. `GET /pair/{setup}`
 //! is that agent's Pair page, which shows the pairing stage's report and
-//! leads on to the declaration, and `POST /pair/{setup}` keeps its
-//! checkbox. A setup begun before New agent named agents in one form keeps
-//! its Pair page as built, its code field among it. **The declaration is Declare's**: the Agents list
-//! (`GET /agents`) opens it, `GET /setup` leads there, and `GET /setup/{setup}/{page}`
-//! draws one page of the setup. The models page and its fragments are the child
-//! module `models` (`setup/models.rs`), the placement page and its post
-//! `placement` (`setup/placement.rs`), and the confirm page and Confirm
-//! `confirm` (`setup/confirm.rs`). What the box reports, the survey's cards
+//! leads on to the Workbench, and `POST /pair/{setup}` keeps its
+//! checkbox. A setup begun before the Pair step named agents in one form
+//! keeps its Pair page as built, its code field among it. **The declaration
+//! is the Workbench's** (Spec 6.6; the operator's word of 2026-12-31): each
+//! page `/setup/{setup}/{page}` once drew leads to its step there, but the
+//! Adapter's, which stands. The adapter's page and the pick of either role
+//! are the child module `models` (`setup/models.rs`), the placement and its
+//! save `placement` (`setup/placement.rs`), and Confirm and the model's
+//! check `confirm` (`setup/confirm.rs`). What the box reports, the survey's cards
 //! and the box's members, comes through the `boxes` seam, which reads the
 //! reports the setup keeps through the survey's reader (`box_report::Kept`).
 //!
@@ -84,10 +85,10 @@ pub use pair::Enrollment;
 
 /// What the surface takes beside the store: the session policy; the
 /// server's config, for the console's link address and `model_cache`; and,
-/// for the models page, the Hugging Face client (whose base is the test
+/// for the Model step, the Hugging Face client (whose base is the test
 /// seam), the puller a pick asks, the directory the seal key stands in, and
-/// the headers kept in memory. For the placement and confirm pages, it
-/// takes what the box reports, and for Confirm the transfer.
+/// the headers kept in memory. For the Place and Build steps, it takes what
+/// the box reports, and for Confirm the transfer.
 #[derive(Clone)]
 pub struct Seams {
     pub policy: Policy,
@@ -127,27 +128,23 @@ pub(crate) const MALFORMED_SETUP: &str = "a setup's identity is st- and sixteen 
 /// admin-con's invoker alone (Spec 7.2).
 pub(crate) const SETUP_COMMAND: &str = "weaver-setup";
 
-/// **The appliance's starting user and its first password, as New agent
-/// names them**: neither is printed until the operator rules on 72 (v),
-/// since a password in a template enters a public repository (`CLAUDE.md`,
-/// hard boundaries). Written here alone, so the answer changes one line
-/// each.
+/// **The appliance's starting user, as the Pair step names it**: not
+/// printed until the operator rules on 72 (v). Written here alone, so the
+/// answer changes one line.
 pub(crate) const STARTING_USER: &str = "the appliance's starting user";
-pub(crate) const FIRST_PASSWORD: &str = "Its first password";
 
 /// **The setup's pages, in the path's order** (Spec 6.2). Pairing is no
-/// page of the setup: it is New agent's, before the declaration.
+/// page of the setup: it is the Pair step's, before the declaration.
 /// **The declaration starts at Models** (the operator's second walk of
 /// 2026-12-03: the directories are "just reporting back what should have
 /// been reported on the previous pairing page once it was confirmed
 /// good"), so the directories as mounted are the Pair page's, read only,
 /// and no tab of the setup's. **The adapter's step comes right after the model's** (the operator's
 /// words of 2026-11-27, the Planner's brief of 2026-11-28, part 4): the
-/// decoder is picked on Models, and its pick lands on Adapter, which picks
-/// an adapter from a repository or goes on with none. **Agent is the last
-/// tab** (Spec 6.2, 6.3; the operator's design of 2026-12-15): the one agent
-/// page, its loop around its database, in the place of Prepare state and
-/// the Loop.
+/// decoder is picked on the Workbench's Model step, which links Adapter,
+/// where an adapter is picked or none. **Agent is the last tab** (Spec 6.2,
+/// 6.3; the operator's design of 2026-12-15): the agent's own page where
+/// the person may open it, and else the Workbench.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
     Models,
@@ -166,39 +163,41 @@ impl Page {
         Page::Agent,
     ];
 
-    fn slug(self) -> &'static str {
+    fn title(self) -> &'static str {
         match self {
-            Page::Models => "models",
-            Page::Adapter => "adapter",
-            Page::Placement => "placement",
-            Page::Confirm => "confirm",
-            Page::Agent => "agent",
+            Page::Models => "Model",
+            Page::Adapter => "Adapter",
+            Page::Placement => "Place",
+            Page::Confirm => "Build",
+            Page::Agent => "Agent",
         }
     }
 
-    fn title(self) -> &'static str {
+    /// **The Workbench's step that took the page's place**, where one did.
+    fn step(self) -> Option<workbench::Step> {
         match self {
-            Page::Models => "Models",
-            Page::Adapter => "Adapter",
-            Page::Placement => "Placement",
-            Page::Confirm => "Confirm",
-            Page::Agent => "Agent",
+            Page::Models => Some(workbench::Step::Model),
+            Page::Placement => Some(workbench::Step::Place),
+            Page::Confirm => Some(workbench::Step::Build),
+            Page::Adapter | Page::Agent => None,
         }
     }
 
     /// **The page's address for this setup.** The last step is the agent's
     /// own page (Spec 6.3, 6.5): the Agent tab opens the agent page, at the
     /// data cycle's address, where Confirm stands and the box is paired
-    /// and the person reading may open it (`agent_open`), and the setup's
-    /// stub otherwise.
+    /// and the person reading may open it (`agent_open`), and the Workbench
+    /// at the setup's next step otherwise. **A page the Workbench replaced is its step there**
+    /// (Spec 6.6; the operator's word of 2026-12-31).
     fn href(self, setup: &Setup, agent_open: bool) -> String {
-        let agents = match self {
-            Page::Agent => cycle_href(setup),
-            _ => None,
-        };
-        match agents {
-            Some(href) if agent_open => href,
-            _ => format!("/setup/{}/{}", setup.setup_id, self.slug()),
+        if let Some(step) = self.step() {
+            return step.href(&setup.setup_id);
+        }
+        match self {
+            Page::Agent => cycle_href(setup)
+                .filter(|_| agent_open)
+                .unwrap_or_else(|| onward_href(&setup.setup_id)),
+            _ => adapter_href(&setup.setup_id),
         }
     }
 }
@@ -222,13 +221,6 @@ const AGENT_TAIL: &str = "cycle";
 /// Confirm stands and the setup's box is paired.
 fn cycle_href(setup: &Setup) -> Option<String> {
     agent_href(setup, AGENT_TAIL)
-}
-
-/// **The agent page with its database open** (Spec 6.3, 6.4), where
-/// Confirm stands and the setup's box is paired: where the path goes after
-/// Confirm, the state prepared before the loop is run.
-fn database_href(setup: &Setup) -> Option<String> {
-    agent_href(setup, super::prepare::DATABASE_TAIL)
 }
 
 /// **A step of the agent page's rail**: the setup's pages, the Agent tab
@@ -258,8 +250,7 @@ pub(crate) fn agent_rail(setup: &Setup) -> Vec<RailStep> {
 /// stands, the setup's box is paired, and the person holds a role on the
 /// register row the pairing wrote, since the data cycle and the database,
 /// as every page of the agent's, answer any other person as they answer an
-/// unknown agent (404). It gates the Agent step's link to the data cycle
-/// and Confirm's way on to the database. Confirm grants the confirming
+/// unknown agent (404). It gates the rail's link to the data cycle. Confirm grants the confirming
 /// admin `operator`; another admin may hold no role.
 async fn agent_open(store: &Store, person: &str, setup: &Setup) -> anyhow::Result<bool> {
     let Some((agent, _)) = setup.paired.as_ref().filter(|_| setup.state == "confirmed") else {
@@ -271,34 +262,7 @@ async fn agent_open(store: &Store, person: &str, setup: &Setup) -> anyhow::Resul
     Ok(!store.roles_on(person, &id).await?.is_empty())
 }
 
-/// **The agent page with its database open, for the person reading**,
-/// where they may open it ([`agent_open`]), else `None`: where a passed
-/// check leads (Spec 6.2, 6.3), the next page on the path after Confirm.
-async fn database_href_for(
-    store: &Store,
-    person: &str,
-    setup: &Setup,
-) -> anyhow::Result<Option<String>> {
-    Ok(if agent_open(store, person, setup).await? {
-        database_href(setup)
-    } else {
-        None
-    })
-}
-
 pub fn routes(seams: Seams) -> Router<Store> {
-    macro_rules! read {
-        ($page:expr) => {{
-            let seams = seams.clone();
-            get(
-                move |State(store): State<Store>, headers: HeaderMap, Path(setup): Path<String>| {
-                    let seams = seams.clone();
-                    async move { page(store, &seams, headers, &setup, $page).await }
-                },
-            )
-        }};
-    }
-    let first_seams = seams.clone();
     let pair_seams = seams.clone();
     let pairing_seams = seams.clone();
     let mut router = Router::new()
@@ -306,12 +270,13 @@ pub fn routes(seams: Seams) -> Router<Store> {
         // (Spec 2.8; the operator's words of 2026-11-27), which names every
         // setup; its address leads there.
         .route("/setup", get(|| async { Redirect::to("/agents") }))
+        // **New agent is the Workbench's Pair step** (Spec 6.6; the
+        // operator's word of 2026-12-31): its address leads there, and an
+        // old page's post writes nothing and leads there too.
         .route(
             "/pair",
-            get(move |State(store): State<Store>, headers: HeaderMap| {
-                let seams = first_seams.clone();
-                async move { first_page(store, &seams, headers).await }
-            }),
+            get(|| async { Redirect::to(workbench::MAKE) })
+                .post(|| async { Redirect::to(workbench::MAKE) }),
         )
         .route(
             "/pair/{setup}",
@@ -339,22 +304,19 @@ pub fn routes(seams: Seams) -> Router<Store> {
                 },
             ),
         );
-    // The code's entries, which the server's binary carries (Spec 8.2):
-    // New agent's, and a setup's begun before it.
+    // The code's entry of a setup begun the old way, which the server's
+    // binary carries (Spec 8.2).
     #[cfg(feature = "enrollment")]
     {
-        router = router
-            .route("/pair", pair::finalize_route(seams.clone()))
-            .route("/pair/{setup}/code", pair::route(seams.clone()));
+        router = router.route("/pair/{setup}/code", pair::route(seams.clone()));
     }
-    // The pages drawn here alone. The rest are their child modules'.
+    // **The Agent step, and the two it replaced** (Spec 6.3), answer 303
+    // to the Workbench, so a link to any of them ends at no 404.
     router = router
         .route(
-            &format!("/setup/{{setup}}/{}", Page::Agent.slug()),
-            read!(Page::Agent),
+            "/setup/{setup}/agent",
+            get(|Path(setup): Path<String>| async move { agent_step_moved(&setup) }),
         )
-        // **The two steps Agent replaced** (Spec 6.3) answer 303 to it, so
-        // a link to either reaches it.
         .route(
             "/setup/{setup}/prepare",
             get(|Path(setup): Path<String>| async move { agent_step_moved(&setup) }),
@@ -363,11 +325,15 @@ pub fn routes(seams: Seams) -> Router<Store> {
             "/setup/{setup}/build",
             get(|Path(setup): Path<String>| async move { agent_step_moved(&setup) }),
         );
+    #[cfg(all(test, feature = "passkeys"))]
+    {
+        router = router.merge(confirm::alone(&seams));
+    }
     router
         .route("/setup/{setup}/directories", get(directories_moved))
         .merge(models::routes(&seams))
-        .merge(placement::routes(&seams))
-        .merge(confirm::routes(&seams))
+        .merge(placement::routes())
+        .merge(confirm::routes())
         .merge(workbench::routes(&seams))
 }
 
@@ -391,10 +357,8 @@ struct Frame {
     begun_by: String,
     begun_at: String,
     steps: Vec<Step>,
-    /// The previous page: the one before on the rail, or the setup's Pair
-    /// page before the first.
-    previous: Option<Next>,
-    next: Option<Next>,
+    previous: Next,
+    next: Next,
 }
 
 /// A way to another page: the next, or the previous.
@@ -403,29 +367,15 @@ struct Next {
     title: &'static str,
 }
 
-/// The frame of `here`. **Confirm's way forward is Confirm itself**, so
-/// the confirm page offers the next page only once the setup is confirmed
-/// (Spec 6.2). `agent_open` says whether the person reading may open the
-/// agent page ([`agent_open`]), so the Agent step leads there or to the
-/// setup's Agent step.
-fn frame(setup: &Setup, here: Page, agent_open: bool) -> Frame {
-    let at = Page::ALL.iter().position(|p| *p == here).unwrap_or(0);
-    // **Confirm's way forward is the agent's database** (Spec 6.2, 6.3), as
-    // its passed check's is: the state is prepared before the loop is run,
-    // so the foot's Next opens the agent page with its database open where
-    // the person may open it, and the setup's Agent step otherwise.
-    let next = Page::ALL
-        .get(at + 1)
-        .filter(|_| here != Page::Confirm || setup.state == "confirmed")
-        .map(|p| Next {
-            href: match p {
-                Page::Agent if agent_open => {
-                    database_href(setup).unwrap_or_else(|| p.href(setup, agent_open))
-                }
-                _ => p.href(setup, agent_open),
-            },
-            title: p.title(),
-        });
+/// **The Adapter page's frame** (Spec 6.2): between the Workbench's Model
+/// step and its Place. `agent_open` says whether the person reading may
+/// open the agent page ([`agent_open`]), so the rail's Agent leads there or
+/// to the Workbench.
+fn frame(setup: &Setup, agent_open: bool) -> Frame {
+    let to = |p: Page| Next {
+        href: p.href(setup, agent_open),
+        title: p.title(),
+    };
     Frame {
         setup_id: setup.setup_id.clone(),
         name: setup.name.clone(),
@@ -437,20 +387,11 @@ fn frame(setup: &Setup, here: Page, agent_open: bool) -> Frame {
             .map(|p| Step {
                 title: p.title(),
                 href: p.href(setup, agent_open),
-                here: *p == here,
+                here: *p == Page::Adapter,
             })
             .collect(),
-        previous: Some(match at.checked_sub(1).and_then(|p| Page::ALL.get(p)) {
-            Some(p) => Next {
-                href: p.href(setup, agent_open),
-                title: p.title(),
-            },
-            None => Next {
-                href: pair_href(&setup.setup_id),
-                title: "Pair",
-            },
-        }),
-        next,
+        previous: to(Page::Models),
+        next: to(Page::Placement),
     }
 }
 
@@ -560,37 +501,58 @@ fn declaration_state(setup: &Setup) -> Result<(), Refusal> {
     }
 }
 
-/// The page of a pairing: New agent's page for `setup_id`.
+/// The page of a pairing, for `setup_id`.
 fn pair_href(setup_id: &str) -> String {
     format!("/pair/{setup_id}")
 }
 
-/// The declaration's first page of `setup_id`, the way on from a pairing.
+/// The Workbench's Model step for `setup_id`, the way on from a pairing.
 fn declare_next(setup_id: &str) -> Next {
     Next {
-        href: format!("/setup/{setup_id}/{}", Page::ALL[0].slug()),
-        title: Page::ALL[0].title(),
+        href: workbench::Step::Model.href(setup_id),
+        title: Page::Models.title(),
     }
+}
+
+/// **The address of a page the Workbench replaced** (Spec 6.6; the
+/// operator's word of 2026-12-31): 303 to its step there, whether read or
+/// posted to, so a bookmark ends at no 404 and an old form writes nothing.
+/// It reads nothing, so it answers before any gate; the step stands behind
+/// its own. An old page's htmx is told to open the step, never to draw it
+/// inside itself.
+fn step_moved(setup: &str, headers: &HeaderMap, step: workbench::Step) -> Response {
+    if !is_setup_id(setup) {
+        return (StatusCode::BAD_REQUEST, MALFORMED_SETUP).into_response();
+    }
+    let to = step.href(setup);
+    if refusal::is_htmx(headers) {
+        return (StatusCode::OK, [("hx-redirect", to)]).into_response();
+    }
+    (StatusCode::SEE_OTHER, [(header::LOCATION, to)]).into_response()
+}
+
+/// The Workbench at the step that comes next for `setup_id`.
+fn onward_href(setup_id: &str) -> String {
+    format!("{}/{setup_id}", workbench::MAKE)
 }
 
 /// **The way into a setup's declaration**, as the Agents list links it
 /// (Spec 2.8): its Pair page while it waits for its appliance, and the
-/// declaration's first page once paired.
+/// Workbench once paired, which opens on the step that comes next.
 pub(crate) fn declaration_href(setup: &Setup) -> String {
     if setup.in_pairing_step() {
         pair_href(&setup.setup_id)
     } else {
-        declare_next(&setup.setup_id).href
+        onward_href(&setup.setup_id)
     }
 }
 
-/// An appliance awaiting final initialization as New agent lists it.
+/// An appliance awaiting final initialization as the Pair step lists it.
 struct FirstWaiting {
     /// The handle the form chooses it by, never its code.
     handle: String,
     claim: String,
     peer: String,
-    waited: String,
     /// Dialed from a loopback address, Weaver Web's own machine, which a
     /// virtual machine never is: the page warns and never refuses.
     loopback: bool,
@@ -598,19 +560,7 @@ struct FirstWaiting {
     chosen: bool,
 }
 
-/// **Which page New agent's one entry answers on** (Spec 6.6, 8.2): New
-/// agent's own, or the Workbench's Pair, whose htmx post takes the refusal
-/// alone, so its fields stand.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Face {
-    NewAgent,
-    #[cfg(feature = "enrollment")]
-    Workbench {
-        htmx: bool,
-    },
-}
-
-/// **An open setup whose box is not paired, as New agent lists it**: begun
+/// **An open setup whose box is not paired, as the Pair step lists it**: begun
 /// the old way, it holds its name, and its own Pair page is the one way to
 /// pair it (the review of pull request 214, findings 5 and 6).
 struct FirstUnpaired {
@@ -618,7 +568,7 @@ struct FirstUnpaired {
     href: String,
 }
 
-/// **What a post to New agent keeps**, drawn back into the form: the name
+/// **What a post to the Pair step keeps**, drawn back into the form: the name
 /// as typed, the appliance chosen, and what happened.
 #[derive(Default)]
 struct Kept {
@@ -633,20 +583,12 @@ struct Kept {
     beside: String,
 }
 
-#[derive(Template)]
-#[template(path = "pair_start.html")]
+/// **What the Workbench's Pair step draws** (Spec 6.6, 8.2).
 struct FirstPage {
-    here: &'static str,
-    who: String,
-    admin: bool,
-    chrome: super::Chrome,
     command: &'static str,
     starting_user: &'static str,
-    first_password: &'static str,
     /// Weaver Web's management door, which the script asks for.
     link: Link,
-    /// One door serves both planes (Spec 8).
-    one_door: bool,
     loopback_warning: bool,
     unspecified_warning: bool,
     /// The enrollment is served: false draws the appliances' pane held.
@@ -656,15 +598,8 @@ struct FirstPage {
     /// **The appliance chosen waits no longer** (Spec 6.6): the Workbench
     /// then chooses none in its place and clears what was typed for it.
     lost: bool,
-    /// An appliance listed dialed from a loopback address.
-    any_loopback: bool,
     name_most: usize,
-    /// The names the rule refuses past its letters and its length.
-    reserved: String,
     name: String,
-    entered: Option<pair::Entered>,
-    /// On an unknown outcome, the register's live rows holding the name.
-    rows: Option<Vec<pair::RowView>>,
     /// What is said beside the name for the appliance chosen, or the one
     /// that waits alone; empty where nothing is.
     beside: String,
@@ -673,14 +608,8 @@ struct FirstPage {
     unpaired: Vec<FirstUnpaired>,
 }
 
-/// **New agent, as drawn** for `session`, with what a post kept.
-async fn first_view(
-    store: &Store,
-    seams: &Seams,
-    session: &Session,
-    kept: Kept,
-) -> anyhow::Result<FirstPage> {
-    let chrome = super::Chrome::of(store, &session.person_id).await?;
+/// **The Pair step, as drawn**, with what a post kept.
+async fn first_view(store: &Store, seams: &Seams, kept: Kept) -> anyhow::Result<FirstPage> {
     // **The management door's address** (Spec 8): the script dials it for
     // the pairing and admin-con, never the data door's.
     let link = link_of(seams.cfg.link_address());
@@ -697,7 +626,6 @@ async fn first_view(
                     handle: w.handle,
                     claim: w.r#box,
                     peer: w.peer.to_string(),
-                    waited: pair::waited(w.waited),
                     loopback: w.peer.is_loopback(),
                 })
                 .collect(),
@@ -721,82 +649,30 @@ async fn first_view(
         })
         .collect();
     Ok(FirstPage {
-        here: "pair",
-        who: session.name.clone(),
-        admin: true,
-        chrome,
         command: SETUP_COMMAND,
         starting_user: STARTING_USER,
-        first_password: FIRST_PASSWORD,
-        one_door: seams.cfg.data_door().is_none(),
         loopback_warning: link.loopback,
         unspecified_warning: link.unspecified,
         link,
         live,
         fingerprint,
-        any_loopback: waiting.iter().any(|w| w.loopback),
         lost,
         waiting,
         name_most: crate::store::setup::NAME_MOST,
-        reserved: crate::store::setup::reserved_said(),
         name: kept.name,
-        entered: kept.entered,
-        rows: kept.rows,
         beside,
         unpaired,
     })
 }
 
-/// **New agent** (Spec 8.2; the operator's rulings of 2026-11-25): what an
-/// agent needs, the steps at the appliance, Weaver Web's management address
-/// and fingerprint, the appliances awaiting final initialization, and the
-/// one form that names the agent and finalizes the pairing, with no click
-/// before them.
-async fn first_page(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
-    let session = match admin_session(&store, &seams.policy, &headers).await {
-        Ok(Ok(session)) => session,
-        Ok(Err(_)) => return (StatusCode::FORBIDDEN, NOT_AN_ADMIN).into_response(),
-        Err(answer) => return answer,
-    };
-    first_answer(
-        &store,
-        seams,
-        &session,
-        StatusCode::OK,
-        Kept::default(),
-        Face::NewAgent,
-    )
-    .await
-}
-
-/// New agent drawn at `status`, with what a post kept: the answer to every
-/// post that passed the admin gate and did not pair.
-async fn first_answer(
-    store: &Store,
-    seams: &Seams,
-    session: &Session,
-    status: StatusCode,
-    kept: Kept,
-    face: Face,
-) -> Response {
-    #[cfg(feature = "enrollment")]
-    if let Face::Workbench { htmx } = face {
-        return workbench::pair_answer(store, seams, session, status, kept, htmx).await;
-    }
-    let _ = face;
-    match first_view(store, seams, session, kept)
-        .await
-        .map(|p| p.render())
-    {
-        Ok(Ok(html)) => (status, Html(html)).into_response(),
-        Ok(Err(e)) => fault(e),
-        Err(e) => fault(e),
-    }
-}
-
 /// Back to the setup's page, the write landed.
-fn landed(written: anyhow::Result<Result<(), Refusal>>, setup_id: &str, page: Page) -> Response {
-    landed_at(written, &format!("/setup/{setup_id}/{}", page.slug()))
+fn landed(written: anyhow::Result<Result<(), Refusal>>, setup_id: &str) -> Response {
+    landed_at(written, &adapter_href(setup_id))
+}
+
+/// The one page of the declaration that stands beside the Workbench.
+fn adapter_href(setup_id: &str) -> String {
+    format!("/setup/{setup_id}/adapter")
 }
 
 /// The Workbench's first step, which its pages link.
@@ -998,7 +874,7 @@ fn pairing_page(
     }
 }
 
-/// **An agent's pairing**, New agent's page for `setup_id`: what to do at
+/// **An agent's pairing**, the Pair page of `setup_id`: what to do at
 /// the appliance, Weaver Web's address, the checkbox and the waiting box.
 async fn pair_box(store: Store, seams: &Seams, headers: HeaderMap, setup_id: &str) -> Response {
     let (session, setup) = match admin_read(&store, seams, &headers, setup_id).await {
@@ -1101,80 +977,20 @@ async fn directories_moved(Path(setup): Path<String>) -> Response {
         .into_response()
 }
 
-/// **A step Agent replaced, read** (Spec 6.3): 303 to the setup's Agent
-/// step where the setup's identity has its shape, refused 400 in the
-/// setup pages' words otherwise, reading nothing: the step it leads to
-/// checks the admin and the setup.
+/// **The Agent step, and the two it replaced, read** (Spec 6.3, 6.6; the
+/// operator's word of 2026-12-31): 303 to the Workbench at the step that
+/// comes next for the setup, refused 400 where the setup's identity has
+/// not its shape. It reads nothing: the Workbench checks the admin and the
+/// setup.
 fn agent_step_moved(setup: &str) -> Response {
     if !is_setup_id(setup) {
         return (StatusCode::BAD_REQUEST, MALFORMED_SETUP).into_response();
     }
     (
         StatusCode::SEE_OTHER,
-        [(
-            header::LOCATION,
-            format!("/setup/{setup}/{}", Page::Agent.slug()),
-        )],
+        [(header::LOCATION, onward_href(setup))],
     )
         .into_response()
-}
-
-/// **The setup's Agent step** (Spec 6.2, 6.3): what lays the agent, and a
-/// link to the agent page where the person may open it.
-#[derive(Template)]
-#[template(path = "setup_agent.html")]
-struct AgentPage {
-    here: &'static str,
-    who: String,
-    admin: bool,
-    chrome: super::Chrome,
-    frame: Frame,
-    /// **The agent page**, where Confirm stands, the setup's box is paired
-    /// and the person holds a role on the agent.
-    cycle_href: Option<String>,
-}
-
-/// **One page of a setup**, drawn from the store and the config alone.
-async fn page(
-    store: Store,
-    seams: &Seams,
-    headers: HeaderMap,
-    setup_id: &str,
-    at: Page,
-) -> Response {
-    let (session, setup) = match declaration_read(&store, seams, &headers, setup_id).await {
-        Ok(read) => read,
-        Err(answer) => return answer,
-    };
-    let chrome = match super::Chrome::for_setup(&store, &session.person_id, &setup).await {
-        Ok(chrome) => chrome,
-        Err(e) => return fault(e),
-    };
-    let agent_open = match agent_open(&store, &session.person_id, &setup).await {
-        Ok(open) => open,
-        Err(e) => return fault(e),
-    };
-    let frame = frame(&setup, at, agent_open);
-    let who = session.name.clone();
-    let rendered = match at {
-        Page::Agent => AgentPage {
-            here: "declarations",
-            who,
-            admin: true,
-            chrome,
-            frame,
-            cycle_href: agent_open.then(|| cycle_href(&setup)).flatten(),
-        }
-        .render(),
-        // Each is its child module's, never routed here.
-        Page::Models | Page::Adapter | Page::Placement | Page::Confirm => {
-            return StatusCode::NOT_FOUND.into_response();
-        }
-    };
-    match rendered {
-        Ok(html) => Html(html).into_response(),
-        Err(e) => fault(e),
-    }
 }
 
 #[cfg(test)]

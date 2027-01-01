@@ -209,8 +209,8 @@ async fn the_top_row_holds_four_tabs_and_the_status_at_the_right() {
 
 /// **The second row holds the sub-tabs of the page's tab**, the current
 /// one marked and the row named by its tab: under Agents, the Agents list,
-/// marked on every page of the tab but the Workbench's, New agent and the
-/// declaration among them (the operator's words of 2026-11-27), and the
+/// marked on every page of the tab but the Workbench's, the declaration
+/// among them (the operator's words of 2026-11-27), and the
 /// Workbench (Spec 6.6); under Operations, The Record alone, nothing
 /// being built there yet; under IAM, Persons, Grants, Register, Hugging Face
 /// and Passkeys. A person who is not an admin sees the sub-tabs they may
@@ -283,7 +283,6 @@ async fn the_second_row_holds_the_sub_tabs_of_the_pages_tab() {
             "Hugging Face",
         ),
         ("/agents", &ada, "Agents", both.clone(), "Agents"),
-        ("/pair", &ada, "Agents", both.clone(), "Agents"),
         ("/workbench/make", &ada, "Agents", both.clone(), "Workbench"),
         ("/admin/agents", &ada, "IAM", iam.clone(), "Register"),
         ("/passkeys", &bea, "IAM", vec![iam[4].clone()], "Passkeys"),
@@ -303,11 +302,6 @@ async fn the_second_row_holds_the_sub_tabs_of_the_pages_tab() {
         );
     }
     // A page's heading is its sub-tab's name.
-    assert!(
-        page(&rig.app, "/pair", &ada)
-            .await
-            .contains("<h1>New agent</h1>")
-    );
     assert!(
         page(&rig.app, "/record", &bea)
             .await
@@ -421,7 +415,7 @@ async fn a_retired_agent_is_in_no_working_list_and_one_line_opens_it() {
 /// of agents and teh create new agent button that is all"). An admin's
 /// names every agent and every open setup, by name, each with one plain
 /// state word, sorted by name, and holds one button, Make an agent,
-/// which opens New agent, and nothing else. A setup's row opens its
+/// which opens the Pair step, and nothing else. A setup's row opens its
 /// declaration: its Pair page while it waits for its appliance, its
 /// Models page once paired, confirmed or not. An agent no setup names
 /// opens its own page under a grant and its row on the register without
@@ -541,17 +535,17 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
             row("/admin/agents", "box-d/ivan", &off("registered")),
             row("/admin/agents", "box-c/jane", &off("registered")),
             row(
-                &format!("/setup/{}/models", setups["karl"]),
+                &format!("/workbench/make/{}", setups["karl"]),
                 "box-karl/karl",
                 &off("paired"),
             ),
             row(
-                &format!("/setup/{}/models", setups["lena"]),
+                &format!("/workbench/make/{}", setups["lena"]),
                 "box-lena/lena",
                 &off("declaring"),
             ),
             talked(
-                &format!("/setup/{}/models", setups["mara"]),
+                &format!("/workbench/make/{}", setups["mara"]),
                 "box-mara/mara",
                 &off("loaded when last heard"),
                 &mara,
@@ -601,7 +595,7 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
         in_order(
             &list,
             &[talked(
-                &format!("/setup/{}/models", setups["mara"]),
+                &format!("/workbench/make/{}", setups["mara"]),
                 "box-mara/mara",
                 &format!("{state} <span class=\"status hold\">{status}</span>"),
                 &mara,
@@ -631,7 +625,7 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
                 &jane,
             ),
             row(
-                &format!("/setup/{}/models", setups["mara"]),
+                &format!("/workbench/make/{}", setups["mara"]),
                 "box-mara/mara",
                 &off("confirmed"),
             ),
@@ -704,13 +698,9 @@ async fn every_page_declares_its_tab_and_sub_tab() {
         "/admin/grants",
         "/admin/hugging-face",
         "/passkeys",
-        "/pair",
         &format!("/pair/{setup}"),
-        &format!("/setup/{setup}/models"),
         &format!("/setup/{setup}/adapter"),
-        &format!("/setup/{setup}/placement"),
-        &format!("/setup/{setup}/confirm"),
-        &format!("/setup/{setup}/agent"),
+        &format!("/workbench/make/{setup}"),
         "/workbench/make",
     ] {
         pages.push((uri.to_owned(), page(&rig.app, uri, &ada).await));
@@ -728,11 +718,7 @@ async fn every_page_declares_its_tab_and_sub_tab() {
         ("IAM", Some("Passkeys")),
         ("Agents", Some("Agents")),
         ("Agents", Some("Agents")),
-        ("Agents", Some("Agents")),
-        ("Agents", Some("Agents")),
-        ("Agents", Some("Agents")),
-        ("Agents", Some("Agents")),
-        ("Agents", Some("Agents")),
+        ("Agents", Some("Workbench")),
         ("Agents", Some("Workbench")),
     ];
     assert_eq!(pages.len(), want.len());
@@ -1058,7 +1044,7 @@ async fn the_theme_is_chosen_in_the_masthead_and_drawn_by_the_server() {
 
     let karl = format!("{ada}; __Host-weaver_theme=umber");
     // umber, an older dark, is drawn as Dark.
-    for uri in ["/agents", "/record", "/admin/persons", "/pair"] {
+    for uri in ["/agents", "/record", "/admin/persons"] {
         let (status, headers, page) = send_as(&rig.app, "GET", uri, None, &karl).await;
         assert_eq!(status, StatusCode::OK, "{uri}: {page}");
         assert!(

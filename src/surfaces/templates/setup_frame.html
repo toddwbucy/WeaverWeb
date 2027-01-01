@@ -23,12 +23,12 @@
     panes, out of the working flow, on the page that would offer it. -#}
 {% block not_in_version %}{% endblock %}
 {#- **The page's foot** (the operator's walk notes of 2026-11-29): the
-    previous page on the left, or Start where there is none, and the next
-    on the right where its condition holds, drawn as the primary button
+    previous page on the left and the next on the right, drawn as the
+    primary button
     (the operator's answer of 2026-12-10: the next step is the one marked,
     in the design system's solid primary style). -#}
 <nav class="pager" aria-label="Previous and next">
-  {%- if let Some(previous) = frame.previous %}<a href="{{ previous.href }}">Previous: {{ previous.title }}</a>{% else %}<span class="start">Start</span>{% endif %}
-  {%- if let Some(next) = frame.next %}<a class="btn primary" href="{{ next.href }}">Next: {{ next.title }}</a>{% endif %}
+  <a href="{{ frame.previous.href }}">Previous: {{ frame.previous.title }}</a>
+  <a class="btn primary" href="{{ frame.next.href }}">Next: {{ frame.next.title }}</a>
 </nav>
 {% endblock %}

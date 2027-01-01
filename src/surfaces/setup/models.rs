@@ -5,26 +5,26 @@
 //! conforms: web-an-admin-write-runs-from-its-first-record-to-its-outcome-in-a-task-the-request-cannot-cancel
 //! conforms: web-an-open-setups-adapter-pick-can-be-dropped-and-a-confirmed-setups-cannot
 //!
-//! **The models page and the adapter's page** (Spec 6.2), a child of the
-//! setup pages' module, **in the order of the work** (the operator's words
-//! of 2026-11-27; the Planner's brief of 2026-11-28, part 4).
-//! `GET /setup/{setup}/models` draws the decoder's role, the rest of the
-//! roster drawn unbuilt, and, for a repository and a revision asked in its
-//! form, the commit the revision resolves to and each choice by name, a
-//! `<details>` that opens on a click to its parts and its header; a pick
-//! of the decoder lands on `GET /setup/{setup}/adapter`, which draws the
-//! adapter's role, picked from a repository the same way, or none, the
-//! agent then loading its base alone. Each complete choice's header is its
-//! own fragment (`GET /setup/{setup}/models/header`), read by range through
-//! the commit when its choice is first opened and kept in memory
-//! (`hugging_face::headers`), with the pick's form where the header's
-//! `general.type` admits the role of the page that asked it. **A file's
-//! download starts at its pick.** The setup's pulls, each file's bytes done
-//! of its size with a percentage and a bar and the same in all, and the
-//! base's identity, are a fragment both pages re-fetch every 3 s (`GET
-//! /setup/{setup}/models/pull`) through the session's background read.
+//! **The adapter's page, and the pick of either role** (Spec 6.2), a child
+//! of the setup pages' module. The decoder is picked on the Workbench's
+//! Model step (Spec 6.6), which calls [`decoders`] and [`pick`] here, and
+//! `/setup/{setup}/models`, its old address, leads there. `GET
+//! /setup/{setup}/adapter` draws the adapter's role: for a repository and a
+//! revision asked in its form, the commit the revision resolves to and each
+//! choice by name, a `<details>` that opens on a click to its parts and its
+//! header, or none picked, the agent then loading its base alone. Each
+//! complete choice's header is its own fragment (`GET
+//! /setup/{setup}/models/header`), read by range through the commit when
+//! its choice is first opened and kept in memory
+//! (`hugging_face::headers`), with the pick's form where the header is an
+//! adapter's. **A file's download starts at its pick.** The setup's pulls,
+//! each file's bytes done of its size with a percentage and a bar and the
+//! same in all, and the base's identity, are a fragment the page re-fetches
+//! every 3 s (`GET /setup/{setup}/models/pull`) through the session's
+//! background read.
 //!
-//! **The pick** (`POST /setup/{setup}/models`) takes the admin writes'
+//! **The pick** (`POST /setup/{setup}/models` for the adapter, the
+//! Workbench's post for the decoder) takes the admin writes'
 //! order (Spec 2.13): the form parsed to its shape, where a field the pick
 //! does not take, a field given twice, a role beyond the roster, a scale on
 //! a decoder's pick and an adapter's pick without a finite scale are each
@@ -48,8 +48,9 @@ use axum::routing::{get, post};
 use serde::Deserialize;
 
 use super::refusal::{Here, on_the_page};
+use super::workbench::Step;
 use super::{
-    Frame, MALFORMED_SETUP, Page, Seams, admin_read, declaration_state, frame, landed, when,
+    Frame, MALFORMED_SETUP, Seams, admin_read, declaration_state, frame, landed, step_moved, when,
 };
 use crate::gguf::{self, Header, KvHeads};
 use crate::hugging_face::cache::Cache;
@@ -69,6 +70,9 @@ use crate::surfaces::admin::{NOT_AN_ADMIN, fault, first_of, refused, settled, st
 use crate::surfaces::gate::{self, Session};
 use crate::surfaces::hugging_face::bytes;
 
+/// Why a model's header is offered no pick on the adapter's page.
+const A_MODEL: &str = "this file is a model, which the Workbench's Model step picks";
+
 /// The pick's action, as its audit records name it.
 const ACTION: &str = "setup pick";
 
@@ -79,7 +83,6 @@ const DROP: &str = "setup drop";
 const PICK_FIELDS: [&str; 6] = ["version", "role", "repository", "commit", "choice", "scale"];
 
 pub(super) fn routes(seams: &Seams) -> Router<Store> {
-    let page_seams = seams.clone();
     let pick_seams = seams.clone();
     let header_seams = seams.clone();
     let pull_seams = seams.clone();
@@ -94,21 +97,18 @@ pub(super) fn routes(seams: &Seams) -> Router<Store> {
                       Path(setup): Path<String>,
                       Query(look): Query<Look>| {
                     let seams = adapter_seams.clone();
-                    async move { page(store, &seams, headers, &setup, look, Page::Adapter).await }
+                    async move { page(store, &seams, headers, &setup, look).await }
                 },
             ),
         )
         .route(
             "/setup/{setup}/models",
-            get(
-                move |State(store): State<Store>,
-                      headers: HeaderMap,
-                      Path(setup): Path<String>,
-                      Query(look): Query<Look>| {
-                    let seams = page_seams.clone();
-                    async move { page(store, &seams, headers, &setup, look, Page::Models).await }
-                },
-            )
+            // **The model's page is the Workbench's Model step** (Spec
+            // 6.6): its address leads there, and so does an old page's
+            // post of a decoder. The adapter's pick is posted here.
+            get(|Path(setup): Path<String>, headers: HeaderMap| async move {
+                step_moved(&setup, &headers, Step::Model)
+            })
             .post(
                 move |State(store): State<Store>,
                       headers: HeaderMap,
@@ -116,17 +116,17 @@ pub(super) fn routes(seams: &Seams) -> Router<Store> {
                       fields: Result<Form<Vec<(String, String)>>, FormRejection>| {
                     let seams = pick_seams.clone();
                     async move {
-                        let (answer, here) = match fields {
-                            Ok(Form(fields)) => {
-                                let here = posted_from(&fields);
-                                let answer =
-                                    pick(store.clone(), &seams, headers.clone(), &setup, fields)
-                                        .await;
-                                (answer, here)
+                        let answer = match fields {
+                            Ok(Form(fields)) if of_a_decoder(&fields) => {
+                                step_moved(&setup, &headers, Step::Model)
                             }
-                            Err(rejected) => (rejected.into_response(), Page::Models),
+                            Ok(Form(fields)) => {
+                                pick(store.clone(), &seams, headers.clone(), &setup, fields).await
+                            }
+                            Err(rejected) => rejected.into_response(),
                         };
-                        on_the_page(store, &seams, headers, &setup, Here::Setup(here), answer).await
+                        let here = Here::Adapter;
+                        on_the_page(store, &seams, headers, &setup, here, answer).await
                     }
                 },
             ),
@@ -168,7 +168,7 @@ pub(super) fn routes(seams: &Seams) -> Router<Store> {
                             }
                             Err(rejected) => rejected.into_response(),
                         };
-                        let here = Here::Setup(Page::Adapter);
+                        let here = Here::Adapter;
                         on_the_page(store, &seams, headers, &setup, here, answer).await
                     }
                 },
@@ -224,7 +224,7 @@ async fn through(store: &Store, seams: &Seams) -> anyhow::Result<Through> {
     })
 }
 
-/// A role of the models page's roster.
+/// A role of the roster.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Role {
     Decoder,
@@ -236,29 +236,6 @@ impl Role {
         match self {
             Role::Decoder => "decoder",
             Role::Adapter => "adapter",
-        }
-    }
-
-    /// The role the page `here` picks: the decoder on Models, the adapter
-    /// on Adapter.
-    fn of_page(here: Page) -> Role {
-        if here == Page::Adapter {
-            Role::Adapter
-        } else {
-            Role::Decoder
-        }
-    }
-
-    /// Why a header of this role is offered no pick on the other role's
-    /// page: each role is picked on its own page.
-    fn elsewhere(self) -> String {
-        match self {
-            Role::Decoder => {
-                "this file is a model, which the Models step picks as the decoder".to_owned()
-            }
-            Role::Adapter => {
-                "this file is an adapter, which the Adapter step picks after the model".to_owned()
-            }
         }
     }
 
@@ -398,32 +375,24 @@ struct PickedView {
     picked_at: String,
 }
 
+/// **The adapter's pick**, which is optional (Spec 6.2), so its pane is
+/// `ok` with none picked.
 struct RoleView {
-    title: &'static str,
-    name: &'static str,
-    /// Whether a setup confirms without this role: the adapter's, which is
-    /// optional (Spec 6.2), so its pane is `ok` with none picked.
-    optional: bool,
     picked: Option<PickedView>,
-    /// The setup's version for the Drop's form, where the role is optional,
-    /// picked, and the setup open.
+    /// The setup's version for the Drop's form, where one is picked and the
+    /// setup open.
     drop: Option<i64>,
 }
 
 #[derive(Template)]
-#[template(path = "setup_models.html")]
+#[template(path = "setup_adapter.html")]
 struct ModelsPage {
     here: &'static str,
     who: String,
     admin: bool,
     chrome: crate::surfaces::Chrome,
     frame: Frame,
-    /// The page's own address's last part, `models` or `adapter`, which its
-    /// repository's form asks again.
-    step: &'static str,
-    /// Whether this is the adapter's page.
-    adapter_step: bool,
-    roles: Vec<RoleView>,
+    role: RoleView,
     listing: Option<ListingView>,
     /// Why no pick is offered on this page, where none is.
     no_pick: Option<String>,
@@ -559,15 +528,7 @@ pub(super) async fn decoders(
             choices: Vec::new(),
         }),
         Wanted::Repository(repo, revision) => {
-            let mut view = listing(
-                seams,
-                &setup.setup_id,
-                &through,
-                &repo,
-                &revision,
-                Page::Models,
-            )
-            .await;
+            let mut view = listing(seams, &setup.setup_id, &through, &repo, &revision).await;
             if let Some(gated) = &mut view.gated {
                 gated.again = format!(
                     "/workbench/make/{}?step=model&repository={}&revision={}",
@@ -639,17 +600,11 @@ fn models_directory(
     ))
 }
 
-fn role_view(role: Role, rows: &[SetupModel], setup: &Setup) -> RoleView {
-    let row = rows.iter().find(|r| r.role == role.as_str());
-    let optional = role == Role::Adapter;
+/// The adapter's own pane.
+fn role_view(rows: &[SetupModel], setup: &Setup) -> RoleView {
+    let row = rows.iter().find(|r| r.role == Role::Adapter.as_str());
     RoleView {
-        title: match role {
-            Role::Decoder => "The decoder",
-            Role::Adapter => "The adapter",
-        },
-        name: role.as_str(),
-        optional,
-        drop: (optional && row.is_some() && setup.state == "open").then_some(setup.version),
+        drop: (row.is_some() && setup.state == "open").then_some(setup.version),
         picked: row.map(|r| PickedView {
             repository: r.repository.clone(),
             commit: r.commit.clone(),
@@ -673,26 +628,22 @@ fn no_pick(through: &Through, state: &str) -> Option<String> {
     (state != "open").then(|| format!("the setup is {state}, so its picks are kept"))
 }
 
-/// **The Models or the Adapter page drawn as a link opens it**, no
+/// **The Adapter page drawn as a link opens it**, no
 /// repository looked up: what a refused write draws its notice on.
 pub(super) async fn drawn(
     store: Store,
     seams: &Seams,
     headers: HeaderMap,
     setup_id: &str,
-    here: Page,
 ) -> Response {
-    page(store, seams, headers, setup_id, Look::default(), here).await
+    page(store, seams, headers, setup_id, Look::default()).await
 }
 
-/// **The page a pick was posted from**: an adapter's from the Adapter
-/// page, a decoder's from Models.
-fn posted_from(fields: &[(String, String)]) -> Page {
-    if fields.iter().any(|(k, v)| k == "role" && v == "adapter") {
-        Page::Adapter
-    } else {
-        Page::Models
-    }
+/// Whether a pick's form is the old model page's, a decoder's.
+fn of_a_decoder(fields: &[(String, String)]) -> bool {
+    fields
+        .iter()
+        .any(|(k, v)| k == "role" && v.trim() == "decoder")
 }
 
 async fn page(
@@ -701,7 +652,6 @@ async fn page(
     headers: HeaderMap,
     setup_id: &str,
     look: Look,
-    here: Page,
 ) -> Response {
     let wanted = wanted(&look);
     let (session, setup) = match super::declaration_read(&store, seams, &headers, setup_id).await {
@@ -740,7 +690,7 @@ async fn page(
             choices: Vec::new(),
         }),
         Wanted::Repository(repo, revision) => {
-            Some(listing(seams, setup_id, &through, &repo, &revision, here).await)
+            Some(listing(seams, setup_id, &through, &repo, &revision).await)
         }
     };
     let no_pick = no_pick(&through, &setup.state);
@@ -748,13 +698,9 @@ async fn page(
         .iter()
         .find(|r| r.role == "decoder")
         .map(|d| format!("{}, {} at commit {}", d.choice, d.repository, d.commit));
-    let cached = if here == Page::Adapter {
-        match cached_view(&store, seams.puller.cache(), &rows).await {
-            Ok(cached) => cached,
-            Err(e) => return fault(e),
-        }
-    } else {
-        Vec::new()
+    let cached = match cached_view(&store, seams.puller.cache(), &rows).await {
+        Ok(cached) => cached,
+        Err(e) => return fault(e),
     };
     let agent_open = match super::agent_open(&store, &session.person_id, &setup).await {
         Ok(open) => open,
@@ -765,10 +711,8 @@ async fn page(
         who: session.name.clone(),
         admin: true,
         chrome,
-        frame: frame(&setup, here, agent_open),
-        step: here.slug(),
-        adapter_step: here == Page::Adapter,
-        roles: vec![role_view(Role::of_page(here), &rows, &setup)],
+        frame: frame(&setup, agent_open),
+        role: role_view(&rows, &setup),
         listing,
         no_pick,
         pulls,
@@ -795,7 +739,6 @@ async fn listing(
     through: &Through,
     repo: &RepoId,
     revision: &str,
-    here: Page,
 ) -> ListingView {
     let mut view = ListingView {
         repository: repo.to_string(),
@@ -835,8 +778,7 @@ async fn listing(
                 view.gated = Some(GatedView {
                     accept,
                     again: format!(
-                        "/setup/{setup_id}/{}?repository={}&revision={}",
-                        here.slug(),
+                        "/setup/{setup_id}/adapter?repository={}&revision={}",
                         query(&repo.to_string()),
                         query(revision)
                     ),
@@ -860,15 +802,8 @@ async fn listing(
     view.choices = choices
         .iter()
         .map(|c| ChoiceView {
-            header_href: (readable && c.missing.is_none()).then(|| {
-                header_href(
-                    setup_id,
-                    &repo.to_string(),
-                    &model.commit,
-                    &c.name,
-                    Some(Role::of_page(here)),
-                )
-            }),
+            header_href: (readable && c.missing.is_none())
+                .then(|| header_href(setup_id, &repo.to_string(), &model.commit, &c.name)),
             name: c.name.clone(),
             parts: c.parts.len(),
             files: c
@@ -896,32 +831,16 @@ pub(super) struct HeaderAsk {
     repository: String,
     commit: String,
     choice: String,
-    /// The role of the page that asked, `decoder` or `adapter`: the pick's
-    /// form is offered for that role alone. Absent, either.
-    #[serde(default)]
-    role: Option<String>,
 }
 
 /// **One choice's header, as the page and a failed read ask it**: the
-/// repository, the commit, the choice and the role of the page that asked,
-/// where one is named.
-fn header_href(
-    setup_id: &str,
-    repository: &str,
-    commit: &str,
-    choice: &str,
-    role: Option<Role>,
-) -> String {
-    let mut href = format!(
+/// repository, the commit and the choice.
+fn header_href(setup_id: &str, repository: &str, commit: &str, choice: &str) -> String {
+    format!(
         "/setup/{setup_id}/models/header?repository={}&commit={commit}&choice={}",
         query(repository),
         query(choice),
-    );
-    if let Some(role) = role {
-        href.push_str("&role=");
-        href.push_str(role.as_str());
-    }
-    href
+    )
 }
 
 #[derive(Template)]
@@ -935,10 +854,8 @@ struct HeaderFragment {
     facts: Option<FactsView>,
     /// Why the header's facts are not shown, or no pick is offered.
     reason: Option<String>,
-    /// The role the pick's form offers, where one is offered.
-    role: Option<&'static str>,
-    /// Whether that role is the adapter's, whose form asks the scale.
-    adapter: bool,
+    /// Whether the adapter's pick is offered.
+    offered: bool,
     /// **The way to read again**, where the read failed (the Planner's
     /// review of part 4, 2026-11-28): the same ask, so a read that was not
     /// done, found nothing or met no answer is tried again on a click.
@@ -959,22 +876,13 @@ async fn header(
     ask: HeaderAsk,
 ) -> Response {
     let repo = RepoId::parse(&ask.repository);
-    let wanted = match ask.role.as_deref() {
-        None => Some(None),
-        Some("decoder") => Some(Some(Role::Decoder)),
-        Some("adapter") => Some(Some(Role::Adapter)),
-        Some(_) => None,
-    };
-    let (Some(repo), Some(wanted)) = (
-        repo.filter(|_| is_commit(&ask.commit) && is_choice(&ask.choice)),
-        wanted,
-    ) else {
+    let Some(repo) = repo.filter(|_| is_commit(&ask.commit) && is_choice(&ask.choice)) else {
         if !is_setup_id(setup_id) {
             return (StatusCode::BAD_REQUEST, MALFORMED_SETUP).into_response();
         }
         return (
             StatusCode::BAD_REQUEST,
-            "a header names a repository, a 40-hex commit and a .gguf choice, and a role of decoder or adapter where it names one",
+            "a header names a repository, a 40-hex commit and a .gguf choice",
         )
             .into_response();
     };
@@ -1000,8 +908,7 @@ async fn header(
         choice: ask.choice.clone(),
         facts: None,
         reason: None,
-        role: None,
-        adapter: false,
+        offered: false,
         again: None,
     };
     let again = header_href(
@@ -1009,7 +916,6 @@ async fn header(
         &fragment.repository,
         &ask.commit,
         &ask.choice,
-        wanted,
     );
     match seams
         .headers
@@ -1026,19 +932,12 @@ async fn header(
             fragment.facts = Some(facts(&h));
             let offered = split_mismatch(&ask.choice, &h)
                 .map_or_else(|| Role::of(&h), Err)
-                .and_then(|role| match wanted {
-                    Some(w) if w != role => Err(role.elsewhere()),
-                    _ => Ok(role),
-                })
-                .and_then(|role| match no_pick(&through, &setup.state) {
-                    Some(why) => Err(why),
-                    None => Ok(role),
+                .and_then(|role| match role {
+                    Role::Decoder => Err(A_MODEL.to_owned()),
+                    Role::Adapter => no_pick(&through, &setup.state).map_or(Ok(()), Err),
                 });
             match offered {
-                Ok(role) => {
-                    fragment.role = Some(role.as_str());
-                    fragment.adapter = role == Role::Adapter;
-                }
+                Ok(()) => fragment.offered = true,
                 Err(why) => fragment.reason = Some(why),
             }
         }
@@ -1294,7 +1193,7 @@ async fn pulls_view(
         let waiting_for = pull.as_ref().and_then(|p| p.waiting_for.clone());
         let note = match row.pull_state.as_str() {
             _ if checking => Some(
-                "found on this server, nothing to download: its SHA-256 is being checked, and Confirm waits for the check".to_owned(),
+                "found on this server, nothing to download: its SHA-256 is being checked, and the build waits for the check".to_owned(),
             ),
             // **What a queued pull waits for** (the fix round of
             // 2026-11-29): space or another's file, as the dispatcher wrote
@@ -1400,7 +1299,7 @@ async fn pulls_view(
                         crate::gguf::precision(n)
                     ),
                     None => format!(
-                        "{} (file type {n}), read from the verified download's own header. The serving decode binding admits {} alone, so Confirm refuses this base: pick another",
+                        "{} (file type {n}), read from the verified download's own header. The serving decode binding admits {} alone, so the build refuses this base: pick another",
                         crate::gguf::precision(n),
                         FileType::list()
                     ),
@@ -1807,9 +1706,9 @@ pub(super) async fn pick(
             )
             .await;
         settled(&store, &first, &written).await;
-        // **Each pick lands on the adapter's page**, the step after the
-        // model's, where the downloads' progress shows too.
-        landed(written, &setup_id, Page::Adapter)
+        // **An adapter's pick lands on its own page**, where the
+        // downloads' progress shows; the Workbench answers its own.
+        landed(written, &setup_id)
     })
     .await
 }
@@ -1885,7 +1784,7 @@ async fn drop_adapter(
             )
             .await;
         settled(&store, &first, &written).await;
-        landed(written, &setup_id, Page::Adapter)
+        landed(written, &setup_id)
     })
     .await
 }

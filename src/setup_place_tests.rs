@@ -4,46 +4,51 @@
 //! conforms: web-the-devices-are-a-non-empty-set-of-the-surveys-cards-by-ordinal
 //! conforms: web-the-deployment-tuple-refuses-any-update-or-delete-and-a-setup-is-confirmed-once
 //! conforms: web-the-members-the-box-is-laid-from-are-the-confirmed-tuples-and-none-stand-before-confirm
-//! conforms: web-a-pages-way-forward-stands-where-its-condition-holds
-//! conforms: web-every-setup-pane-carries-its-backing-and-status-and-each-page-its-foot
 //! conforms: web-a-setup-with-no-adapters-pick-confirms-a-tuple-with-none
 //! conforms: web-a-tuples-adapter-members-are-all-present-or-all-absent
 //! conforms: web-describes-laying-names-an-adapter-only-where-the-tuple-holds-one
 //! conforms: web-setup-describe-sends-ssh-keys-always-empty
 //! conforms: web-a-base-outside-the-closed-list-is-refused-at-confirm-naming-its-file-type-and-the-list
 //! conforms: web-the-laying-carries-the-decoders-sha-256-and-its-file-type-one-parts-digest-a-string-and-a-splits-a-list-in-split-order
-//! conforms: web-a-tuple-confirmed-before-the-precision-was-declared-stays-as-it-is-its-laying-carrying-no-file-type-and-its-page-saying-so-and-every-tuple-written-from-migration-0065-names-one-of-the-list
+//! conforms: web-a-tuple-confirmed-before-the-precision-was-declared-stays-as-it-is-its-laying-carrying-no-file-type-and-every-tuple-written-from-migration-0065-names-one-of-the-list
 //!
-//! The placement and confirm pages (Spec 6.2, `src/surfaces/setup/placement.rs`,
-//! `src/surfaces/setup/confirm.rs`, `src/store/tuple.rs`), against the models
-//! page's fake Hugging Face and a box whose reports each test sets through
-//! the `boxes` seam, the worked example of `weaver-survey/2` with its names
-//! made up. A context length above the
-//! decoder's maximum or below the box's max-tokens-per-turn is refused, and
-//! one at either bound kept. The turn context is
-//! required and never drawn checked. The devices are held until the
-//! survey's report brings the cards, then a non-empty set of them by
+//! The placement and Confirm (Spec 6.2, `src/surfaces/setup/placement.rs`,
+//! `src/surfaces/setup/confirm.rs`, `src/store/tuple.rs`), as the
+//! Workbench's Place and Build steps draw and save them (Spec 6.6), against
+//! the fake Hugging Face of the Model step and a box whose reports each test
+//! sets through the `boxes` seam, the worked example of `weaver-survey/2`
+//! with its names made up. A context length above the decoder's maximum or
+//! below the box's max-tokens-per-turn is refused, and one at either bound
+//! kept. The turn context is required in a post. The devices are held until
+//! the survey's report brings the cards, then a non-empty set of them by
 //! ordinal. Confirm stands only where every member is read, writes one
 //! immutable tuple whose members are their sources', and the laying members
 //! stand only once it does. A setup with no adapter's pick confirms a tuple
-//! with none, whose six adapter members stand whole or not at all. Each
-//! DB-backed test runs on a store of its own.
+//! with none, whose six adapter members stand whole or not at all. The old
+//! pages' addresses lead to the Workbench. Each DB-backed test runs on a
+//! store of its own.
 //! No byte, name or address here is a real model's, card's or host's.
 
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::http::{StatusCode, header};
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use tower::ServiceExt;
 
 use crate::admin_tests::{form, send_as};
 use crate::box_report::{BoxMembers, BoxReports, Kept, Reports};
 use crate::hugging_face::base_identity::BaseIdentities;
+use crate::passkeys_tests::ORIGIN;
 use crate::setup_models_tests::{
     COMMIT, count, ended, pick, post_pick, pull_of, rig_boxed, setup_of,
 };
-use crate::setup_tests::{Rig, audited, begin, page, walk};
+use crate::setup_refusal_tests::refusal_of;
+use crate::setup_tests::{Rig, audited, begin, page};
 use crate::store::setup::MAX_TOKENS_PER_TURN;
 use crate::store::tuple::{FileType, Laying, LayingAdapter, Part};
+use crate::workbench_tests::open_step;
 
 /// What the test's box reports, set as each test goes: the report, kept
 /// under the stage `pairing`, and a row kept under version 1's stage
@@ -123,8 +128,24 @@ pub(crate) async fn read(app: &axum::Router, uri: &str, session: &str) -> String
     page(app, uri, session).await.replace("&#39;", "'")
 }
 
-/// A post to one of the setup's pages: the answer, its body and where it
-/// leads.
+/// **The Workbench's `step` for `setup`**, answered 200, its escaped
+/// characters read back for the assertions.
+pub(crate) async fn step_page(
+    app: &axum::Router,
+    setup: &str,
+    step: &str,
+    session: &str,
+) -> String {
+    let uri = format!("/workbench/make/{setup}?step={step}");
+    let (status, _, body) = send_as(app, "GET", &uri, None, session).await;
+    assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+    crate::page_words::decoded(&body)
+}
+
+/// **A post of one of a setup's writes**: the answer, its body and where it
+/// leads. `placement` is the Place step's save; `confirm` and `confirm/check`
+/// are the two handlers the Build step runs, called by themselves through the
+/// routes the test build holds; any other name is a path under the setup.
 pub(crate) async fn post(
     rig: &Rig,
     session: &str,
@@ -132,19 +153,32 @@ pub(crate) async fn post(
     page: &str,
     fields: &[(&str, &str)],
 ) -> (StatusCode, String, Option<String>) {
-    let (status, headers, body) = send_as(
-        &rig.app,
-        "POST",
-        &format!("/setup/{setup}/{page}"),
-        Some(form(fields)),
-        session,
-    )
-    .await;
+    let uri = match page {
+        "placement" => format!("/workbench/make/{setup}/place"),
+        "confirm" => format!("/test/setup/{setup}/confirm"),
+        "confirm/check" => format!("/test/setup/{setup}/check"),
+        other => format!("/setup/{setup}/{other}"),
+    };
+    let (status, headers, body) =
+        send_as(&rig.app, "POST", &uri, Some(form(fields)), session).await;
     let location = headers
         .get(header::LOCATION)
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
     (status, body, location)
+}
+
+/// The Build step's press at `version`: the answer and its body.
+pub(crate) async fn press_build(
+    rig: &Rig,
+    session: &str,
+    setup: &str,
+    version: &str,
+) -> (StatusCode, String) {
+    let uri = format!("/workbench/make/{setup}/build");
+    let fields = form(&[("version", version)]);
+    let (status, _, body) = send_as(&rig.app, "POST", &uri, Some(fields), session).await;
+    (status, body)
 }
 
 /// The split model picked as the decoder at `version`.
@@ -165,9 +199,13 @@ pub(crate) async fn decoder_picked(rig: &Rig, session: &str, setup: &str, versio
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
 }
 
+/// The Place step's context field, as far as its own attributes.
+const CONTEXT_FIELD: &str =
+    r#"<input name="context_length" type="text" inputmode="numeric" autocomplete="off""#;
+
 /// **A context length above the decoder's maximum is refused, and one at
-/// it is kept** (Spec 6.2): before a decoder is picked the field is held
-/// and a context length posted is refused. Once one is, the field is
+/// it is kept** (Spec 6.2): before a decoder is picked the Workbench stays on
+/// Model and a context length posted is refused. Once one is, the field is
 /// bounded by its header's maximum, 131072: a post without it, above it or
 /// out of its shape is refused, saving nothing and recording nothing, and
 /// one at it is kept.
@@ -178,14 +216,9 @@ async fn a_context_length_above_the_headers_maximum_is_refused_and_one_at_it_kep
     };
     let s = rig.store();
     let (ada, setup) = setup_of(&rig, "karl").await;
-    let uri = format!("/setup/{setup}/placement");
-    let before = read(&rig.app, &uri, &ada).await;
-    assert!(
-        before.contains("Waits on a decoder picked on the models page"),
-        "{before}"
-    );
+    let before = step_page(&rig.app, &setup, "place", &ada).await;
+    assert_eq!(open_step(&before), "Model", "{before}");
     assert!(!before.contains(r#"name="context_length""#), "{before}");
-    assert!(walk(&before).is_empty(), "{:?}", walk(&before));
     let (status, body, _) = post(
         &rig,
         &ada,
@@ -200,18 +233,16 @@ async fn a_context_length_above_the_headers_maximum_is_refused_and_one_at_it_kep
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
-        crate::setup_refusal_tests::refusal_of(&body).contains("waits on a decoder"),
+        refusal_of(&body).contains("waits on a model picked on the Model step"),
         "{body}"
     );
 
     decoder_picked(&rig, &ada, &setup, "1").await;
-    let picked = read(&rig.app, &uri, &ada).await;
+    let picked = step_page(&rig.app, &setup, "place", &ada).await;
     assert!(
-        picked
-            .contains(r#"<input name="context_length" type="text" inputmode="numeric" required>"#),
+        picked.contains(&format!("{CONTEXT_FIELD} required ")),
         "{picked}"
     );
-    assert!(walk(&picked).is_empty(), "{:?}", walk(&picked));
     for (fields, want, why) in [
         (
             vec![("version", "2"), ("turn_context", "continuous")],
@@ -248,10 +279,7 @@ async fn a_context_length_above_the_headers_maximum_is_refused_and_one_at_it_kep
     ] {
         let (status, body, _) = post(&rig, &ada, &setup, "placement", &fields).await;
         assert_eq!(status, want, "{fields:?}: {body}");
-        assert!(
-            crate::setup_refusal_tests::refusal_of(&body).contains(why),
-            "{fields:?}: {body}"
-        );
+        assert!(refusal_of(&body).contains(why), "{fields:?}: {body}");
     }
     let kept = s.setup(&setup).await.unwrap().unwrap();
     assert_eq!((kept.context_length, kept.version), (None, 2));
@@ -270,7 +298,10 @@ async fn a_context_length_above_the_headers_maximum_is_refused_and_one_at_it_kep
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    assert_eq!(location.as_deref(), Some(uri.as_str()));
+    assert_eq!(
+        location.as_deref(),
+        Some(format!("/workbench/make/{setup}").as_str())
+    );
     let kept = s.setup(&setup).await.unwrap().unwrap();
     assert_eq!(
         (
@@ -281,12 +312,11 @@ async fn a_context_length_above_the_headers_maximum_is_refused_and_one_at_it_kep
         (Some(131_072), Some("continuous"), 3)
     );
     assert_eq!(audited(s, "setup placement").await, (1, 1, 0, 0));
-    let shown = read(&rig.app, &uri, &ada).await;
+    let shown = step_page(&rig.app, &setup, "place", &ada).await;
     assert!(
-        shown.contains(r#"inputmode="numeric" value="131072""#),
+        shown.contains(&format!(r#"{CONTEXT_FIELD} value="131072" required "#)),
         "{shown}"
     );
-    assert!(walk(&shown).is_empty(), "{:?}", walk(&shown));
 }
 
 /// **A context length below the box's max-tokens-per-turn is refused, and
@@ -295,10 +325,11 @@ async fn a_context_length_above_the_headers_maximum_is_refused_and_one_at_it_kep
 /// exceed its whole context. The field's floor is the bound, 4096. One
 /// below it is refused, saving nothing and recording nothing, and one at it
 /// is kept. Where the decoder's maximum is below the bound, no length fits:
-/// the page draws no field and says why, and every post is refused. A
-/// length below the bound that reached the setup by another way is read as
-/// no member on the confirm page. The tuple's own carrying of the bound is
-/// in the confirm test.
+/// the field is closed, the step says why with its button held, and every
+/// post is refused. A length below the bound that reached the setup by
+/// another way is read as no member: Confirm refuses it and the Workbench
+/// stays on Place. The tuple's own carrying of the bound is in the confirm
+/// test.
 #[tokio::test]
 async fn a_context_length_below_the_boxs_max_tokens_per_turn_is_refused() {
     assert_eq!(MAX_TOKENS_PER_TURN, 4096, "create-agent.sh's value");
@@ -308,16 +339,11 @@ async fn a_context_length_below_the_boxs_max_tokens_per_turn_is_refused() {
     let s = rig.store();
     let (ada, setup) = setup_of(&rig, "karl").await;
     decoder_picked(&rig, &ada, &setup, "1").await;
-    let uri = format!("/setup/{setup}/placement");
-    let picked = read(&rig.app, &uri, &ada).await;
+    let picked = step_page(&rig.app, &setup, "place", &ada).await;
     assert!(
-        picked.contains(
-            "A whole number from 4096, the box's max-tokens-per-turn, to the decoder's maximum of \
-             131072"
-        ),
+        picked.contains("How much the agent can hold at once: 4096 to 131072, this model's most."),
         "{picked}"
     );
-    assert!(picked.contains("the box's max-tokens-per-turn"), "{picked}");
     let at = |n: &'static str| {
         vec![
             ("version", "2"),
@@ -328,8 +354,7 @@ async fn a_context_length_below_the_boxs_max_tokens_per_turn_is_refused() {
     let (status, body, _) = post(&rig, &ada, &setup, "placement", &at("4095")).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
-        crate::setup_refusal_tests::refusal_of(&body)
-            .contains("the context length is 4096 at least"),
+        refusal_of(&body).contains("the context length is 4096 at least"),
         "{body}"
     );
     let kept = s.setup(&setup).await.unwrap().unwrap();
@@ -342,17 +367,21 @@ async fn a_context_length_below_the_boxs_max_tokens_per_turn_is_refused() {
         Some(4096)
     );
 
-    // A length below the bound kept by another way than the page is no
-    // member on the confirm page.
+    // A length below the bound kept by another way than the step is no
+    // member: Confirm refuses it.
     sqlx::query("UPDATE agent_setup SET context_length = 2048 WHERE setup_id = $1")
         .bind(&setup)
         .execute(&s.pool)
         .await
         .unwrap();
-    let confirm = read(&rig.app, &format!("/setup/{setup}/confirm"), &ada).await;
+    let held = step_page(&rig.app, &setup, "build", &ada).await;
+    assert_eq!(open_step(&held), "Place", "{held}");
+    let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", "3")]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
-        confirm.contains("the context length 2048 is below the box's max-tokens-per-turn of 4096"),
-        "{confirm}"
+        body.replace("&#39;", "'")
+            .contains("the context length 2048 is below the box's max-tokens-per-turn of 4096"),
+        "{body}"
     );
 
     // A decoder whose maximum is below the bound: no length fits.
@@ -369,13 +398,16 @@ async fn a_context_length_below_the_boxs_max_tokens_per_turn_is_refused() {
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    let none_fits = read(&rig.app, &format!("/setup/{short}/placement"), &ada).await;
+    let none_fits = step_page(&rig.app, &short, "place", &ada).await;
     assert!(
-        !none_fits.contains(r#"name="context_length""#),
+        none_fits.contains(&format!("{CONTEXT_FIELD} disabled ")),
         "{none_fits}"
     );
     assert!(none_fits.contains("no context length fits"), "{none_fits}");
-    assert!(walk(&none_fits).is_empty(), "{:?}", walk(&none_fits));
+    assert!(
+        none_fits.contains(r#"aria-describedby="bench-why">Use this placement</button>"#),
+        "{none_fits}"
+    );
     for fields in [
         vec![("version", "2"), ("turn_context", "continuous")],
         vec![
@@ -387,62 +419,61 @@ async fn a_context_length_below_the_boxs_max_tokens_per_turn_is_refused() {
         let (status, body, _) = post(&rig, &ada, &short, "placement", &fields).await;
         assert_eq!(status, StatusCode::CONFLICT, "{fields:?}: {body}");
         assert!(
-            body.contains("no context length fits"),
+            refusal_of(&body).contains("no context length fits"),
             "{fields:?}: {body}"
         );
     }
     assert_eq!(audited(s, "setup placement").await, (1, 1, 0, 0));
 }
 
-/// **The turn context is required and never defaulted** (Spec 6.2).
-/// Neither word is drawn checked on the first draw. A post without one,
-/// with another word, with two, or with a field the page does not take is
-/// refused, saving nothing and recording nothing. Either word is kept and
-/// drawn checked, and a stale version answers 409.
+/// **The turn context is required in a post and never defaulted by it**
+/// (Spec 6.2). A post without one, with another word, with two, or with a
+/// field the step does not take is refused, saving nothing and recording
+/// nothing. Where none is kept the Workbench's Place stands at continuous
+/// (Spec 6.6), each word with what it means. Either word is kept and drawn
+/// checked, and a stale version answers 409.
 #[tokio::test]
 async fn the_turn_context_is_required_and_never_defaulted() {
-    let Some((rig, _fake, _, _cache)) = rig_boxed(false, Arc::new(Kept)).await else {
+    let Some((rig, _fake, _, _cache)) = rig_boxed(true, Arc::new(Kept)).await else {
         return;
     };
     let s = rig.store();
     let (ada, setup) = setup_of(&rig, "karl").await;
-    let uri = format!("/setup/{setup}/placement");
-    let first = read(&rig.app, &uri, &ada).await;
+    decoder_picked(&rig, &ada, &setup, "1").await;
     // **Each turn context says what it means, in plain words** (the
     // Planner's brief of 2026-11-28, part 4).
-    for (word, meaning) in [
-        (
-            "continuous",
-            "the conversation carries over from turn to turn",
-        ),
-        (
-            "independent",
-            "each turn starts fresh from the starting prompt",
-        ),
+    let radio = |word: &str, name: &str, meaning: &str, checked: &str| {
+        format!(
+            r#"<input type="radio" name="turn_context" value="{word}" required{checked}> <span><b>{name}</b><small>{meaning}</small></span></label>"#
+        )
+    };
+    let carries = "the conversation carries over from turn to turn";
+    let fresh = "each turn starts fresh from the starting prompt";
+    let first = step_page(&rig.app, &setup, "place", &ada).await;
+    for drawn in [
+        radio("continuous", "Continuous", carries, " checked"),
+        radio("independent", "Independent", fresh, ""),
     ] {
-        assert!(
-            first.contains(&format!(
-                r#"<input type="radio" name="turn_context" value="{word}" required> {word}: {meaning}</label>"#
-            )),
-            "{word}: {first}"
-        );
+        assert!(first.contains(&drawn), "{drawn}: {first}");
     }
+    let length = ("context_length", "4096");
     for (fields, why) in [
         (
-            vec![("version", "1")],
+            vec![("version", "2"), length],
             "the turn context is continuous or independent",
         ),
         (
-            vec![("version", "1"), ("turn_context", "")],
+            vec![("version", "2"), length, ("turn_context", "")],
             "the turn context is continuous or independent",
         ),
         (
-            vec![("version", "1"), ("turn_context", "both")],
+            vec![("version", "2"), length, ("turn_context", "both")],
             "the turn context is continuous or independent",
         ),
         (
             vec![
-                ("version", "1"),
+                ("version", "2"),
+                length,
                 ("turn_context", "continuous"),
                 ("turn_context", "independent"),
             ],
@@ -450,7 +481,8 @@ async fn the_turn_context_is_required_and_never_defaulted() {
         ),
         (
             vec![
-                ("version", "1"),
+                ("version", "2"),
+                length,
                 ("turn_context", "continuous"),
                 ("cpu", "on"),
             ],
@@ -459,10 +491,10 @@ async fn the_turn_context_is_required_and_never_defaulted() {
     ] {
         let (status, body, _) = post(&rig, &ada, &setup, "placement", &fields).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{fields:?}: {body}");
-        assert!(body.contains(why), "{fields:?}: {body}");
+        assert!(refusal_of(&body).contains(why), "{fields:?}: {body}");
     }
     let kept = s.setup(&setup).await.unwrap().unwrap();
-    assert_eq!((kept.turn_context, kept.version), (None, 1));
+    assert_eq!((kept.turn_context, kept.version), (None, 2));
     assert_eq!(audited(s, "setup placement").await, (0, 0, 0, 0));
 
     let (status, body, _) = post(
@@ -470,72 +502,68 @@ async fn the_turn_context_is_required_and_never_defaulted() {
         &ada,
         &setup,
         "placement",
-        &[("version", "1"), ("turn_context", "independent")],
+        &[("version", "2"), length, ("turn_context", "independent")],
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    let shown = read(&rig.app, &uri, &ada).await;
-    assert!(
-        shown.contains(r#"name="turn_context" value="independent" required checked>"#),
-        "{shown}"
-    );
-    assert!(
-        shown.contains(r#"name="turn_context" value="continuous" required>"#),
-        "{shown}"
-    );
-    assert!(walk(&shown).is_empty(), "{:?}", walk(&shown));
+    let shown = step_page(&rig.app, &setup, "place", &ada).await;
+    for drawn in [
+        radio("independent", "Independent", fresh, " checked"),
+        radio("continuous", "Continuous", carries, ""),
+    ] {
+        assert!(shown.contains(&drawn), "{drawn}: {shown}");
+    }
     let (status, body, _) = post(
         &rig,
         &ada,
         &setup,
         "placement",
-        &[("version", "1"), ("turn_context", "continuous")],
+        &[("version", "2"), length, ("turn_context", "continuous")],
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert!(body.contains("reload it"), "{body}");
+    assert!(refusal_of(&body).contains("reload it"), "{body}");
     let kept = s.setup(&setup).await.unwrap().unwrap();
     assert_eq!(
         (kept.turn_context.as_deref(), kept.version),
-        (Some("independent"), 2)
+        (Some("independent"), 3)
     );
     assert_eq!(audited(s, "setup placement").await, (2, 1, 1, 0));
 }
 
-/// **The devices and the fit are held until the survey reports** (Spec
-/// 6.2): with no survey's report, the devices pane offers no card and says
-/// what it waits on, the fit is drawn planned and held, and a device posted
-/// is refused, saving nothing.
+/// **The devices are held until the survey reports** (Spec 6.2): with no
+/// survey's report, the Place step offers no card, says what it waits on and
+/// holds its button, and a device posted is refused, saving nothing.
 #[tokio::test]
-async fn the_devices_and_the_fit_are_held_until_the_survey_reports() {
-    let Some((rig, _fake, _, _cache)) = rig_boxed(false, Arc::new(Kept)).await else {
+async fn the_devices_are_held_until_the_survey_reports() {
+    let Some((rig, _fake, _, _cache)) = rig_boxed(true, Arc::new(Kept)).await else {
         return;
     };
     let s = rig.store();
     let (ada, setup) = setup_of(&rig, "karl").await;
-    let shown = read(&rig.app, &format!("/setup/{setup}/placement"), &ada).await;
+    decoder_picked(&rig, &ada, &setup, "1").await;
+    let shown = step_page(&rig.app, &setup, "place", &ada).await;
     assert!(
-        shown.contains("Waits on the survey's report, which brings the cards."),
+        shown.contains("The appliance has not reported its cards yet."),
         "{shown}"
     );
     assert!(!shown.contains(r#"name="device""#), "{shown}");
-    // The fit is not offered in this version: it stands in the page's
-    // one note, never as a pane (the operator's design of 2026-11-29).
-    let note = crate::setup_tests::between(&shown, r#"<aside class="not-in-version""#, "</aside>")
-        .unwrap_or_else(|| panic!("the note: {shown}"));
     assert!(
-        note.contains("<li>The fit: ") && note.contains("It waits on the room plan's answer"),
-        "{note}"
+        shown.contains("The step waits on the appliance's report, which names its cards."),
+        "{shown}"
     );
-    assert!(!shown.contains("<h2>The fit</h2>"), "{shown}");
-    assert!(walk(&shown).is_empty(), "{:?}", walk(&shown));
+    assert!(
+        shown.contains(r#"aria-describedby="bench-why">Use this placement</button>"#),
+        "{shown}"
+    );
     let (status, body, _) = post(
         &rig,
         &ada,
         &setup,
         "placement",
         &[
-            ("version", "1"),
+            ("version", "2"),
+            ("context_length", "4096"),
             ("turn_context", "continuous"),
             ("device", "0"),
         ],
@@ -543,12 +571,11 @@ async fn the_devices_and_the_fit_are_held_until_the_survey_reports() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
-        crate::setup_refusal_tests::refusal_of(&body)
-            .contains("the devices wait on the survey's report"),
+        refusal_of(&body).contains("the devices wait on the survey's report"),
         "{body}"
     );
     let kept = s.setup(&setup).await.unwrap().unwrap();
-    assert_eq!((kept.devices, kept.version), (None, 1));
+    assert_eq!((kept.devices, kept.version), (None, 2));
     assert_eq!(audited(s, "setup placement").await, (0, 0, 0, 0));
 }
 
@@ -562,59 +589,62 @@ async fn the_devices_and_the_fit_are_held_until_the_survey_reports() {
 async fn the_devices_are_a_non_empty_set_of_the_surveys_cards_by_ordinal() {
     let reported = Arc::new(Reported::default());
     *reported.pairing.lock().unwrap() = Some(pairing_report());
-    let Some((rig, _fake, _, _cache)) = rig_boxed(false, reported.clone()).await else {
+    let Some((rig, _fake, _, _cache)) = rig_boxed(true, reported.clone()).await else {
         return;
     };
     let s = rig.store();
     let (ada, setup) = setup_of(&rig, "karl").await;
-    let uri = format!("/setup/{setup}/placement");
-    let offered = read(&rig.app, &uri, &ada).await;
+    decoder_picked(&rig, &ada, &setup, "1").await;
+    let offered = step_page(&rig.app, &setup, "place", &ada).await;
     for (ordinal, identity) in [(0, "card-a"), (1, "card-b")] {
         assert!(
             offered.contains(&format!(
-                r#"<label><input type="checkbox" name="device" value="{ordinal}"> Card {ordinal}: {identity}</label>"#
+                r#"<input type="checkbox" name="device" value="{ordinal}"> <span><b>Card {ordinal}</b><small>{identity}</small></span></label>"#
             )),
             "{ordinal}: {offered}"
         );
     }
-    assert!(walk(&offered).is_empty(), "{:?}", walk(&offered));
+    let length = ("context_length", "4096");
     let turn = ("turn_context", "continuous");
     for (fields, want, why) in [
         (
-            vec![("version", "1"), turn],
+            vec![("version", "2"), length, turn],
             StatusCode::CONFLICT,
             "a set of one card at least",
         ),
         (
-            vec![("version", "1"), turn, ("device", "2")],
+            vec![("version", "2"), length, turn, ("device", "2")],
             StatusCode::CONFLICT,
             "card 2 is not among the survey's cards",
         ),
         (
-            vec![("version", "1"), turn, ("device", "1"), ("device", "1")],
+            vec![
+                ("version", "2"),
+                length,
+                turn,
+                ("device", "1"),
+                ("device", "1"),
+            ],
             StatusCode::BAD_REQUEST,
             "names card 1 once",
         ),
         (
-            vec![("version", "1"), turn, ("device", "cpu")],
+            vec![("version", "2"), length, turn, ("device", "cpu")],
             StatusCode::BAD_REQUEST,
             "a card's ordinal",
         ),
         (
-            vec![("version", "1"), turn, ("device", "-1")],
+            vec![("version", "2"), length, turn, ("device", "-1")],
             StatusCode::BAD_REQUEST,
             "a card's ordinal",
         ),
     ] {
         let (status, body, _) = post(&rig, &ada, &setup, "placement", &fields).await;
         assert_eq!(status, want, "{fields:?}: {body}");
-        assert!(
-            crate::setup_refusal_tests::refusal_of(&body).contains(why),
-            "{fields:?}: {body}"
-        );
+        assert!(refusal_of(&body).contains(why), "{fields:?}: {body}");
     }
     let kept = s.setup(&setup).await.unwrap().unwrap();
-    assert_eq!((kept.devices, kept.version), (None, 1));
+    assert_eq!((kept.devices, kept.version), (None, 2));
     assert_eq!(audited(s, "setup placement").await, (0, 0, 0, 0));
 
     let (status, body, _) = post(
@@ -622,20 +652,25 @@ async fn the_devices_are_a_non_empty_set_of_the_surveys_cards_by_ordinal() {
         &ada,
         &setup,
         "placement",
-        &[("version", "1"), turn, ("device", "1"), ("device", "0")],
+        &[
+            ("version", "2"),
+            length,
+            turn,
+            ("device", "1"),
+            ("device", "0"),
+        ],
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     let kept = s.setup(&setup).await.unwrap().unwrap();
     assert_eq!(kept.devices, Some(vec![0, 1]), "ascending, the shard order");
-    let shown = read(&rig.app, &uri, &ada).await;
+    let shown = step_page(&rig.app, &setup, "place", &ada).await;
     for ordinal in [0, 1] {
         assert!(
             shown.contains(&format!(r#"name="device" value="{ordinal}" checked>"#)),
             "{ordinal}: {shown}"
         );
     }
-    assert!(walk(&shown).is_empty(), "{:?}", walk(&shown));
 }
 
 /// The base's identity of the split model, once its hash and its file
@@ -660,15 +695,15 @@ pub(crate) async fn identity_kept(s: &crate::store::Store) -> String {
 
 /// **Confirm stands only where every member is read, and writes one
 /// tuple, its members their sources'** (Spec 6.2). With nothing read the
-/// page holds Confirm and offers no way forward. With every member read
-/// but the box's, its report's drives not mounted, Confirm still holds,
-/// naming them, and a post is refused writing nothing, and no laying
+/// Workbench does not reach Build. With every member read but the box's,
+/// its report's drives not mounted, Build holds its button, naming them,
+/// and a post to Confirm is refused writing nothing, and no laying
 /// member stands. A report of disks laid before pairing stands, the box's
 /// members read from it; a row kept under version 1's stage `drives` is
 /// read by nothing. Once the box reports,
 /// Confirm stands, and its post writes one tuple whose members are the
 /// pulls' records, the base's identity row, the placement and the box's
-/// report, and the laying members are the tuple's own. The tuple is drawn
+/// report, and the laying members are the tuple's own. The tuple is read
 /// from its row after, whatever the box reports. A second Confirm and any
 /// write to the confirmed setup are refused, and the schema refuses an
 /// update, a delete, a truncation and a second tuple. The model rows may be
@@ -684,14 +719,25 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
     let _identities =
         BaseIdentities::start(s.clone(), rig.puller.cache().clone(), rig.puller.verified());
     let (ada, setup) = setup_of(&rig, "karl").await;
-    let confirm = format!("/setup/{setup}/confirm");
-    let action = format!(r#"<form method="post" action="{confirm}" "#);
+    const BUILD: &str = r#"class="primary">Build it</button>"#;
+    const HELD: &str = r#"aria-describedby="bench-why">Build it</button>"#;
 
-    let held = read(&rig.app, &confirm, &ada).await;
-    assert!(walk(&held).is_empty(), "{:?}", walk(&held));
-    assert!(!held.contains(&action), "{held}");
-    assert!(!held.contains("Next:"), "{held}");
-    assert!(held.contains("no decoder is picked"), "{held}");
+    let early = step_page(&rig.app, &setup, "build", &ada).await;
+    assert_eq!(open_step(&early), "Model", "{early}");
+    assert!(!early.contains("Build it</button>"), "{early}");
+    let row = s.setup(&setup).await.unwrap().unwrap();
+    let unread = s
+        .members(&row, reported.as_ref())
+        .await
+        .unwrap()
+        .tuple()
+        .unwrap_err();
+    assert!(
+        unread
+            .iter()
+            .any(|why| why.contains("no decoder is picked")),
+        "{unread:?}"
+    );
 
     decoder_picked(&rig, &ada, &setup, "1").await;
     let decoder_pull = pull_of(s, &setup, "decoder").await;
@@ -735,16 +781,14 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
     tx.rollback().await.unwrap();
     assert_eq!(count(s, "agent_setup_model").await, models);
 
-    let waiting = read(&rig.app, &confirm, &ada).await;
-    assert!(walk(&waiting).is_empty(), "{:?}", walk(&waiting));
-    assert!(!waiting.contains(&action), "{waiting}");
-    assert!(waiting.contains("Waits on the box's members"), "{waiting}");
+    let waiting = step_page(&rig.app, &setup, "build", &ada).await;
+    assert_eq!(open_step(&waiting), "Build", "{waiting}");
+    assert!(waiting.contains(HELD), "{waiting}");
+    assert!(!waiting.contains(BUILD), "{waiting}");
+    assert!(waiting.contains("is not mounted"), "{waiting}");
     let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", "4")]).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert!(
-        crate::setup_refusal_tests::refusal_of(&body).contains("is not mounted"),
-        "{body}"
-    );
+    assert!(body.contains("is not mounted"), "{body}");
     assert_eq!(count(s, "deployment_tuple").await, 0);
     let open = s.setup(&setup).await.unwrap().unwrap();
     assert_eq!((open.state.as_str(), open.version), ("open", 4));
@@ -753,24 +797,15 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
 
     // The report stands, the disks laid before pairing.
     *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
-    let ready = read(&rig.app, &confirm, &ada).await;
-    assert!(walk(&ready).is_empty(), "{:?}", walk(&ready));
-    assert!(ready.contains(&action), "{ready}");
-    assert!(ready.contains("the pairing stage's, taken"), "{ready}");
-    assert!(ready.contains("Read from the box's report."), "{ready}");
+    let ready = step_page(&rig.app, &setup, "build", &ada).await;
+    assert!(ready.contains(BUILD), "{ready}");
+    assert!(!ready.contains(HELD), "{ready}");
     // A row kept under version 1's stage `drives` is read by nothing: its
     // CPU is not the report's.
     *reported.drives.lock().unwrap() = Some(VERSION_1.to_owned());
-    let kept_drives = read(&rig.app, &confirm, &ada).await;
-    assert!(kept_drives.contains("cpu-1"), "{kept_drives}");
-    assert!(!kept_drives.contains("AMD EPYC"), "{kept_drives}");
-    // The survey's `image` members are the appliance's version.
-    assert!(
-        ready.contains("<tr><th>The appliance&#39;s version</th>")
-            || ready.contains("<tr><th>The appliance's version</th>"),
-        "{ready}"
-    );
-    assert!(!ready.contains("Image version"), "{ready}");
+    let row = s.setup(&setup).await.unwrap().unwrap();
+    let members = s.members(&row, reported.as_ref()).await.unwrap();
+    assert_eq!(members.box_members.unwrap().cpu.model_name, "cpu-1");
     // **A second run's report, with one card, replaces the row** (the
     // operator's ruling of 2026-11-25): Placement offers its one card and
     // names the kept card 1 it lacks, the drives row's two cards masking
@@ -781,11 +816,7 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
         v["cards"] = serde_json::json!([v["cards"][0].clone()]);
         v.to_string()
     });
-    let placement = read(&rig.app, &format!("/setup/{setup}/placement"), &ada).await;
-    assert!(
-        placement.contains(r#"<span class="source">the report</span>"#),
-        "{placement}"
-    );
+    let placement = step_page(&rig.app, &setup, "place", &ada).await;
     assert!(
         placement.contains(r#"name="device" value="0""#),
         "{placement}"
@@ -795,27 +826,19 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
         "{placement}"
     );
     assert!(
-        placement.contains("Card 1 is kept, and the report lacks it"),
+        placement.contains("Card 1 was kept, and the appliance no longer reports it."),
         "{placement}"
     );
     let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", "4")]).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
-        crate::setup_refusal_tests::refusal_of(&body)
+        body.replace("&#39;", "'")
             .contains("card 1 is not among the survey's cards"),
         "{body}"
     );
     assert_eq!(count(s, "deployment_tuple").await, 0);
     *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
     *reported.drives.lock().unwrap() = None;
-    // The machine's kind is changed from here, one step to the Pair page.
-    assert!(
-        ready.contains(&format!(
-            r#"<p><a href="/pair/{setup}">Change it on the Pair page</a>, where the box was paired.</p>"#
-        )),
-        "{ready}"
-    );
-    assert!(!ready.contains("Next:"), "{ready}");
     assert_eq!(
         s.laying(&setup).await.unwrap(),
         None,
@@ -834,8 +857,8 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     assert_eq!(
         location.as_deref(),
-        Some(format!("/setup/{setup}/confirm").as_str()),
-        "Confirm answers at once and its pane follows the transfer"
+        Some(format!("/workbench/make/{setup}?step=build").as_str()),
+        "Confirm answers at once and Build follows the transfer"
     );
     crate::confirm_transfer_tests::tuple_written(s, &setup).await;
     assert_eq!(audited(s, "setup confirm").await, (1, 1, 0, 0));
@@ -876,7 +899,7 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(
-        crate::setup_refusal_tests::refusal_of(&body),
+        refusal_of(&body),
         crate::store::admin::Refusal::SetupConfirmed.to_string()
     );
     assert_eq!(audited(s, "setup pairing").await, before, "no record");
@@ -978,37 +1001,31 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
         }
     );
 
-    // Drawn from the tuple's row after Confirm, whatever the box reports.
+    // Read from the tuple's row after Confirm, whatever the box reports,
+    // and the confirmed steps draw facts, with nothing to change.
     *reported.pairing.lock().unwrap() = None;
-    let shown = read(&rig.app, &confirm, &ada).await;
-    assert!(
-        !shown.contains("Change it on the Pair page"),
-        "a confirmed setup never changes: {shown}"
+    assert_eq!(
+        s.deployment_tuple(&setup).await.unwrap().as_ref(),
+        Some(&confirmed)
     );
-    assert!(walk(&shown).is_empty(), "{:?}", walk(&shown));
-    assert!(shown.contains(&confirmed.tuple_id), "{shown}");
-    assert!(shown.contains("card-b, 0000:07:00.0"), "{shown}");
-    assert!(!shown.contains(&action), "{shown}");
-    // Confirm leads on to Agent, the agent page with its database open once
-    // Confirm stands and the box is paired (Spec 6.2, 6.3).
-    let next = match rig.store().setup(&setup).await.unwrap().unwrap().paired {
-        Some((agent, _)) => format!("/agents/{agent}/loop?database=open"),
-        None => format!("/setup/{setup}/agent"),
-    };
+    assert_eq!(s.laying(&setup).await.unwrap().as_ref(), Some(&laying));
+    let shown = step_page(&rig.app, &setup, "place", &ada).await;
     assert!(
-        shown.contains(&format!(
-            r#"<a class="btn primary" href="{next}">Next: Agent</a>"#
-        )),
+        shown.contains("<dt>Context length</dt><dd>4096 tokens</dd>"),
         "{shown}"
     );
+    assert!(
+        shown.contains("<dt>Turn context</dt><dd>independent</dd>"),
+        "{shown}"
+    );
+    assert!(!shown.contains(r#"name="context_length""#), "{shown}");
+    let built = step_page(&rig.app, &setup, "build", &ada).await;
+    assert!(!built.contains("Build it</button>"), "{built}");
 
     // A second Confirm, and any write to the confirmed setup, is refused.
     let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", "5")]).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert!(
-        crate::setup_refusal_tests::refusal_of(&body).contains("the setup is confirmed"),
-        "{body}"
-    );
+    assert!(body.contains("the setup is confirmed"), "{body}");
     let (status, body, _) = post(
         &rig,
         &ada,
@@ -1019,7 +1036,7 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
-        crate::setup_refusal_tests::refusal_of(&body).contains("the setup is confirmed"),
+        refusal_of(&body).contains("the setup is confirmed"),
         "{body}"
     );
     assert_eq!(audited(s, "setup confirm").await, (1, 1, 0, 0));
@@ -1101,7 +1118,7 @@ async fn confirm_stands_only_where_every_member_is_read_and_writes_one_tuple() {
     assert_eq!(count(s, "agent_setup_model").await, models);
 }
 
-/// **A setup confirmed through its pages** under the rig's fake Hugging
+/// **A setup confirmed through its writes** under the rig's fake Hugging
 /// Face: the split model picked as the decoder and, where `adapter`, the
 /// fake's adapter at the scale 0.5, each pull run to verified, the
 /// placement kept, the base's identity kept and the report with its drives
@@ -1199,8 +1216,8 @@ pub(crate) async fn to_confirm(
 }
 
 /// **A scale stored before the form refused it holds Confirm** (Spec 6.2):
-/// a pick at -2, as the older form took one, still loads on its pages, its
-/// Confirm names the scale's own member with why, a post of it is refused
+/// a pick at -2, as the older form took one, still loads on its pages, the
+/// Build step names the scale's own member with why, a post of it is refused
 /// 409 and writes no tuple, and a new pick at a scale the appliance takes
 /// replaces it.
 ///
@@ -1227,8 +1244,12 @@ async fn a_stored_scale_the_appliance_refuses_holds_confirm() {
         .unwrap();
 
     let why = "an adapter's scale is from 0 to 3.4028234663852886e38, the range the appliance takes, and -2.0 is outside it";
-    let shown = page(&rig.app, &format!("/setup/{setup}/confirm"), &ada).await;
-    assert!(shown.replace("&#39;", "'").contains(why), "{shown}");
+    let shown = step_page(&rig.app, &setup, "build", &ada).await;
+    assert!(shown.contains(why), "{shown}");
+    assert!(
+        shown.contains(r#"aria-describedby="bench-why">Build it</button>"#),
+        "{shown}"
+    );
     let (status, body, _) = post(
         &rig,
         &ada,
@@ -1259,8 +1280,12 @@ async fn a_stored_scale_the_appliance_refuses_holds_confirm() {
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    let shown = page(&rig.app, &format!("/setup/{setup}/confirm"), &ada).await;
-    assert!(!shown.replace("&#39;", "'").contains(why), "{shown}");
+    let shown = step_page(&rig.app, &setup, "build", &ada).await;
+    assert!(!shown.contains(why), "{shown}");
+    assert!(
+        shown.contains(r#"class="primary">Build it</button>"#),
+        "{shown}"
+    );
 }
 
 /// **Confirm's post writes the tuple from the report alone**: the disks
@@ -1374,12 +1399,11 @@ async fn a_tuples_adapter_members_are_whole_or_absent() {
 }
 
 /// **A setup with no adapter's pick confirms a tuple with none** (Spec
-/// 6.2, 8.3): with the decoder alone picked, the confirm page reads "none
-/// picked: the agent loads its base alone" in the adapter's place and draws
-/// no scale row, and Confirm stands. After it the page draws the same from
-/// the tuple's row, the tuple holds no adapter and holds the base's
-/// identity, the laying carries no adapter, and `setup describe`'s answer
-/// names the decoder alone among its models and no `adapter` in its laying.
+/// 6.2, 8.3): with the decoder alone picked, the agent so far reads its
+/// adapter as none and Build's button stands, and Confirm stands. After it
+/// the tuple holds no adapter and holds the base's identity, the laying
+/// carries no adapter, and `setup describe`'s answer names the decoder alone
+/// among its models and no `adapter` in its laying.
 ///
 /// Perturbations: read a setup with no adapter row as one whose adapter is
 /// unread, and Confirm holds on "no adapter is picked". Answer the laying's
@@ -1438,14 +1462,13 @@ async fn a_setup_with_no_adapter_confirms_a_tuple_and_a_laying_with_none() {
     let blake3 = identity_kept(s).await;
     *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
 
-    let confirm = format!("/setup/{setup}/confirm");
-    let action = format!(r#"<form method="post" action="{confirm}" "#);
-    let none = "none picked: the agent loads its base alone";
-    let ready = read(&rig.app, &confirm, &ada).await;
-    assert!(walk(&ready).is_empty(), "{:?}", walk(&ready));
-    assert!(ready.contains(&action), "{ready}");
+    let none = "<dt>Adapter</dt><dd>none</dd>";
+    let ready = step_page(&rig.app, &setup, "build", &ada).await;
+    assert!(
+        ready.contains(r#"class="primary">Build it</button>"#),
+        "{ready}"
+    );
     assert!(ready.contains(none), "{ready}");
-    assert!(!ready.contains("The adapter's scale"), "{ready}");
     assert!(!ready.contains("no adapter is picked"), "{ready}");
     let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", "3")]).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
@@ -1484,11 +1507,8 @@ async fn a_setup_with_no_adapter_confirms_a_tuple_and_a_laying_with_none() {
     );
 
     *reported.pairing.lock().unwrap() = None;
-    let shown = read(&rig.app, &confirm, &ada).await;
-    assert!(walk(&shown).is_empty(), "{:?}", walk(&shown));
-    assert!(shown.contains(&confirmed.tuple_id), "{shown}");
+    let shown = step_page(&rig.app, &setup, "build", &ada).await;
     assert!(shown.contains(none), "{shown}");
-    assert!(!shown.contains("The adapter's scale"), "{shown}");
 
     let described = s
         .described(&karl, &admin_fingerprint)
@@ -1517,17 +1537,12 @@ async fn a_setup_with_no_adapter_confirms_a_tuple_and_a_laying_with_none() {
     assert_eq!(split.len(), 2);
     assert_eq!(laid["sha256"], serde_json::json!(split), "{answer}");
     assert_eq!(laid["file_type"], serde_json::json!("bf16"), "{answer}");
-    let page = read(&rig.app, &confirm, &ada).await;
-    assert!(page.contains("The base's file type"), "{page}");
-    assert!(page.contains("32 (BF16)"), "{page}");
-
     // **A tuple confirmed before the precision was declared** (Spec 6.2,
     // CLAUDE.md rule B; the operator's ruling of 2026-12-10, Q4): a row
     // holding no file type, laid on this test's own database by setting
     // the tuple's guards aside for the one write, as migration 0065 leaves
     // every older row. It loads; its laying carries the digests and no
-    // file type; its page says it was confirmed before the precision was
-    // declared, and holds nothing unread.
+    // file type; its Build step holds nothing unread.
     for sql in [
         "ALTER TABLE deployment_tuple DISABLE TRIGGER deployment_tuple_refuses_an_update_and_a_delete",
         "UPDATE deployment_tuple SET decoder_file_type = NULL",
@@ -1556,25 +1571,17 @@ async fn a_setup_with_no_adapter_confirms_a_tuple_and_a_laying_with_none() {
         "{answer}"
     );
     assert_eq!(answer["laying"]["sha256"], serde_json::json!(split));
-    let page = read(&rig.app, &confirm, &ada).await;
-    assert!(
-        page.contains("confirmed before the precision was declared, so the agent's declaration names no file type"),
-        "{page}"
-    );
-    assert!(!page.contains("Blocked"), "{page}");
-    assert!(!page.contains("Not read"), "{page}");
+    let page = step_page(&rig.app, &setup, "build", &ada).await;
+    assert_eq!(open_step(&page), "Build", "{page}");
+    assert!(!page.contains("Still to come"), "{page}");
 }
 
 /// **A base outside the closed list is refused at Confirm** (Spec 6.2;
 /// the operator's ruling of 2026-12-10, Q3): a decoder whose header names
 /// Q4_K_M (file type 15) is picked and verified, its type read from the
-/// verified pull's own header and kept; the models page names it and says
-/// Confirm refuses it; the confirm page holds, naming the type and the
-/// list; a post to Confirm is refused 409, writing no tuple.
-///
-/// Perturbation (measured 2026-12-10): admit every file type at the
-/// member, and the confirm page draws the Q4_K_M base read, with no
-/// refusal.
+/// verified pull's own header and kept; the pulls fragment names it and says
+/// the build refuses it; the Build step holds its button, naming the type and
+/// the list; a post to Confirm is refused 409, writing no tuple.
 #[tokio::test]
 async fn a_base_outside_the_closed_list_is_refused_at_confirm() {
     let reported = Arc::new(Reported::default());
@@ -1625,9 +1632,12 @@ async fn a_base_outside_the_closed_list_is_refused_at_confirm() {
         Some(crate::store::base_identity::KeptFileType::Read(15))
     );
     let refusal = "Q4_K_M (file type 15), which the serving decode binding does not admit: it admits bf16, f16 and q8_0";
-    let confirm = format!("/setup/{setup}/confirm");
-    let page = read(&rig.app, &confirm, &ada).await;
+    let page = step_page(&rig.app, &setup, "build", &ada).await;
     assert!(page.contains(refusal), "{page}");
+    assert!(
+        page.contains(r#"aria-describedby="bench-why">Build it</button>"#),
+        "{page}"
+    );
     let (_, _, pulls) = send_as(
         &rig.app,
         "GET",
@@ -1636,7 +1646,7 @@ async fn a_base_outside_the_closed_list_is_refused_at_confirm() {
         &ada,
     )
     .await;
-    assert!(pulls.contains("so Confirm refuses this base"), "{pulls}");
+    assert!(pulls.contains("so the build refuses this base"), "{pulls}");
     let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", "3")]).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.contains("Q4_K_M"), "{body}");
@@ -2062,25 +2072,26 @@ impl BoxReports for Failing {
 }
 
 /// **A store that fails to answer is a fault, never an absent report**
-/// (Spec 6.2): the placement and confirm pages answer 500 rather than draw
-/// the devices or the box's members held, and so does a placement's post.
+/// (Spec 6.2): the Workbench's Place and Build steps answer 500 rather than
+/// draw the devices or the box's members held, and so does a placement's
+/// post.
 #[tokio::test]
 async fn a_store_that_fails_to_answer_is_a_fault_never_an_absent_report() {
     let Some((rig, _fake, _, _cache)) = rig_boxed(false, Arc::new(Failing)).await else {
         return;
     };
     let (ada, setup) = setup_of(&rig, "karl").await;
-    for page in ["placement", "confirm"] {
+    for step in ["place", "build"] {
         let (status, _, body) = send_as(
             &rig.app,
             "GET",
-            &format!("/setup/{setup}/{page}"),
+            &format!("/workbench/make/{setup}?step={step}"),
             None,
             &ada,
         )
         .await;
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{page}: {body}");
-        assert!(!body.contains("wait"), "{page}: {body}");
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{step}: {body}");
+        assert!(!body.contains("wait"), "{step}: {body}");
     }
     let version = rig.store().setup(&setup).await.unwrap().unwrap().version;
     let (status, body, _) = post(
@@ -2101,8 +2112,9 @@ async fn a_store_that_fails_to_answer_is_a_fault_never_an_absent_report() {
 /// outcomes in a task the request cannot cancel** (Spec 2.13, #150): with
 /// the decoder and the adapter picked and verified, each request dropped
 /// while its first record is held, the write still lands, its first record
-/// answered by its `ok` outcome: the placement page then reads the kept
-/// context length, and the confirm page the confirmed setup, with no form.
+/// answered by its `ok` outcome: the Place step then reads the kept context
+/// length, and the Build step the confirmed setup, with nothing left to
+/// build.
 ///
 /// Perturbation: run step four in the request's own future
 /// (`admin::step_four` awaiting it in place), and the first write's
@@ -2138,7 +2150,7 @@ async fn a_placement_and_a_confirm_dropped_at_their_first_records_still_land() {
         "verified"
     );
 
-    let placement = format!("/setup/{setup}/placement");
+    let placement = format!("/workbench/make/{setup}/place");
     dropped_at_the_hold(
         &rig.app,
         &person,
@@ -2155,18 +2167,116 @@ async fn a_placement_and_a_confirm_dropped_at_their_first_records_still_land() {
     .await;
     assert_eq!(outcome_of(s, &person, "setup placement").await, "ok");
     assert_eq!(s.setup(&setup).await.unwrap().unwrap().version, 4);
-    let placed = read(&rig.app, &placement, &ada).await;
+    let placed = step_page(&rig.app, &setup, "place", &ada).await;
     assert!(placed.contains("value=\"4096\""), "{placed}");
     identity_kept(s).await;
 
     *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
-    let confirm = format!("/setup/{setup}/confirm");
-    let action = format!(r#"<form method="post" action="{confirm}" "#);
-    assert!(read(&rig.app, &confirm, &ada).await.contains(&action));
+    let confirm = format!("/test/setup/{setup}/confirm");
+    const BUILD: &str = r#"class="primary">Build it</button>"#;
+    assert!(
+        step_page(&rig.app, &setup, "build", &ada)
+            .await
+            .contains(BUILD)
+    );
     dropped_at_the_hold(&rig.app, &person, &ada, &confirm, form(&[("version", "4")])).await;
     assert_eq!(outcome_of(s, &person, "setup confirm").await, "ok");
+    crate::confirm_transfer_tests::tuple_written(s, &setup).await;
     assert_eq!(count(s, "deployment_tuple").await, 1);
     assert_eq!(s.setup(&setup).await.unwrap().unwrap().state, "confirmed");
-    let confirmed = read(&rig.app, &confirm, &ada).await;
-    assert!(!confirmed.contains(&action), "{confirmed}");
+    let confirmed = step_page(&rig.app, &setup, "build", &ada).await;
+    assert!(!confirmed.contains("Build it</button>"), "{confirmed}");
+}
+
+/// What a write through an old address would change: the setup's row and
+/// placement, whether it holds a transfer, and the audit's records.
+async fn stands(s: &crate::store::Store, setup: &str) -> (String, bool, i64) {
+    let row = s.setup(setup).await.unwrap().unwrap();
+    let placed = format!(
+        "{} {} {:?} {:?} {:?}",
+        row.state, row.version, row.context_length, row.turn_context, row.devices
+    );
+    let transfer = s.transfer_of(setup).await.unwrap().is_some();
+    (placed, transfer, count(s, "audit").await)
+}
+
+/// **The placement's and Confirm's old addresses lead to the Workbench and
+/// write nothing** (Spec 6.6): each `GET` and `POST` answers 303 to its
+/// step, and 200 with `HX-Redirect` to an htmx request, with a session or
+/// without; a setup brought to Confirm then keeps its version and placement,
+/// no transfer is asked or kept, nothing is checked and no record is added. A
+/// wrong-shaped identity answers 400.
+#[tokio::test]
+async fn the_placement_and_confirm_addresses_lead_to_the_workbench_and_write_nothing() {
+    let reported = Arc::new(Reported::default());
+    *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
+    let Some((rig, _fake, _, _cache)) = rig_boxed(true, reported.clone()).await else {
+        return;
+    };
+    let s = rig.store();
+    let _identities =
+        BaseIdentities::start(s.clone(), rig.puller.cache().clone(), rig.puller.verified());
+    let (ada, _) = setup_of(&rig, "bob").await;
+    let (setup, version) = to_confirm(&rig, &reported, &ada, "karl", false, false).await;
+    let before = stands(s, &setup).await;
+    let version = version.to_string();
+    let placement = form(&[
+        ("version", &version),
+        ("context_length", "8192"),
+        ("turn_context", "continuous"),
+        ("device", "1"),
+    ]);
+    let confirm = form(&[("version", &version)]);
+    let old = [
+        ("GET", "placement", None, "place"),
+        ("POST", "placement", Some(placement), "place"),
+        ("GET", "confirm", None, "build"),
+        ("POST", "confirm", Some(confirm), "build"),
+        ("GET", "confirm/check", None, "build"),
+        ("POST", "confirm/check", Some(String::new()), "build"),
+        ("GET", "confirm/transfer", None, "build"),
+    ];
+    for (method, page, body, step) in old {
+        let uri = format!("/setup/{setup}/{page}");
+        let to = format!("/workbench/make/{setup}?step={step}");
+        for session in [ada.as_str(), "no-session"] {
+            let (status, headers, answer) =
+                send_as(&rig.app, method, &uri, body.clone(), session).await;
+            assert_eq!(status, StatusCode::SEE_OTHER, "{method} {uri}: {answer}");
+            assert_eq!(headers[header::LOCATION], to.as_str(), "{method} {uri}");
+        }
+        let request = Request::builder()
+            .method(method)
+            .uri(&uri)
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::COOKIE, format!("__Host-weaver_session={ada}"))
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header("hx-request", "true")
+            .body(Body::from(body.unwrap_or_default()))
+            .unwrap();
+        let answer = rig.app.clone().oneshot(request).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::OK, "{method} {uri}");
+        assert_eq!(
+            answer.headers()["hx-redirect"],
+            to.as_str(),
+            "{method} {uri}"
+        );
+
+        let wrong = format!("/setup/not-a-setup/{page}");
+        let sent = (method == "POST").then(String::new);
+        let (status, _, answer) = send_as(&rig.app, method, &wrong, sent, &ada).await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "{method} {wrong}: {answer}"
+        );
+    }
+    assert_eq!(stands(s, &setup).await, before);
+    assert_eq!(rig.transfers.asked(), 0, "no transfer is asked");
+    assert_eq!(
+        rig.checks.asked.load(Ordering::SeqCst),
+        0,
+        "nothing checked"
+    );
+    assert_eq!(count(s, "deployment_tuple").await, 0);
 }

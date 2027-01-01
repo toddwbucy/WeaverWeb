@@ -8894,12 +8894,12 @@ async fn serve_setup(
         offset,
     } = &asked.ask
     {
+        let (close, closing) = watch::channel(false);
         match inner
             .asked_transfers
-            .admit(agent.agent_id.as_str(), ticket, blob)
+            .admit(agent.agent_id.as_str(), ticket, blob, &close)
         {
             Ok(_setup) => {
-                let (close, closing) = watch::channel(false);
                 let id = inner.next_ticketed.fetch_add(1, Ordering::Relaxed);
                 inner.ticketed.lock().unwrap().insert(
                     id,
@@ -9374,12 +9374,12 @@ async fn serve_pull(
     let ended = if *halting.borrow_and_update() {
         Some("the listener's halt")
     } else if *closing.borrow_and_update() {
-        Some("its credential's close")
+        Some("the close of its credential or its transfer")
     } else {
         tokio::select! {
             _ = &mut writer.0 => None,
             _ = halting.changed() => Some("the listener's halt"),
-            _ = closing.changed() => Some("its credential's close"),
+            _ = closing.changed() => Some("the close of its credential or its transfer"),
         }
     };
     if let Some(by) = ended {

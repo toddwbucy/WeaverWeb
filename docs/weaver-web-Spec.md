@@ -15384,7 +15384,9 @@ stand the run, the turn, the new session, the bytes and the digest (`replay_ask`
 `turn.closed` of its session counts a turn, and its `replay.closed` says how it ended. A line that
 lands late, of a turn that the agent had counted already, counts no turn again (#769): the turns
 are fed in their order, so what was fed is at least the turns to feed less the numbers after the
-line's turn, up to the cut. A certified end counts every turn. A talk that
+line's turn, up to the cut. A certified end counts every turn. With another end the last turn that
+closed is the one at which it ended, and the agent does not count it, so no count here holds it
+either, and none holds a turn that was stopped (#777). A talk that
 plays on has the session of what it goes on from, so a line is told of it by its run alone. A run
 that is fed again has no `load` and no `unload` in its trace, so its end is told by the answer of its
 unload, or by the next `show`, which names no replay. How the last one ended is kept past that.

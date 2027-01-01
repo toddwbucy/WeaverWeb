@@ -285,7 +285,11 @@ async fn a_replay_is_asked_followed_and_the_agent_loaded_again() {
     let ended = until(&o, words).await;
     holds(
         &ended,
-        &["The turns play again done", "Load the agent again"],
+        &[
+            // The turn that came out otherwise closed too, and is not counted.
+            "The turns play again done 0 of 2 turns",
+            "Load the agent again",
+        ],
     );
     assert!(
         !ended.contains("hx-get=\"/workbench/analysis"),

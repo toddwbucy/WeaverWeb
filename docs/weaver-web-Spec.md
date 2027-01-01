@@ -3050,7 +3050,11 @@ it decides are stated here and in section 2.8, and the reasons are there.
   from the admin's re-check to the store's commit; a rotation re-reads its
   row there under the row's lock and refuses one retired since step three
   read it, rather than making it live again, and the credentials are minted
-  only once both re-checks pass. **The store keeps
+  only once both re-checks pass. **A paired agent is not rotated** (the operator's
+  ruling of 2027-01-01): its appliance made its own keys and cannot take the new ones, so
+  a rotation would cut it off. The page says so in the place of the button, and the
+  web's `rotate` and the host's are each refused before any record, and again inside the
+  rotation's transaction. An agent registered by hand is rotated as before. **The store keeps
   fingerprints only, and the two client configs and the two connectors' key
   files are handed over and kept nowhere**: held in the server's memory alone, each under a 32-byte handle
   from the operating system's random source, taken once, within five
@@ -3060,7 +3064,7 @@ it decides are stated here and in section 2.8, and the reasons are there.
   step three atomically and releasing what it does not hold on every path,
   so the bound counts the writes in flight; and a restart drops any not
   taken, after which the admin rotates. **Pairing lays an appliance's files,
-  and a person places those of a rotation on the agent's appliance by hand**
+  and a person places those of a rotation by hand**
   (section 8.1): the Register page says both in one line, and the hand-over
   page of a rotation says the second. The hand-over
   page says each key file holds its connector's private key, in a file of
@@ -16954,10 +16958,10 @@ contract's version 3**, `weaver-admin-operator-contract` section 8.11 at WeaverA
   page, and the Workbench then says that it is not known whether the line that carries the talk is
   open. The text of an error is in the server's log alone. **An adopt that does not answer
   `gate_adopted` leaves the gate `live`** with no config laid as far as the console knows, and the
-  stop says so: from then on the register's verbs alone move the gate.
-  **Open:** the register's `rotate` mints both planes for a host's install, and a
+  stop says so: from then on a revoke or a retirement alone moves the gate.
+  **Open:** a paired agent is not rotated (section 2.13), and a
   revoked gate is never enrolled again by an install, so an appliance whose adopt failed
-  has no console path back to an enrolled gate-con; the operator rules on it.
+  has no console path back to an enrolled gate-con but a new pairing; the operator rules on it.
 - A gate already `live` or `revoked`, an admin-con that stated no `gate`, and an install
   admin refused each ask nothing of gate-con, and the install's answer says which.
 - **One enrollment of an agent at a time** (issue #522; the mechanism is the Planner's word
@@ -18378,6 +18382,7 @@ ran.
 | a certificate is signed only over a request whose own signature verifies, ECDSA P-256 with SHA-256 alone | perturbation in `src/link/request.rs` and `src/enrollment_tests.rs`: a request naming one key's public half and carrying another key's signature is refused, and at the exchange the box hears `request_refused` and nothing is written; a P-384 and an Ed25519 request are refused by kind, and a P-384 one at the exchange too. Take the request's key without its signature's verification, and the request is signed and the box answered. rcgen's parser verifies inside its parse, so the perturbation reads the key from the request's bytes, as a parser that skipped the check would |
 | a pairing naming a live box and name is refused and retires nothing | perturbation in `src/enrollment_tests.rs`: against a live row of the claimed box and the setup's name, the box hears `box_and_name_live`, the live row keeps its live credentials and its version, and no row is added. Write the pairing's row through registration's insert, which retires the live row, and the live row is retired |
 | a pairing signs one certificate, admin-con's, and leaves the gate plane not enrolled | perturbation in `src/enrollment_tests.rs`, `a_pairing_issues_one_certificate_and_leaves_the_gate_not_enrolled`: the answer carries `admin` and no `gate`, the row's gate plane reads `none` with no fingerprint and no authority, and once admin-con is admitted the row reads admin alone and never present. Write a gate fingerprint with the row, and its gate plane reads live; count a gate not enrolled as connected, and the admitted row reads present |
+| a paired agent is not rotated, at the Register page, at its door or at the host's verb, and one registered by hand is | perturbation in `src/agents_tests.rs`, `a_paired_agent_is_offered_no_rotation_and_refused_one`, and `src/link/verbs_audit_tests.rs`, `the_hosts_rotation_of_a_paired_agent_is_refused`: offer the button to every agent, and the page's row holds it; drop the checks before the record, and a record stands; drop the store's, and the rotation lands |
 | a plane that is not enrolled is neither revoked nor rotated, and retiring the row leaves it not enrolled | perturbation in `src/link/verbs_audit_tests.rs`, `a_revoke_or_rotation_of_a_plane_not_enrolled_is_refused_not_enrolled`, and `src/agents_tests.rs`, `the_admins_revoke_and_rotation_of_a_gate_not_enrolled_are_refused_not_enrolled`: the host's `revoke` of the gate plane and `rotate`, and the admin's revoke of it and rotation, on a row whose gate plane is `none`, are each refused `not_enrolled` and leave the row's version; re-registering the box and name, and the admin's retire, leave the gate `none` and the admin plane revoked. Drop the state's checks, and the revocation fails at the schema (migration `0033`) rather than as `not_enrolled`, and a rotation mints a gate certificate for a plane the pairing never enrolled |
 | a row whose gate plane is not enrolled reads admin alone and never present, and raises no turns banner | perturbation in `src/reading_tests.rs`, `an_agent_with_admin_con_alone_reads_admin_alone_and_never_present`: with admin-con connected the agent page reads "admin alone" with `ok` and says when gate-con is created, with it gone "admin alone, admin-con down", never present, and no page carries "turns unavailable". Raise the banner for a gate that is not revoked, and the agent page carries it |
 | a first frame that is not this console's hello is refused `frame_refused` | perturbation in `src/link/pairing_tests.rs`, `a_first_frame_naming_a_gate_request_is_refused_frame_refused`: the earlier hello, which carried a gate request, hears `refused` with `frame_refused` and the box is never listed. Close such a frame unanswered, and the box hears no reason |
@@ -19451,9 +19456,10 @@ a `web-` assertion beside `weaver-admin`'s.
   8.2**, opened 2026-11-15 (section 8.2). The admin who entered the code, by session,
   the action `pair` and the target the agent row, and the row's author that admin's
   `pe-` identity.
-- **Rotation of an enrolled appliance, opened 2026-11-15** (section 8.2). As built,
-  rotation mints a pair on the server and writes two configs, which an enrolled
-  appliance's keys cannot take, and the reconnect policy's guidance on `not_live` names
+- **Rotation of an enrolled appliance, opened 2026-11-15** (section 8.2). Refused since
+  2027-01-01 (section 2.13): a rotation mints a pair on the server and writes two configs,
+  which an enrolled appliance's keys cannot take. The reconnect policy's guidance on
+  `not_live` names
   a registration or a rotation. Open: whether rotation is section 8.2's replace-box
   write run on the same box or a path of its own, and what an enrolled appliance's
   connectors tell the operator on `not_live`. Settled by the act of an enrolled box's

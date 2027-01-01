@@ -30,8 +30,8 @@
 //! asks nothing, and the write refuses a gate that moved from `none` under
 //! the row's lock. An adopt that does not answer `gate_adopted` leaves the
 //! row's gate `live` with no config on the box as far as the console knows,
-//! and the stop says so: from then on the register's verbs alone move the
-//! gate.
+//! and the stop says so: from then on a revoke or a retirement alone moves
+//! the gate.
 //!
 //! **A stop is said by its step** (issue #521): a page draws one fixed
 //! sentence for the step, and why it stopped, which may hold the text of a
@@ -647,7 +647,7 @@ impl Console<'_> {
 /// with no config laid as far as the console knows.
 fn adopt_stopped(why: &str) -> String {
     format!(
-        "{why}; the row's gate reads live and gate-con's config was not laid as far as the console knows, and the register's verbs alone move the gate now"
+        "{why}; the row's gate reads live and gate-con's config was not laid as far as the console knows, and a revoke or a retirement alone moves the gate now"
     )
 }
 

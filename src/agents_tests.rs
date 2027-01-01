@@ -2464,6 +2464,68 @@ async fn the_admins_revoke_and_rotation_of_a_gate_not_enrolled_are_refused_not_e
     assert_eq!(states(s, &id).await, ("none".into(), "revoked".into()));
 }
 
+/// **A paired agent is not rotated** (Spec 2.13): the Register page says why in
+/// the place of the button, and a rotation that is posted is refused before any
+/// record, with the row as it was. One registered by hand is rotated.
+///
+/// Perturbations: offer the button to every agent; drop step three's check and
+/// the store's, and the rotation lands.
+#[tokio::test]
+async fn a_paired_agent_is_offered_no_rotation_and_refused_one() {
+    let Some(rig) = rig().await else { return };
+    let s = rig.store();
+    let (ada, session) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    let (by_hand, _) = rig.register(&session, "box-a", "karl").await;
+    let (paired, _) = rig.register(&session, "box-b", "kevin").await;
+    sqlx::query(
+        "INSERT INTO agent_setup (setup_id, name, begun_by, agent_id, paired_as, paired_at) \
+         VALUES ('st-0000000000000001', 'kevin', $1, $2, 'pair', now())",
+    )
+    .bind(&ada)
+    .bind(&paired)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let stands = || async {
+        let row: (i64, Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT version, gate_fingerprint, admin_fingerprint FROM agent WHERE agent_id = $1",
+        )
+        .bind(&paired)
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+        let records: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit WHERE target_id = $1 AND action = 'rotate'",
+        )
+        .bind(&paired)
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+        (row, records)
+    };
+    let before = stands().await;
+    let (_, _, page) = send_as(&rig.app, "GET", "/admin/agents", None, &session).await;
+    let rows: Vec<&str> = page.split("<tr>").collect();
+    let row_of = |id: &str| *rows.iter().find(|row| row.contains(id)).unwrap();
+    assert!(row_of(&by_hand).contains("/admin/agents/rotate"), "{page}");
+    let row = row_of(&paired);
+    assert!(!row.contains("/admin/agents/rotate"), "{row}");
+    assert!(row.contains("A paired agent is not rotated"), "{row}");
+    assert!(row.contains("/admin/agents/retire"), "{row}");
+
+    let rotate = |id: &str| form(&[("agent", id)]);
+    let (status, _, said) = rig
+        .post("/admin/agents/rotate", rotate(&paired), &session)
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    assert!(said.contains("a paired agent is not rotated"), "{said}");
+    assert_eq!(stands().await, before);
+    let (status, _, said) = rig
+        .post("/admin/agents/rotate", rotate(&by_hand), &session)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+}
+
 /// **The register page and the agent page say how many doors** (Spec 8), and
 /// gate-con's config carries the data door's address: with one door, both
 /// pages say "one door for both planes" and both configs name the one

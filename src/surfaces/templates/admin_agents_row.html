@@ -8,7 +8,9 @@
       <td>{{ row.registered }}</td>
       <td>
         {% if row.live %}
-        {% if row.admin_alone %}
+        {% if row.paired %}
+        <span class="note">A paired agent is not rotated, since its appliance cannot take new credentials and would be cut off. To replace them, retire the agent and pair its appliance as a new one.</span>
+        {% else if row.admin_alone %}
         <span class="note">gate-con is created at the loop's install; no rotation until then</span>
         {% else %}
         <form method="post" action="/admin/agents/rotate">

@@ -57,8 +57,8 @@ enum Command {
         #[arg(long)]
         author: Option<String>,
     },
-    /// Rotate both credentials; both planes drop until the new configs
-    /// are installed.
+    /// Rotate both credentials of an agent registered by hand; both planes
+    /// drop until the new configs are installed. A paired agent is refused.
     Rotate {
         /// The agent as ag-<sixteen hex> or box/name.
         agent: String,

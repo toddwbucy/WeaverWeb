@@ -133,6 +133,7 @@ pub(crate) fn refused(refusal: &Refusal) -> Response {
         | Refusal::Retired
         | Refusal::PlaneRevoked
         | Refusal::NotEnrolled
+        | Refusal::Paired
         | Refusal::NotHead
         | Refusal::NameHeld(_)
         | Refusal::NameChanged(_)

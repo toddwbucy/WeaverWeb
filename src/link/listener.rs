@@ -118,6 +118,9 @@ pub const SETUP_ANSWER_MARGIN_SECS: u64 = 10;
 /// 8.3): a pull past them is refused `busy`, and the box retries.
 pub const TRANSFERS_IN_FLIGHT: usize = 4;
 
+/// How many of the setting asks a person's change starts stand at once.
+const SETTING_ASKS: usize = 16;
+
 /// **The sweep's backoff on a row it could not read** (#258's review): the
 /// first read again after this, each next one after twice the last, to
 /// `SWEEP_RETRY_CAP`. A test's run reads again sooner.
@@ -2614,7 +2617,8 @@ struct Inner {
     /// Every connection task, handshaking or admitted, so `halt` and
     /// `stop` abort and drain them all before the lock's session ends: a
     /// replacement listener must not take the lock while an old task can
-    /// still admit the same credential.
+    /// still admit the same credential. With them, every task
+    /// [`Inner::spawn_tied`] started.
     connections: Mutex<tokio::task::JoinSet<()>>,
     /// Set under the set's lock when the listener quiesces, so an accept
     /// that completed a moment before refuses to spawn into a set that
@@ -2767,6 +2771,9 @@ struct Inner {
     /// The server's wait for a `trace_full`'s answer: [`TRACE_FULL_WAIT`],
     /// shorter in a test, in milliseconds.
     trace_full_wait_ms: AtomicU64,
+    /// **The person's setting asks standing**, [`SETTING_ASKS`] permits, one
+    /// held by each until its task ends (#498).
+    setting_asks: Arc<tokio::sync::Semaphore>,
     /// The transfers in flight, `TRANSFERS_IN_FLIGHT` permits.
     transfers: Arc<tokio::sync::Semaphore>,
     /// **The cache opens in flight**, `TRANSFERS_IN_FLIGHT` permits, each
@@ -3299,6 +3306,7 @@ impl Listener {
                 #[cfg(test)]
                 trace_full_stall: Mutex::new(None),
                 trace_full_wait_ms: AtomicU64::new(TRACE_FULL_WAIT.as_millis() as u64),
+                setting_asks: Arc::new(tokio::sync::Semaphore::new(SETTING_ASKS)),
                 transfers: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
                 opens: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
                 asked_transfers: crate::link::transfers::Transfers::default(),
@@ -3527,6 +3535,24 @@ impl Listener {
             Err(AskError::Unanswered) => Err(VerbError::Unanswered),
             Err(_) => Err(VerbError::NotConnected),
         }
+    }
+
+    /// **[`Listener::ask_trace_full`] in a task the caller cannot cut**,
+    /// tied to the listener's stop (#498): its answer comes on the receiver,
+    /// which closes unanswered where the stop ends or refuses the task. `None`
+    /// where [`SETTING_ASKS`] of them already stand.
+    pub(crate) fn ask_trace_full_apart(
+        &self,
+        agent: &AgentId,
+    ) -> Option<oneshot::Receiver<Result<TraceFullLanded, VerbError>>> {
+        let permit = self.inner.setting_asks.clone().try_acquire_owned().ok()?;
+        let (tell, told) = oneshot::channel();
+        let (me, agent) = (self.clone(), agent.clone());
+        self.inner.spawn_tied(async move {
+            let _permit = permit;
+            let _ = tell.send(me.ask_trace_full(&agent).await);
+        });
+        Some(told)
     }
 
     /// The monitor's own end, which is a halt's, seen without waiting on
@@ -4049,8 +4075,14 @@ impl Listener {
         let weak = Arc::downgrade(&self.inner);
         let bound = transfer_bound(&self.inner);
         let (agent, transfer) = (agent.as_str().to_owned(), transfer.to_owned());
-        tokio::spawn(async move {
-            tokio::time::sleep(bound).await;
+        let mut halting = self.inner.halting.subscribe();
+        self.inner.spawn_tied(async move {
+            // The stop ends the wait: the connections' teardowns end their
+            // transfers, and the next start ends any left running.
+            tokio::select! {
+                () = tokio::time::sleep(bound) => {}
+                () = async { let _ = halting.wait_for(|halting| *halting).await; } => return,
+            }
             let Some(inner) = weak.upgrade() else {
                 return;
             };
@@ -6986,6 +7018,19 @@ impl Inner {
             Ok(Err(_)) => Err("the lock's monitor is gone".to_owned()),
             Err(_) => Err("the lock's monitor did not answer within two cadences".to_owned()),
         }
+    }
+
+    /// **A task of the listener's own, tied to its stop** (#498): kept with
+    /// the connections, so [`Inner::quiesce`] waits for it within its grace and
+    /// aborts it after, and `stop_now` aborts it. None starts once the stop has
+    /// taken the set: `task` is then dropped unrun.
+    fn spawn_tied(&self, task: impl Future<Output = ()> + Send + 'static) {
+        let mut set = self.connections.lock().unwrap();
+        if self.closed.load(Ordering::Acquire) {
+            return;
+        }
+        while set.try_join_next().is_some() {}
+        set.spawn(task);
     }
 
     /// Stop everything: no more accepts, every live connection closed,
@@ -10133,7 +10178,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         && let Some(declared) = &ceiling
     {
         if declared.is_empty() && (loops || gates || prompts || checks || seeds || moves) {
-            tokio::spawn(read_grants_again_later(
+            inner.spawn_tied(read_grants_again_later(
                 inner.clone(),
                 agent.agent_id.clone(),
                 incarnation,
@@ -10433,7 +10478,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         Some((waiter, plan)) => {
                             let store = inner.store.clone();
                             let bound = self::transfer_bound(&inner).min(LANDING_BOUND);
-                            tokio::spawn(async move {
+                            inner.spawn_tied(async move {
                                 land_transfer_end(
                                     &store,
                                     &transfer,
@@ -10599,9 +10644,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // `trace_full`** (Spec 7.11), in a task of its own so the
                     // read loop, which lands the answer, never waits on it.
                     if let FromClient::FeedInstance { .. } = &frame {
-                        let (inner, id) = (inner.clone(), agent.agent_id.clone());
-                        tokio::spawn(async move {
-                            if let Err(e) = inner.ask_trace_full(&id).await {
+                        let (asking, id) = (inner.clone(), agent.agent_id.clone());
+                        inner.spawn_tied(async move {
+                            if let Err(e) = asking.ask_trace_full(&id).await {
                                 tracing::warn!(
                                     "{id}: trace_full at the feed's opening was not asked: {e:?}"
                                 );

@@ -532,6 +532,14 @@ impl Store {
         Ok(row.as_ref().map(feed_of))
     }
 
+    /// **Whether the agent's service named this instance before** (Spec
+    /// 7.11): a feed of it stands, the latest or an earlier one.
+    pub async fn named_before(&self, agent: &AgentId, instance: &str) -> anyhow::Result<bool> {
+        let of = "SELECT EXISTS (SELECT 1 FROM trace.feed WHERE agent_id = $1 AND instance = $2)";
+        let asked = sqlx::query_scalar(of).bind(agent.as_str()).bind(instance);
+        Ok(asked.fetch_one(&self.pool).await?)
+    }
+
     /// **The agent's feeds, the latest first, at most [`FEEDS_SHOWN`]**
     /// (Spec 7.11), for the trace store's page: those before `before` by
     /// place where it is named, and whether older ones stand past them.

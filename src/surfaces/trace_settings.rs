@@ -63,6 +63,9 @@ pub(super) fn not_caught(listener: &Listener, row: &Agent) -> Option<&'static st
             "the trace store refuses writes: nothing is acknowledged, and the agent's service holds its lines",
         );
     }
+    if standing.came_back {
+        return Some(crate::link::catch::CAME_BACK);
+    }
     if standing.full {
         return Some(
             "the catch is full: the lines arriving are not caught, and the agent's service holds them",

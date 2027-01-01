@@ -139,6 +139,9 @@ pub enum Out {
     Ended,
 }
 
+/// What a person is told where an instance comes back (#702).
+pub const CAME_BACK: &str = "the agent's service came back with an instance from before, as it does where its machine was set back to an earlier state: its trace is not caught, and the service holds the lines. Restart the agent's service: it then begins a new instance, which is caught";
+
 /// **The catch's standing for one agent**, as the agent's page says it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Standing {
@@ -148,6 +151,9 @@ pub struct Standing {
     pub full: bool,
     /// The trace store refuses the agent's writes.
     pub failing: bool,
+    /// The agent's service came back with an instance from before, whose
+    /// lines are not caught.
+    pub came_back: bool,
 }
 
 /// The catch, shared by the listener and the writers.
@@ -193,6 +199,8 @@ struct State {
     held_bytes: u64,
     hole: Option<Hole>,
     failing: bool,
+    /// The earlier instance the service names now ([`Standing::came_back`]).
+    came_back: Option<String>,
     /// **A `feed_stored` whose send failed**, sent again at the writer's
     /// next pass: a held agent writes nothing new, so no later commit
     /// would send it.
@@ -841,6 +849,7 @@ impl Catch {
             linked: state.link.as_ref().is_some_and(|l| !l.is_closed()),
             full: state.is_full(),
             failing: state.failing,
+            came_back: state.came_back.is_some(),
         }
     }
 
@@ -951,6 +960,12 @@ impl Catch {
     /// begins a new feed in the next place, the one before closed and
     /// joined to it. `link` is the connection's sender, for what the catch
     /// acknowledges and asks again.
+    ///
+    /// **An instance that had a feed before the current one begins none**
+    /// (#702): the agent's machine was set back to an earlier state, and its
+    /// lines differ from the ones caught under the same numbers. The feed the
+    /// catch carries stands as it is, the alert and the page say that nothing
+    /// is caught, and the next instance that is new goes on behind it.
     pub async fn instance(
         &self,
         id: &AgentId,
@@ -973,6 +988,7 @@ impl Catch {
                     // The connection's `from` is the next line named, so a
                     // hole is asked again by it.
                     state.hole = None;
+                    state.came_back = None;
                     Some(stored)
                 }
                 _ => None,
@@ -982,8 +998,27 @@ impl Catch {
             return Ok(stored.into_iter().map(Out::Send).collect());
         }
         self.read_fault()?;
+        if self.inner.store.named_before(id, instance).await? {
+            let back = Some(instance.to_owned());
+            let mut state = agent.state.lock().expect("state");
+            let said = state.came_back == back;
+            state.came_back = back;
+            drop(state);
+            if !said {
+                let summary = format!("{CAME_BACK}. The instance is {instance}.");
+                tracing::error!("{id}: {summary}");
+                self.raise(
+                    id,
+                    "trace of an earlier state not caught",
+                    summary,
+                    String::new(),
+                );
+            }
+            return Ok(Vec::new());
+        }
         let feed_id = self.inner.store.mint_key("tf").await?;
         let mut state = agent.state.lock().expect("state");
+        state.came_back = None;
         state.hole = None;
         state.feed = Some(Feed {
             feed_id: feed_id.clone(),

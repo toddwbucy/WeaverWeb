@@ -295,7 +295,8 @@ impl std::fmt::Display for Paired {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(
             "a paired agent is not rotated: its appliance cannot take new credentials and would \
-             be cut off; to replace them, retire the agent and pair its appliance as a new one",
+             be cut off; to replace them, retire the agent, make its machine again from the \
+             appliance file, and pair that as a new agent",
         )
     }
 }

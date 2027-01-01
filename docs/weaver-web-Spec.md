@@ -3054,7 +3054,10 @@ it decides are stated here and in section 2.8, and the reasons are there.
   ruling of 2027-01-01): its appliance made its own keys and cannot take the new ones, so
   a rotation would cut it off. The page says so in the place of the button, and the
   web's `rotate` and the host's are each refused before any record, and again inside the
-  rotation's transaction. An agent registered by hand is rotated as before. **The store keeps
+  rotation's transaction. **The way to new credentials is a new agent on a new machine**: the
+  agent is retired, its machine is made again from the appliance file, and that one is paired,
+  since a machine that is paired does not pair a second time. An agent
+  registered by hand is rotated as before. **The store keeps
   fingerprints only, and the two client configs and the two connectors' key
   files are handed over and kept nowhere**: held in the server's memory alone, each under a 32-byte handle
   from the operating system's random source, taken once, within five
@@ -16970,7 +16973,8 @@ contract's version 3**, `weaver-admin-operator-contract` section 8.11 at WeaverA
   stop says so: from then on a revoke or a retirement alone moves the gate.
   **Open:** a paired agent is not rotated (section 2.13), and a
   revoked gate is never enrolled again by an install, so an appliance whose adopt failed
-  has no console path back to an enrolled gate-con but a new pairing; the operator rules on it.
+  has no console path back to an enrolled gate-con but a new machine, paired as a new agent; the
+  operator rules on it.
 - A gate already `live` or `revoked`, an admin-con that stated no `gate`, and an install
   admin refused each ask nothing of gate-con, and the install's answer says which.
 - **One enrollment of an agent at a time** (issue #522; the mechanism is the Planner's word

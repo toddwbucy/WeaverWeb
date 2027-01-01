@@ -2511,6 +2511,9 @@ async fn a_paired_agent_is_offered_no_rotation_and_refused_one() {
     let row = row_of(&paired);
     assert!(!row.contains("/admin/agents/rotate"), "{row}");
     assert!(row.contains("A paired agent is not rotated"), "{row}");
+    // A machine that is paired does not pair a second time.
+    let again = "make its machine again from the appliance file";
+    assert!(row.contains(again), "{row}");
     assert!(row.contains("/admin/agents/retire"), "{row}");
 
     let rotate = |id: &str| form(&[("agent", id)]);
@@ -2519,6 +2522,7 @@ async fn a_paired_agent_is_offered_no_rotation_and_refused_one() {
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{said}");
     assert!(said.contains("a paired agent is not rotated"), "{said}");
+    assert!(said.contains(again), "{said}");
     assert_eq!(stands().await, before);
     let (status, _, said) = rig
         .post("/admin/agents/rotate", rotate(&by_hand), &session)

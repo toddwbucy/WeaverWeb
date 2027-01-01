@@ -11247,7 +11247,9 @@ words, what each takes the place of and what may be written with it are the prog
   section 6.8, "Replay to here", and nothing is started by it. Where the
   program names earlier conversations that hold the standing instructions (`runs_not_held`), it is
   asked once more with them, and where the trace of those is not kept, that is why. Each word of
-  the contract's list has a sentence here, and a later word shows the program's.
+  the contract's list has a sentence here, and a later word shows the program's. A turn by which
+  the agent had asked a further model cannot be replayed, as a replay that the agent refuses for
+  one is not offered again (section 6.8).
   Where a turn can be replayed and its line carries a `note`, as it does where the agent's state
   was short, the page says the note after the sentence.
 - **Under the open conversation's turns stand its replays**, newest first and three at most

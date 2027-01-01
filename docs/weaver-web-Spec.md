@@ -7006,7 +7006,10 @@ each agent, named after the agent, so an agent of such a name would collide with
 ruled `admin` refused and `stack` refused on 2026-11-26 ("75 (e). Yes, refuse stack."); migration
 `0044` holds both in the store's CHECK, beside admin's two names, `admin%` holding `admin` and
 `admincon`. **The rule was read again on 2026-12-27** at WeaverAgent's `3d54fb6d`, whose
-`create-agent.sh` refuses the same names. **The Pair step says its rule in one line beside the
+`create-agent.sh` refuses the same names. **It refuses `pair` too** since 2027-01-01, an account of
+the appliance's image (`toddwbucy/WeaverAgent#626`), as the Register page's line says. The store's
+CHECK does not hold that one, since a row that bears the name is not touched. **The Pair step says
+its rule in one line beside the
 name's field**, the letters and their number, and a refusal says the clause it met. **An agent
 already registered under another name keeps working**, `my-agent` for one: the rule judges a name as
 it is typed on the Pair step and never a stored row. The rule keeps its name, the start page's rule

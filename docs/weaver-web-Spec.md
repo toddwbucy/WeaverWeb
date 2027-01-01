@@ -11359,11 +11359,10 @@ most for it, so a replay that was begun on the appliance itself is found too.
   step with what to do next. The page reads them again every 2 seconds without refreshing the
   session's last use, and nothing is sent where nothing changed. They go on without the page. The
   counts are the agent's: turns fed, of the turns to feed, and a turn that never reached the model
-  is in neither, so no turn's number is taken for a count. Lines count each turn once, from the
-  agent's count as this server first heard of the replay, and the greater of theirs and the agent's
-  word stands, so a line that lands late counts nothing twice. The agent is asked once a minute
-  while a page follows a replay, since a line may be lost. Where the
-  appliance is not connected, the page says that it hears nothing.
+  is in neither, so no turn's number is taken for a count. Lines count each turn once, and the
+  greater of theirs and the agent's word stands, so a line that lands late counts nothing twice
+  (section 7.16). The agent is asked once a minute while a page follows a replay, since a line may
+  be lost. Where the appliance is not connected, the page says that it hears nothing.
 - **How it ended is a sentence.** Every word came out again. Or the model chose otherwise, with both
   words at the first such place, a piece with no text of its own said so. Or it could not be judged,
   with the agent's reason, and that is never called a difference. Or it was unloaded before its end
@@ -15382,7 +15381,10 @@ stand the run, the turn, the new session, the bytes and the digest (`replay_ask`
 
 **What an agent says of a replay is kept in memory**, the last word of each agent: the member
 `replay` of `show`, whoever asked it, and a `replaying`. Its trace moves that word on: each
-`turn.closed` of its session counts a turn, and its `replay.closed` says how it ended. A talk that
+`turn.closed` of its session counts a turn, and its `replay.closed` says how it ended. A line that
+lands late, of a turn that the agent had counted already, counts no turn again (#769): the turns
+are fed in their order, so what was fed is at least the turns to feed less the numbers after the
+line's turn, up to the cut. A certified end counts every turn. A talk that
 plays on has the session of what it goes on from, so a line is told of it by its run alone. A run
 that is fed again has no `load` and no `unload` in its trace, so its end is told by the answer of its
 unload, or by the next `show`, which names no replay. How the last one ended is kept past that.

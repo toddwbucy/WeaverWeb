@@ -563,11 +563,11 @@ async fn what_the_last_acts_came_to_is_told_as_it_was() {
     };
     let bea = o.bea_session.clone();
     let session = stands(&mut o).await;
-    // The lines are counted in whatever order they land.
+    // The lines are counted in whatever order they land, and the first turn
+    // was fed before the second.
     line(&mut o, 1, &session, "turn.closed t-2", json!({})).await;
-    until(&o, "1 of 2 turns").await;
-    line(&mut o, 2, &session, "turn.closed t-1", json!({})).await;
     until(&o, "2 of 2 turns").await;
+    line(&mut o, 2, &session, "turn.closed t-1", json!({})).await;
     loads(&mut o, &session, Value::Null).await;
     answers(&mut o, "unload", json!({"kind": "left"}), 0).await;
     until(&o, "The agent is loaded now").await;

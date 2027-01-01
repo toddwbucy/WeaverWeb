@@ -13934,8 +13934,14 @@ numbered from 1:
   agent dropped {lines} lines ({bytes} bytes) while its buffer was full", the operator's
   setting at work; under `hold`, which drops nothing, "the agent's service closed the run's
   intake, a flow line not taken within 10 seconds: {lines} lines ({bytes} bytes) read and
-  not kept, and what the worker wrote after is lost" (contract section 8.5.2). At the
-  server's start a feed's span begins at the setting its open run names;
+  not kept, and what the worker wrote after is lost" (contract section 8.5.2). **After a
+  server's start the setting is not known** until an `on_full` line or a `run` line that
+  names one comes, since the catalog keeps the setting of a run's start alone (the
+  operator's ruling of 2027-01-01). Nor is it past lines that are not held, a `gone` or a
+  skip that stood. A gap whose lines may have been dropped before that is said by neither
+  sentence: "the agent's service did not keep {lines} lines ({bytes} bytes); the cause is
+  not known, since Weaver Web cannot tell which setting they were lost under". A `mark_gap`
+  seen after the start is said as above;
 - **`malformed`**: "line {n} was not carried: the agent's line was {bytes} bytes and not one
   JSON object, or past the bound; its digest is {sha256}";
 - **a new instance**: the old feed is closed, its open run's file closed with it, and the
@@ -18929,6 +18935,7 @@ ran.
 | the trace store's page is bounded: the latest 20 feeds with a link to older ones, each feed's latest 100 runs and 100 breaks with a count of the rest, a `before` that names no place 400 (section 7.11) | `the_store_page_is_bounded` in `src/trace_settings_tests.rs`: read every feed, with no bound, and the page draws all 22 |
 | a load refused `descriptors_unusable` is one sentence, the service's word named only where a member carries `busy`, `stopping` or `buffer_full`, `busy` by whether the run's `end` was caught (section 7.11) | `a_load_refused_is_said_in_weaver_webs_words` in `src/trace_settings_tests.rs`: read the word from the answer's `kind` alone, and a member naming `busy` is said as the one sentence |
 | a load refused naming `busy` where the catalog cannot be read is said as Weaver Web's fault, never as another reason (section 7.11) | `a_catalog_not_read_is_said_as_weaver_webs_fault` in `src/trace_settings_tests.rs`: read a failed catalog as no run open, and the sentence says another reason |
+| a gap after a server's start says that its cause is not known until the feed names the setting (section 7.11) | `a_gap_after_a_start_says_that_its_cause_is_not_known` in `src/link/catch_tests.rs`: take the open run's setting as the one in force, and the pending gap is said as `hold`'s; hold the span as known from the first event, and the next gap says no word of its cause; keep the setting over a `gone`, and the gap past it is said as `hold`'s |
 | a gap is said by the setting its drop happened under, `mark_gap` wherever it stood since the last kept worker line (section 7.11) | `a_gap_is_said_by_the_setting_its_drop_happened_under` in `src/link/catch_tests.rs`: say a gap by the setting in force when it comes, and the gap after the `on_full` naming `hold` is said as `hold`'s |
 | a drop is an `operator` holder's, in the admin writes' order: the form's shape and a `before` not a feed's place 400 and an unknown run 404 with no record, the server's catch not open 503 and a run not closed, dropped already, or with no `end` on an open feed 409 before any record, an observer 403 and no grant 404 each one refusal record; then through the catch's writer the run's file removed and its row marked with who, when and the first record, the answer back to the page it was asked from; a closed feed's own file kept while a run of it is kept and removed with the last, the feed naming its last line; an open feed's own file kept whole with every run dropped; the store's page says who dropped a run and offers an operator alone each closed run's drop (section 7.11, migration `0082`) | `a_drop_is_an_operators_through_the_catchs_writer` in `src/trace_settings_tests.rs`: leave out the refusal of a run not closed, and the writer refuses it after a first record; take the feed's own file whether it is closed or open, and migration `0082`'s check refuses the drop of the open feed's last run; leave the feed's close out of `RunRow::droppable`, and the open feed's run with no `end` is dropped; answer the latest page whatever the form's `before`, and the answer's place is wrong |
 | a drop the writer has not taken within the page's wait is answered 202, and the writer takes it after and closes its record (section 7.11) | `a_drop_not_taken_within_the_wait_is_answered_202_and_taken_after` in `src/trace_settings_tests.rs`: wait for the writer with no bound, and the page answers 303 |

@@ -2657,6 +2657,78 @@ async fn a_gap_is_said_by_the_setting_its_drop_happened_under() {
     );
 }
 
+/// **After a server's start, and past lines reported taken, a gap's cause is not
+/// known until the feed says the setting** (Spec 7.11): `on_full` turned to `mark_gap` and back to `hold` before
+/// the restart, so the gap that was pending is said as neither. So is one after an
+/// event under a setting not yet named. A `mark_gap` that comes after the start is
+/// said, and so is `hold` once a worker line stands after the line that names it.
+///
+/// Perturbations: take the open run's setting as the one in force at the start, and
+/// line 6 is said as `hold`'s; hold the span as known from the first event on, and
+/// line 8 is said with no word of its cause; keep the setting over a `gone`, and
+/// line 21 is said as `hold`'s.
+#[tokio::test]
+async fn a_gap_after_a_start_says_that_its_cause_is_not_known() {
+    let Some(mut rig) = rig().await else { return };
+    let gap = |lines: u64| format!(r#""gap":{{"lines":{lines},"bytes":10}}"#);
+    let hold: String = r#""on_full":"hold""#.into();
+    let mark: String = r#""on_full":"mark_gap""#.into();
+    let lines = chain(
+        1,
+        ZEROS,
+        &[
+            feed(I01),
+            RUN.into(),
+            event(1),
+            mark.clone(),
+            hold.clone(),
+            gap(1),
+            event(2),
+            gap(2),
+            mark,
+            hold,
+            gap(3),
+            event(3),
+            gap(4),
+        ],
+    );
+    let row = store_lines(&mut rig, &lines[..5]).await;
+    let (catch, _tasks) = start_on(&rig, crate::traceview::TraceViews::new())
+        .await
+        .unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::channel(64);
+    catch.instance(&rig.karl.id, I01, tx).await.unwrap();
+    for (i, bytes) in lines.iter().enumerate().skip(5) {
+        let n = i as u64 + 1;
+        catch
+            .line(&rig.karl.id, I01, n, bytes.clone())
+            .await
+            .unwrap();
+    }
+    catch.gone(&rig.karl.id, I01, 21).await.unwrap();
+    let past = chain(21, ZEROS, &[gap(5)]).remove(0);
+    catch.line(&rig.karl.id, I01, 21, past).await.unwrap();
+    rig.wait_feed("line 21", |row| row.last_n == 21).await;
+    let said: Vec<(u64, String)> = rig
+        .breaks(&row.feed_id)
+        .await
+        .into_iter()
+        .filter(|b| b.kind == "gap")
+        .map(|b| (b.n, b.said))
+        .collect();
+    let has = [
+        (6, "the cause is not known"),
+        (8, "the cause is not known"),
+        (11, "while its buffer was full"),
+        (13, "closed the run's intake"),
+        (21, "the cause is not known"),
+    ];
+    assert_eq!(said.len(), has.len(), "{said:?}");
+    for ((n, said), (at, words)) in said.iter().zip(has) {
+        assert!(*n == at && said.contains(words), "line {n}: {said}");
+    }
+}
+
 /// **A run's drop as the catalog keeps it**, written as the drop's own
 /// transaction writes it, its file left for the test to keep or remove: the
 /// drop's act, its order and its files, is `trace_settings_tests`'.

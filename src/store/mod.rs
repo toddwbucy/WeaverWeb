@@ -85,6 +85,8 @@ pub(crate) mod state_tests;
 pub mod system_prompt;
 #[cfg(all(test, feature = "passkeys"))]
 pub(crate) mod system_prompt_tests;
+#[cfg(test)]
+pub(crate) mod test_reads;
 #[cfg(all(test, feature = "passkeys"))]
 pub(crate) mod test_rows;
 pub mod trace_setting;

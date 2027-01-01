@@ -1739,16 +1739,6 @@ impl Form {
             FormKind::default(),
         );
     }
-
-    /// **The state election's rows, `kinds` in all where more are asked
-    /// for**, at most [`MAX_KINDS`]; no row moves.
-    pub fn with_kinds(mut self, kinds: usize) -> Form {
-        let kinds = kinds.min(MAX_KINDS);
-        if self.state_keys.len() < kinds {
-            self.state_keys.resize(kinds, FormKind::default());
-        }
-        self
-    }
 }
 
 fn unknown_field(key: &str) -> Refused {

@@ -61,39 +61,9 @@ impl Store {
         Ok(())
     }
 
-    /// **Each channel's last kept conversation**, by channel: of the sets of
-    /// it whose outcome record answers them `ok`, the one whose outcome
-    /// landed last, the order admin answered them in (it runs one
-    /// invocation at a time), not the order they were asked, so two sets of
-    /// one channel in flight at once read back the one the agent kept. A
-    /// channel never kept is absent.
-    pub async fn kept_conversations(
-        &self,
-        agent: &AgentId,
-    ) -> anyhow::Result<Vec<KeptConversation>> {
-        let rows: Vec<(i64, Option<String>)> = sqlx::query_as(
-            "SELECT DISTINCT ON (c.channel) c.channel, c.conversation \
-             FROM conversation_set c \
-             JOIN audit o ON o.answers = c.first_record AND o.outcome = 'ok' \
-             WHERE c.agent_id = $1 \
-             ORDER BY c.channel, o.at DESC, o.audit_id DESC",
-        )
-        .bind(agent.as_str())
-        .fetch_all(&self.pool)
-        .await?;
-        rows.into_iter()
-            .map(|(channel, conversation)| {
-                Ok(KeptConversation {
-                    channel: u64::try_from(channel)?,
-                    conversation,
-                })
-            })
-            .collect()
-    }
-
     /// **Each channel's last kept conversation with when it was kept, and
     /// the latest act that emptied the channels' settings, at one snapshot**
-    /// (CodeRabbit on #484). The kept: [`Store::kept_conversations`], each
+    /// (CodeRabbit on #484). The kept: of each channel's sets that admin answered `ok`, the one answered last, each
     /// with its `ok` outcome's time. The emptying (the operator contract's
     /// section 8.19: `install-state`, `install-tables` and `restore` each
     /// empty them): a person's ask of the line whose outcome record answers
@@ -183,18 +153,6 @@ impl Store {
         Ok(())
     }
 
-    /// The loops' removals an agent holds, oldest first: each first record
-    /// and the name.
-    pub async fn loop_removals(&self, agent: &AgentId) -> anyhow::Result<Vec<(String, String)>> {
-        Ok(sqlx::query_as(
-            "SELECT first_record, name FROM laid_loop_removal WHERE agent_id = $1 \
-             ORDER BY asked_at, first_record",
-        )
-        .bind(agent.as_str())
-        .fetch_all(&self.pool)
-        .await?)
-    }
-
     /// **The tables' install**, beside its first: the version laid, each
     /// table sent in its order, and each row sent by its place, in one
     /// transaction.
@@ -258,24 +216,5 @@ impl Store {
         }
         tx.commit().await?;
         Ok(())
-    }
-
-    /// The tables' installs an agent holds, oldest first: each first
-    /// record, the version laid and the tables sent, in their order.
-    pub async fn tables_installs(
-        &self,
-        agent: &AgentId,
-    ) -> anyhow::Result<Vec<(String, String, Vec<String>)>> {
-        let rows: Vec<(String, String, Vec<String>)> = sqlx::query_as(
-            "SELECT t.first_record, t.laid_version_id, \
-             array_agg(e.table_name ORDER BY e.ordinal) \
-             FROM tables_install t JOIN tables_install_entry e USING (first_record) \
-             WHERE t.agent_id = $1 GROUP BY t.first_record, t.laid_version_id, t.asked_at \
-             ORDER BY t.asked_at, t.first_record",
-        )
-        .bind(agent.as_str())
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows)
     }
 }

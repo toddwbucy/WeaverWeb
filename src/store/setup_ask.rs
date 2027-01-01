@@ -361,16 +361,6 @@ impl Store {
         }))
     }
 
-    /// **The setup's reports**, each stage's latest, verbatim, with the time it
-    /// arrived, the pairing's first.
-    pub async fn setup_reports(
-        &self,
-        setup_id: &str,
-    ) -> anyhow::Result<Vec<(String, String, chrono::DateTime<chrono::Utc>)>> {
-        let mut conn = self.pool.acquire().await?;
-        setup_reports_on(&mut conn, setup_id).await
-    }
-
     /// **What the box reports for the setup, read through `boxes`** (Spec
     /// 6.2), on a connection of its own: the setup pages' read.
     pub async fn reports(

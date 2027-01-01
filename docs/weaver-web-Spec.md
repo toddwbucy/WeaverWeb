@@ -12856,8 +12856,8 @@ section 7.12 says, and its version 11 lines as section 7.11 says. The Planner
 compares the figure at each push word, and a change on WeaverAgent's side is a new pin in
 a commit of its own.
 
-**The server asks them** (`Listener::install_prompt_for_person`,
-`read_prompt_for_person`, `save_points_for_person` and `restore_named_for_person`, over
+**The server asks them** (`Listener::ask_as_person` with `Act::InstallPrompt`,
+`Act::ReadPrompt`, `Act::SavePoints` and `Act::RestoreNamed`, over
 `link::prompt_box`), each through the held ask a person's verb takes (section 2.13):
 admitted, the session and the grants checked under the shared hold, the connection's
 ceiling and capability checked, the first record committed before the frame, and the
@@ -13315,7 +13315,7 @@ the panel a person answers from is section 6.3's.
   7.12): the grants at 9, a held turn released and one not held, the tables installed and
   refused naming a row, and a held turn whose turn is a number refused `ask_malformed`.
 
-**The server asks `held_turn` alone** (`Listener::held_turn_for_person`, `link::held_turn`,
+**The server asks `held_turn` alone** (`Listener::answer_hold`, `link::held_turn`,
 migration `0076`), as a person's held ask, as a verb is (section 2.13):
 
 - **The answer is judged when it is made** (`HeldTurnAnswer::new`): a run or a turn out of its
@@ -13356,7 +13356,7 @@ after a restart, where the server asks the admission's `show` before it reads th
 hold whose worker died goes with that `show`'s answer.
 
 **A `busy` is asked again** (`Listener::answer_hold`), on the Planner's pick of 2026-12-16,
-approved by the operator. A person's press asks through `held_turn_for_person` in a task the
+approved by the operator. A person's press asks in a task the
 listener owns and aborts at its halt, so the request leaving cuts nothing:
 
 - each send is its own first record and outcome, with every check above made again;
@@ -14339,29 +14339,29 @@ loops on the data-cycle page, section 6.5) come in a later act, over the asks be
   - **A loop's install by name** (`LoopInstall::named`, the name and the cap judged when it
     is made): the frame names the loop and its cap, the install's record keeps both
     (`loop_install`'s two columns, absent on every row kept before, which reads as
-    `default` at 8, `Store::loop_install_names`), and `loop_installed` must name the
+    `default` at 8, `Store::loop_installed`), and `loop_installed` must name the
     digest, the size, the loop and the cap, 8 where none was asked. An install naming
     neither goes as before to any connection that stated `loop`.
-  - **A read by name** (`read_named_loop_for_person`) asks `read_loop` naming the loop, by
+  - **A read by name** (`Act::ReadNamedLoop`) asks `read_loop` naming the loop, by
     `read-loop`; its laid loop must name the loop asked, and a name or a cap it names must
-    be of the grammar. **The list** (`list_loops_for_person`) asks `list_loops`, by
+    be of the grammar. **The list** (`Act::ListLoops`) asks `list_loops`, by
     `read-loop`, answered by the `loop` frame's `loops` member, judged by
     `admin_service::judge_loops`; a read answered with a list and a list answered with a
     laid loop or none are each the server's refusal of the frame. Neither is a record but
     the audit's, as a read of `default` is.
-  - **A removal** (`remove_loop_for_person`), by `remove-loop`: beside its first record the
+  - **A removal** (`Act::RemoveLoop`), by `remove-loop`: beside its first record the
     name (`laid_loop_removal`, append-only), and `loop_removed` must name it.
-  - **A channel's conversation** (`set_conversation_for_person`, `ConversationSet` judged
+  - **A channel's conversation** (`Act::SetConversation`, `ConversationSet` judged
     when it is made), by `set-conversation`: beside its first record the channel and the
     conversation, or none where it clears (`conversation_set`, append-only), and
     `conversation_kept` must name both and `at`. **The last kept value of a channel** is
-    read from these records alone (`Store::kept_conversations`): of the sets whose outcome
+    read from these records alone (`Store::kept_and_emptying`): of the sets whose outcome
     record answers them `ok`, the one whose outcome landed last, the operator's ruling of
     2026-12-18, so no table holds the conversations themselves and a set admin refused
     leaves the earlier value. The order is the answers', not the asks': admin runs one
     invocation at a time, so of two sets of one channel in flight at once the one answered
     last is the one the agent kept.
-  - **The tables' install** (`install_tables_for_person`), by `install-tables`, of a
+  - **The tables' install** (`Act::InstallTables`), by `install-tables`, of a
     connection that stated `hold`: `TablesInstall` builds the frame from each of the ten fixed
     tables the laid version declares, judged as Install state judges them
     (`state_install::judge_tables`, shared; the ruling of 2026-12-18), its rows in their spelling,

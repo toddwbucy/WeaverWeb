@@ -26,17 +26,6 @@ use crate::store::identity::IDENTITY_LOCK_KEY;
 /// after the identity exclusion, shared: no other act takes it.
 pub const DECLARATION_LOCK_KEY: i64 = i64::from_be_bytes(*b"weaverdc");
 
-/// **Whether `spec` is of a declaration's identity's shape**: `de-` and
-/// sixteen lowercase hex. Not a lookup.
-pub fn is_declaration_id(spec: &str) -> bool {
-    spec.strip_prefix("de-").is_some_and(|hex| {
-        hex.len() == 16
-            && hex
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    })
-}
-
 /// One saved row, as its page reads it.
 #[derive(Debug, Clone)]
 pub struct Saved {
@@ -230,12 +219,6 @@ impl Store {
         .await?
         .as_ref()
         .map(saved))
-    }
-
-    /// Whether any row holds the name.
-    pub async fn declaration_name_held(&self, name: &str) -> anyhow::Result<bool> {
-        let mut conn = self.pool.acquire().await?;
-        name_held(&mut conn, name).await
     }
 
     /// **A declaration saved by an admin** (Spec 6.1, step four): a new

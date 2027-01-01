@@ -9795,7 +9795,8 @@ the Chat template elects every kind, and the content of what a person and the ag
 is WeaverAgent's (`weaver-trace-Spec` section 11, and `distill` in `weaver-trace` at the commit
 `Cargo.toml` pins):
 
-- a `save_point` and an `admin.act` never reach state;
+- a `save_point`, an `admin.act` and a `tool.files` never reach state, whatever was elected
+  (`tool.files` is newer than that commit);
 - a `state.write`, `state.clear`, `state.append`, `state.change`, `state.remove`,
   `conversation.set`, `message.restored`, and a `message.system` of no turn reach it whole;
 - a `turn.path` and a `match` reach it, where their kind crosses, with none of their words;

@@ -13,6 +13,7 @@
 
 use std::collections::BTreeSet;
 
+use askama::Template;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
@@ -22,7 +23,7 @@ use crate::state_value::{SEED_FRAME_BOUND, written};
 use crate::store::state::{Draft, Entry};
 use crate::store::{AgentId, Store};
 use crate::surfaces::ask::{Admitted, admitted, written as said_of};
-use crate::surfaces::prompt_box::{WRITE_PENDING, unfit_said};
+use crate::surfaces::prompt_box::{WRITE_PENDING, said_in_place, unfit_said};
 use crate::surfaces::reading::{Seams, fault, live_ceiling};
 
 /// Seed's address.
@@ -277,7 +278,60 @@ pub fn parse_seed(body: &[u8]) -> Result<(i64, String), &'static str> {
 /// are checked under its hold, and the answer's save point kept beside the
 /// seed's record. No prompt or value enters a record, a log line or an
 /// error.
+///
+/// **Where htmx posted it, the answer is the pane drawn again at 200** with
+/// the outcome above it, whatever the seed's status, as the prompt box
+/// answers, so the page draws each of them (Spec 6.4).
 pub async fn seed(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    body: axum::body::Bytes,
+) -> Response {
+    let answer = seed_asked(store.clone(), seams, headers.clone(), agent.clone(), body).await;
+    in_pane(&store, seams, &headers, &agent, answer).await
+}
+
+/// **A seed's answer, drawn in its pane** where htmx posted it: a refusal's
+/// words stand above the pane read again, or alone where it cannot be read
+/// or is not read in time. A 401 is the page's to draw, and a post without
+/// htmx keeps its own status.
+async fn in_pane(
+    store: &Store,
+    seams: &Seams,
+    headers: &HeaderMap,
+    agent: &str,
+    mut answer: Response,
+) -> Response {
+    if !headers.contains_key("hx-request") || answer.status() == StatusCode::UNAUTHORIZED {
+        return answer;
+    }
+    if answer.extensions().get::<super::Drawn>().is_some() {
+        *answer.status_mut() = StatusCode::OK;
+        return answer;
+    }
+    let said = said_in_place(answer, READ_BEFORE_SEED).await;
+    let with = super::Said {
+        seed: Some(said.clone()),
+        ..Default::default()
+    };
+    let redrawn = tokio::time::timeout(
+        seams.asker.silence(),
+        super::answered(store, seams, headers, agent, StatusCode::OK, with),
+    )
+    .await;
+    match redrawn {
+        Ok(redrawn) if redrawn.extensions().get::<super::Drawn>().is_some() => redrawn,
+        _ => super::finished(StatusCode::OK, super::Unread { said }.render()),
+    }
+}
+
+/// A seed that may have run, said above its pane.
+const READ_BEFORE_SEED: &str = "Not confirmed: read the page again before you seed again.";
+
+/// [`seed`] as asked, before its answer is drawn in its pane.
+async fn seed_asked(
     store: Store,
     seams: &Seams,
     headers: HeaderMap,

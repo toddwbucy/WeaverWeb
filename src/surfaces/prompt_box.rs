@@ -112,6 +112,8 @@ pub const NOT_THE_INSTALL_FORM: &str =
 
 /// **The mark of the shipped default** (the operator's word of
 /// 2026-12-08): the box holds it where no version is saved.
+/// **What Install prompt takes away**, said beside its button (Spec 6.3).
+pub const PROMPT_REPLACES: &str = "Install prompt replaces all of the agent's state with the prompt alone: every entry that the agent holds goes.";
 pub const SHIPPED_MARK: &str = "The shipped default, not saved yet.";
 /// The box holds text a save refused, as typed.
 pub const TYPED_NOT_SAVED: &str = "The text above is as typed, not saved.";
@@ -479,6 +481,8 @@ pub struct BoxView {
     pub installed_said: String,
     pub install_offered: bool,
     pub install_why: &'static str,
+    /// What an install takes away.
+    pub replaces: &'static str,
     pub beside: &'static str,
     /// An install's or a restore's outcome, where one was asked.
     pub outcome: Option<String>,
@@ -846,6 +850,7 @@ fn drawn(
         installed_said,
         install_offered: install_why.is_none(),
         install_why: install_why.unwrap_or(""),
+        replaces: PROMPT_REPLACES,
         beside: BESIDE_THE_BOX,
         outcome,
         rows,
@@ -976,18 +981,7 @@ async fn in_place(
         *answer.status_mut() = StatusCode::OK;
         return answer;
     }
-    let status = answer.status();
-    let not_known = crate::fault::not_known(&answer);
-    let words = match axum::body::to_bytes(answer.into_body(), 16 << 10).await {
-        Ok(words) => String::from_utf8_lossy(&words).into_owned(),
-        Err(_) => "the answer could not be read".to_owned(),
-    };
-    let failed = status.is_server_error() && status != StatusCode::SERVICE_UNAVAILABLE;
-    let said = if not_known || failed {
-        format!("{NOT_CONFIRMED_SAID} ({} {words})", status.as_u16())
-    } else {
-        format!("{REFUSED_SAID} ({}): {words}", status.as_u16())
-    };
+    let said = said_in_place(answer, NOT_CONFIRMED_SAID).await;
     let kept = typed.as_ref().map(|t| t.text.clone());
     // **The box read again under the redraw's bound** (CodeRabbit on
     // #411): a slow store read never holds a settled refusal; past the
@@ -1020,6 +1014,23 @@ async fn in_place(
         }
         .render(),
     )
+}
+
+/// **An answer of words alone, said above what is drawn in place**: refused,
+/// or `not_confirmed` where the write may have run.
+pub(super) async fn said_in_place(answer: Response, not_confirmed: &str) -> String {
+    let status = answer.status();
+    let not_known = crate::fault::not_known(&answer);
+    let words = match axum::body::to_bytes(answer.into_body(), 16 << 10).await {
+        Ok(words) => String::from_utf8_lossy(&words).into_owned(),
+        Err(_) => "the answer could not be read".to_owned(),
+    };
+    let failed = status.is_server_error() && status != StatusCode::SERVICE_UNAVAILABLE;
+    if not_known || failed {
+        format!("{not_confirmed} ({} {words})", status.as_u16())
+    } else {
+        format!("{REFUSED_SAID} ({}): {words}", status.as_u16())
+    }
 }
 
 /// **The box read** (`GET`): for every person holding a grant on the agent,

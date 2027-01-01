@@ -5758,6 +5758,7 @@ impl Inner {
                 let owed = async {
                     #[cfg(test)]
                     self.pause_at(AskPoint::AtGrants).await;
+                    Store::hold_checks_on(&mut hold, agent.as_str()).await?;
                     Store::load_held_on(&mut hold, agent.as_str()).await
                 };
                 match tokio::time::timeout_at(deadline, owed).await {

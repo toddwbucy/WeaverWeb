@@ -7531,7 +7531,9 @@ its button is "Check the model":
 **An agent's `load` is refused while its tuple has no `model_checked`** (the same ruling).
 The agent's tuple is the one its latest confirmed setup wrote. A person's `load` of an
 agent whose tuple's latest check is not `model_checked` at exit 0 is refused 409 before
-any frame, one refusal record naming the Check the model step. **An agent that has
+any frame, one refusal record naming the Check the model step. The load holds the agent's
+check from that read until its frame is placed: a check's row that would land between the
+two waits, and no frame leaves after a check kept as not passed. **An agent that has
 already loaded is not held** (rule B): one whose row has recorded a load at any time
 loads as before, so no running deployment is stopped by this act. The row records its
 first load from a `load` the gate admitted that admin answered at exit 0, in the insert

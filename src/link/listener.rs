@@ -2892,9 +2892,19 @@ fn transfer_bound(inner: &Inner) -> Duration {
     Duration::from_secs(crate::link::frames::TRANSFER_BOUND_SECS)
 }
 
-/// **admin-con's end landed**, and what the waiting Confirm hears: the
-/// state the store landed, or the end lost where the store could not land
-/// it, the row then ended where it can be.
+/// **The longest the landing of a transfer's end is waited on** before its
+/// COMMIT is sent.
+const LANDING_BOUND: Duration = Duration::from_secs(30);
+
+/// **admin-con's end landed**, and the waiting Confirm told: the state the
+/// store landed, or the end lost where the store could not land it, the row
+/// then ended where it can be.
+///
+/// **The landing is bounded until its COMMIT is sent** (Spec 8.3, #296),
+/// since the transfer's registration is gone and its bound no longer reaches
+/// it. Past `bound` the landing is dropped, so it never commits: the waiter
+/// hears the end lost, and the row is ended after. Once a COMMIT is sent the
+/// landing runs on, so the waiter and the row never disagree.
 async fn land_transfer_end(
     store: &Store,
     transfer: &str,
@@ -2902,23 +2912,41 @@ async fn land_transfer_end(
     reason: Option<String>,
     files: Vec<crate::link::frames::TransferFile>,
     plan: &crate::store::transfer::Plan,
-) -> crate::link::transfers::TransferEnd {
+    (bound, waiter): (
+        Duration,
+        oneshot::Sender<crate::link::transfers::TransferEnd>,
+    ),
+) {
     use crate::link::transfers::TransferEnd;
-    match store
-        .land_transfer(transfer, outcome, reason, &files, plan)
-        .await
-    {
-        Ok(Some(landed)) => TransferEnd::Done {
-            outcome: landed.state,
-            reason: landed.reason,
-            files,
-        },
-        Ok(None) => TransferEnd::Lost("the transfer had already ended".to_owned()),
-        Err(e) => {
-            tracing::error!("transfer {transfer}: its end could not be landed: {e:#}");
-            let why = "the transfer's end could not be recorded";
+    let why = "the transfer's end could not be recorded";
+    let landing = async move {
+        match store
+            .land_transfer(transfer, outcome, reason, &files, plan)
+            .await
+        {
+            Ok(Some(landed)) => TransferEnd::Done {
+                outcome: landed.state,
+                reason: landed.reason,
+                files,
+            },
+            Ok(None) => TransferEnd::Lost("the transfer had already ended".to_owned()),
+            Err(e) => {
+                tracing::error!("transfer {transfer}: its end could not be landed: {e:#}");
+                end_transfer_row(store, transfer, why).await;
+                TransferEnd::Lost(why.to_owned())
+            }
+        }
+    };
+    let until = tokio::time::Instant::now() + bound;
+    match deadline::until_commit(landing, until).await {
+        Ok(end) => {
+            let _ = waiter.send(end);
+        }
+        Err(Passed) => {
+            tracing::error!("transfer {transfer}: its end was not landed within its bound");
+            // Told first: the row's own write may stall where the landing did.
+            let _ = waiter.send(TransferEnd::Lost(why.to_owned()));
             end_transfer_row(store, transfer, why).await;
-            TransferEnd::Lost(why.to_owned())
         }
     }
 }
@@ -10404,12 +10432,18 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         // a task of its own so the connection reads on.
                         Some((waiter, plan)) => {
                             let store = inner.store.clone();
+                            let bound = self::transfer_bound(&inner).min(LANDING_BOUND);
                             tokio::spawn(async move {
-                                let end = land_transfer_end(
-                                    &store, &transfer, &outcome, reason, files, &plan,
+                                land_transfer_end(
+                                    &store,
+                                    &transfer,
+                                    &outcome,
+                                    reason,
+                                    files,
+                                    &plan,
+                                    (bound, waiter),
                                 )
                                 .await;
-                                let _ = waiter.send(end);
                             });
                         }
                         None => tracing::warn!(

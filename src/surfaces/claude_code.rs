@@ -519,6 +519,12 @@ pub(crate) async fn asked_then_from(
             },
             _ => None,
         };
+        // The context parts the person's post holds: any past them are the
+        // server's.
+        let own = match &ask {
+            ConsoleAsk::Claude(Ask::Send { context, .. }) => context.len(),
+            _ => 0,
+        };
         let mut turn = match &start {
             Some((mode, _)) => match turn_of(&store, &mut ask, *mode, &from).await {
                 Ok(turn) => turn,
@@ -545,6 +551,7 @@ pub(crate) async fn asked_then_from(
             *app_prompt = Some(in_use.text);
             *sent = mode;
         }
+        fit_line(&mut ask, own);
         if let Some(bytes) = serde_json::to_vec(&ask)
             .ok()
             .map(|line| line.len() + 1)
@@ -1047,6 +1054,41 @@ pub fn carry(context: &mut Vec<Context>, tests: Vec<Context>) {
                 context.push(Context::Text { name, text });
             }
             break;
+        }
+    }
+}
+
+/// **The server's parts of a send's context, cut to the request line as it
+/// is encoded** (#365): the line is JSON, where one byte may take six, so
+/// the raw room they were fitted to says nothing of it. The parts past
+/// `own`, the person's, are cut from the last until the line fits: the
+/// agent's facts keep their head and a test its tail, and a part left under
+/// its floor goes. Each raw byte cut is at least one byte of the line.
+fn fit_line(ask: &mut ConsoleAsk, own: usize) {
+    use super::claude_context::{AGENT_FLOOR, AGENT_TEXT, bounded};
+    loop {
+        let Ok(line) = serde_json::to_vec(ask) else {
+            return;
+        };
+        let over = (line.len() + 1).saturating_sub(service::REQUEST_BOUND);
+        let ConsoleAsk::Claude(Ask::Send { context, .. }) = ask else {
+            return;
+        };
+        if over == 0 || context.len() <= own {
+            return;
+        }
+        let Some(Context::Text { name, text }) = context.pop() else {
+            return;
+        };
+        // Eight more, for the facts' line that says they were cut.
+        let keep = text.len().saturating_sub(over + 8);
+        let text = if name == AGENT_TEXT {
+            (keep >= AGENT_FLOOR).then(|| bounded(text, keep))
+        } else {
+            (keep >= 64).then(|| crate::store::claude_conversation::tail(&text, keep).to_owned())
+        };
+        if let Some(text) = text {
+            context.push(Context::Text { name, text });
         }
     }
 }

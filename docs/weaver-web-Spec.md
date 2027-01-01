@@ -4251,7 +4251,11 @@ send, else refused before any record with its sentence. **The turn records its p
 (`claude_turn.page`, migration `0070`, `loop` or `prepare`); a row saved before it has none and
 is read as `loop`, where every earlier turn was asked. Its chip is the entry's key.
 `proposed-state.json` is read back whichever page asked: a turn from the Claude Code page may
-propose state, which lands or is held on the Prepare state page. The note is at most 32 KiB and
+propose state, which lands or is held on the Prepare state page. **What the server adds to a
+turn's context, the note and the tests, is fitted to the 2 MiB request line as it is encoded**
+(#365), where one byte may take six: they are cut from the last, the note keeping its head and
+a test its tail, before the turn is refused for the line. The app prompt is never cut, so a
+post that leaves it no room in the line is refused 413. The note is at most 32 KiB and
 never more than the room the person's own context leaves in the run's bound, as the send counts
 it, cut saying so; under 256 bytes of room it is left out and the send goes as the person wrote
 it. **It is cut from its tail**: the selection's line first, then the steps with no code from

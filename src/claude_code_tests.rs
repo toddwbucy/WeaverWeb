@@ -1721,3 +1721,66 @@ async fn each_app_prompt_write_lands_when_its_request_is_dropped() {
         "{page}"
     );
 }
+
+/// **A turn whose own message and context fit the service's request line is
+/// sent** (#365): the agent's facts are cut to the room the line has as it
+/// is encoded, and the turn is not refused for them.
+/// Perturbation: take `fit_line` out of the send, and the turn is refused
+/// 413.
+#[tokio::test]
+async fn the_servers_additions_are_fitted_to_the_line_as_encoded() {
+    use crate::claude::service::REQUEST_BOUND;
+    use crate::claude_conversation_tests::{Turns, rigged};
+    use crate::surfaces::claude_context::AGENT_TEXT;
+
+    // A quote is one byte raw and two in the line.
+    let message = "\"".repeat(crate::claude::run::MESSAGE_BOUND);
+    let body = |karl: &str, context: usize| {
+        serde_json::json!({
+            "ask": "send", "message": message, "agent": karl,
+            "context": [{"text": {"name": "log", "text": "\"".repeat(context)}}],
+        })
+        .to_string()
+    };
+    let turns = Turns::new();
+    // The line of a small turn, which measures what the server adds.
+    let Some((measured, karl)) = rigged(&turns).await else {
+        return;
+    };
+    let (_, session) = measured.admin("ada").await;
+    let small = body(karl.as_str(), 1);
+    let (status, _, answer) = ask(&measured.surface(), &small, &session).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let line = measured
+        .claude
+        .seen()
+        .into_iter()
+        .find(|line| line.starts_with('{') && line.contains(r#""send""#))
+        .expect("the send's line");
+    let sent: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let facts = sent["context"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|part| part["text"]["name"] == AGENT_TEXT)
+        .expect("the agent's facts ride with the turn");
+    let facts = serde_json::to_vec(facts).unwrap().len() + 1;
+    let without_facts = line.len() + 1 - facts;
+    // Without the facts the line has half their size to spare.
+    let context = 1 + (REQUEST_BOUND - without_facts - facts / 2) / 2;
+    assert!(without_facts + 2 * (context - 1) <= REQUEST_BOUND);
+    assert!(without_facts + 2 * (context - 1) + facts > REQUEST_BOUND);
+
+    let Some((rig, karl)) = rigged(&turns).await else {
+        return;
+    };
+    let (_, session) = rig.admin("ada").await;
+    let large = body(karl.as_str(), context);
+    let (status, _, answer) = ask(&rig.surface(), &large, &session).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the person's parts fit the line, and the turn was refused for the {facts} bytes the \
+         server added: {answer}"
+    );
+}

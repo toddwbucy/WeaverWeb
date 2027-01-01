@@ -816,5 +816,6 @@ struct OriginRefusedPage {
 /// The `Origin` check laid over a whole router, the server's and a test's
 /// alike, so no route that changes state stands outside it.
 pub fn guard(app: axum::Router, policy: Policy) -> axum::Router {
+    super::mark_sign_in_off(policy.standing.as_deref().map(Standing::name));
     app.layer(axum::middleware::from_fn_with_state(policy, origin_check))
 }

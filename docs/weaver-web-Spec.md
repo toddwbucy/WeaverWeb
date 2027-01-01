@@ -2289,7 +2289,10 @@ it decides are stated here and in section 2.8, and the reasons are there.
   its config stops naming the person, names `passkey` beside `token` in
   `sign_in` with `origin` and `rp_id` set, and it is started again; each
   person then enrolls a passkey. That switch is the operator's own. The member stays in the code for a server that tests
-  use. In the operator's words, 2026-11-21: "Take
+  use. **While the member stands no page offers Sign out**, which would change
+  nothing a person sees: the bar says in its place that sign-in is off and who
+  every request is served as, and the sign-in page says the same. In the
+  operator's words, 2026-11-21: "Take
   down the user authentication. Just come to an empty page. No sign in right
   now. When we have everything built out and we're ready to do a release, then
   we can look at a sign in page and add all that authentication security." And

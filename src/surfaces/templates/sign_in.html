@@ -10,6 +10,9 @@
     alone renders as it did before the token existed. -#}
 <h1>Sign in</h1>
 <p class="lede">{% if !passkey %}Give your name and the sign-in token the host printed for you.{% else if token %}Give your name, then answer your passkey or give the sign-in token the host printed for you.{% else %}Give your name, then answer your passkey.{% endif %}</p>
+{%- if let Some(standing) = crate::surfaces::sign_in_off() %}
+<p class="note"><span class="status warn">sign-in is off</span> This server is set to serve every request as {{ standing }}, and signing in here changes nothing.</p>
+{%- endif %}
 {%- if passkey %}
 <section class="pane">
   <header><h2>Your passkey</h2><span class="backing built">built</span></header>

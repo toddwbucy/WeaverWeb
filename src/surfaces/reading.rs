@@ -2711,7 +2711,7 @@ mod stop_view_tests {
             recheck: tokio::time::interval_at(tokio::time::Instant::now() + recheck, recheck),
             stopping: windows.stopping(),
             cut,
-            store: Store { pool },
+            store: Store::of(pool),
             policy: crate::surfaces::gate_tests::policy(),
             // A session's cookie, so the re-check reads the store.
             headers: HeaderMap::from_iter([(

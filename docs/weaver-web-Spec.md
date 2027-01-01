@@ -7502,7 +7502,10 @@ its button is "Check the model":
    `model_mismatch`; and `path` and `reason` for `model_unread`. A fault or `unknown` is
    kept as such. A write of the row that fails is tried again, five times over 15 seconds,
    keyed by the ask's first record so a landed row is never written twice; the step draws
-   the check running meanwhile.
+   the check running meanwhile. **An answer whose row is never kept is said so**: the step
+   draws no older row of the tuple as its check, says the answer was not kept and offers
+   Check the model again, until a later check's row is kept. The server holds this in memory,
+   so a restart draws the older row again; the load's gate reads the rows alone.
 4. **On `model_checked` at exit 0** the part is done and the step
    leads on to State (section 6.6): a person who waits on the step is brought there by its
    next read, and a press whose check has passed before its page is drawn lands there at once,

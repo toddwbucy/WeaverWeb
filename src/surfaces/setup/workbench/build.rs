@@ -356,6 +356,9 @@ async fn check(
     while seams.checking.running(&tuple).is_some() {
         tokio::time::sleep(LOOK).await;
     }
+    if store.check_unkept(&tuple) {
+        return Err(crate::store::model_check::NOT_KEPT.to_owned());
+    }
     match store
         .latest_model_check(&tuple)
         .await
@@ -363,7 +366,7 @@ async fn check(
     {
         Some(check) if check.passed() => Ok(()),
         Some(check) => Err(confirm::check_said(&check)),
-        None => Err("The check's answer was not kept: press Check the model again.".to_owned()),
+        None => Err(crate::store::model_check::NOT_KEPT.to_owned()),
     }
 }
 

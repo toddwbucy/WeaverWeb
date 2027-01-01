@@ -110,10 +110,10 @@ pub const NOT_THE_PROMPT_FORM: &str = "The form is not the prompt box's: it carr
 pub const NOT_THE_INSTALL_FORM: &str =
     "The form is not Install prompt's: it names one saved version, once.";
 
-/// **The mark of the shipped default** (the operator's word of
-/// 2026-12-08): the box holds it where no version is saved.
 /// **What Install prompt takes away**, said beside its button (Spec 6.3).
 pub const PROMPT_REPLACES: &str = "Install prompt replaces all of the agent's state with the prompt alone: every entry that the agent holds goes.";
+/// **The mark of the shipped default** (the operator's word of
+/// 2026-12-08): the box holds it where no version is saved.
 pub const SHIPPED_MARK: &str = "The shipped default, not saved yet.";
 /// The box holds text a save refused, as typed.
 pub const TYPED_NOT_SAVED: &str = "The text above is as typed, not saved.";

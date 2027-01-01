@@ -10404,6 +10404,8 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         // **The `show` asked at the door's last close** (Spec 2.12, 7.2),
         // while its answer or a re-ask is owed. Any door frame ends it.
         let mut close_show: Option<CloseShow> = None;
+        // When `show` is asked for the events whose row was not written.
+        let mut missed_show: Option<tokio::time::Instant> = None;
         // When the read's silence window began. A re-ask resumes the read
         // without starting the window again, so a re-ask never stretches
         // the silence bound.
@@ -10434,6 +10436,18 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     let reasks = close_show.as_ref().map_or(0, |c| c.reasks) + 1;
                     match ask_show(&inner, &agent.agent_id, &tx, &asks, &mut close_rx).await {
                         Ok(id) => close_show = Some(CloseShow { id, reasks, due: None }),
+                        Err(why) => {
+                            reason = why;
+                            break;
+                        }
+                    }
+                    resumed = true;
+                    continue;
+                }
+                _ = reask_at(missed_show) => {
+                    missed_show = None;
+                    match ask_show(&inner, &agent.agent_id, &tx, &asks, &mut close_rx).await {
+                        Ok(id) => close_show = Some(CloseShow { id, reasks: 0, due: None }),
                         Err(why) => {
                             reason = why;
                             break;
@@ -10632,9 +10646,20 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                                 // of it does. As a close's: the server's own
                                 // ask, holding nothing.
                                 Ok(outs) => {
-                                    let ended = inner.carry_catch(&agent.agent_id, &tx, outs).await
-                                        && close_shows;
+                                    let Carried { ended, missed } =
+                                        inner.carry_catch(&agent.agent_id, &tx, outs).await;
+                                    // **An event that changes the row and was
+                                    // not written is made good by a `show`**
+                                    // (Spec 7.11): no replay brings it again.
+                                    // One ask a gap later serves all of them,
+                                    // and a store that failed has come back.
+                                    if missed && close_shows {
+                                        missed_show.get_or_insert_with(|| {
+                                            tokio::time::Instant::now() + inner.close_reask()
+                                        });
+                                    }
                                     let asks_show = ended
+                                        && close_shows
                                         && match bounded(
                                             inner.reads_unloaded(&agent.agent_id),
                                             inner.silence,
@@ -11708,6 +11733,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     caught_up = !open || feeds;
                     boundary = tail;
                     close_show = None;
+                    missed_show = None;
                     // An opening asks where the ceiling grants `show`; a
                     // close only of a connection that takes one.
                     let asks_show = if open {
@@ -12196,6 +12222,14 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         "link from {peer}: {} ({plane}) incarnation {incarnation} closed",
         agent.agent_id
     );
+}
+
+/// **What the catch's answers to a line held**: a run's `end`, and an event
+/// that changes the agent's row and could not be written there.
+#[derive(Debug, Clone, Copy, Default)]
+struct Carried {
+    ended: bool,
+    missed: bool,
 }
 
 /// The instance a feed report names.
@@ -12703,15 +12737,14 @@ impl Inner {
     /// **What the catch answers for a line or a report** (Spec 7.11): an
     /// event taken as the relay's are, and a frame for admin-con. The
     /// catch holds the line already, and no replay brings it again, so an
-    /// event whose landing failed still enters the window. Whether a run's
-    /// `end` was among them.
+    /// event whose landing failed still enters the window, and is told of.
     async fn carry_catch(
         &self,
         agent: &AgentId,
         tx: &mpsc::Sender<ToClient>,
         outs: Vec<crate::link::catch::Out>,
-    ) -> bool {
-        let mut ended = false;
+    ) -> Carried {
+        let mut carried = Carried::default();
         for out in outs {
             match out {
                 crate::link::catch::Out::Event(event) => {
@@ -12719,14 +12752,15 @@ impl Inner {
                         tracing::warn!(
                             "{agent}: a caught event's landing failed; the event enters the window"
                         );
+                        carried.missed = true;
                         self.show_live(agent, event);
                     }
                 }
                 crate::link::catch::Out::Send(frame) => send(tx, frame).await,
-                crate::link::catch::Out::Ended => ended = true,
+                crate::link::catch::Out::Ended => carried.ended = true,
             }
         }
-        ended
+        carried
     }
 
     /// The event into the agent's live window, where the window takes it.

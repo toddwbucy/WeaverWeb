@@ -3595,6 +3595,65 @@ async fn a_run_that_ends_with_no_unload_is_read_by_show() {
     assert!(r.lab.listener.at_rest(&r.karl.id, HOUR));
 }
 
+/// **A caught event whose row could not be written is made good by a `show`**
+/// (Spec 7.11, #695): the catch holds the line, so no replay brings the event
+/// again, and the row would say what stood before it until the next opening.
+#[tokio::test]
+async fn an_event_whose_row_was_not_written_is_read_by_show() {
+    let Some(mut r) = rig().await else { return };
+    let row = |state: &'static str| {
+        move |a: &super::register::Agent| a.load_state.as_deref() == Some(state)
+    };
+    dialled_again(&mut r).await;
+    let FromClient::Hello { agent, plane, .. } = hello("karl") else {
+        unreachable!()
+    };
+    let capabilities = [capability::FEED, capability::CLOSE_SHOW];
+    r.fake
+        .send(FromClient::Hello {
+            agent,
+            plane,
+            tail: None,
+            ceiling: Some(vec!["show".into()]),
+            door: Some(false),
+            no_transfer: None,
+            uid: None,
+            capabilities: Some(capabilities.iter().map(|c| c.to_string()).collect()),
+        })
+        .await;
+    let id = shown_asked(&mut r).await;
+    said_state(&mut r, id, "unloaded").await;
+    r.lab
+        .wait_for(&r.karl.id, "unloaded", row("unloaded"))
+        .await;
+    let turn = r#""event":{"kind":"turn.started","run":"r1","turn":"t-1","sequence":1,"wall_ms":1798480800001,"payload":{}}"#;
+    let next = turn
+        .replace("t-1", "t-2")
+        .replace(r#""sequence":1"#, r#""sequence":2"#);
+    let lines = [feed(I01), RUN.to_owned(), turn.to_owned(), next];
+    let lines = chain(1, ZEROS, &lines);
+    r.instance(I01).await;
+    for (n, bytes) in (1..3).zip(&lines) {
+        r.send(I01, n, bytes).await;
+    }
+    r.stored(I01, 2).await;
+    // Two rows that were not written, and one ask for both.
+    r.lab.listener.set_close_reask(Duration::from_secs(2));
+    for n in [3, 4] {
+        r.lab.listener.fail_next_land();
+        r.send(I01, n, &lines[n as usize - 1]).await;
+        let seen = taken_all(&mut r).await;
+        let asked = |f: &ToClient| matches!(f, ToClient::Verb { .. });
+        assert!(!seen.iter().any(asked), "{n}: {seen:?}");
+    }
+    let id = shown_asked(&mut r).await;
+    let seen = taken_all(&mut r).await;
+    let asked = |f: &ToClient| matches!(f, ToClient::Verb { .. });
+    assert!(!seen.iter().any(asked), "{seen:?}");
+    said_state(&mut r, id, "active").await;
+    r.lab.wait_for(&r.karl.id, "active", row("active")).await;
+}
+
 /// **A connection revoked while a run's end is read is closed there** (Spec
 /// 7.11, 2.12): the row's read is bounded by the close, whose one signal it
 /// takes, so the close ends the connection and asks nothing more of it.

@@ -192,7 +192,6 @@ struct State {
     held: VecDeque<(String, u64, Arc<Vec<u8>>)>,
     held_bytes: u64,
     hole: Option<Hole>,
-    full: bool,
     failing: bool,
     /// **A `feed_stored` whose send failed**, sent again at the writer's
     /// next pass: a held agent writes nothing new, so no later commit
@@ -260,6 +259,16 @@ struct Hole {
     why: Why,
     asked: Option<Instant>,
     past: Option<u64>,
+}
+
+impl State {
+    /// **Whether the catch is full for the agent**: a line found no room, and
+    /// the server has not asked for it again. Read from the hole, so it ends
+    /// wherever the hole does, at a new opening of the connection among them.
+    fn is_full(&self) -> bool {
+        let full = |h: &Hole| h.why == Why::Full && h.asked.is_none();
+        self.hole.as_ref().is_some_and(full)
+    }
 }
 
 enum Item {
@@ -830,7 +839,7 @@ impl Catch {
         let state = agent.state.lock().expect("state");
         Standing {
             linked: state.link.as_ref().is_some_and(|l| !l.is_closed()),
-            full: state.full,
+            full: state.is_full(),
             failing: state.failing,
         }
     }
@@ -1266,28 +1275,25 @@ impl Catch {
                 asked: None,
                 past: None,
             });
-            if !state.full {
-                state.full = true;
-                let (subject, summary) = if over_agent {
-                    (
-                        "trace catch full",
-                        format!(
-                            "the trace's catch for this agent is full: {} bytes wait for the trace store; lines arriving are not caught, and the agent's service holds them",
-                            state.held_bytes
-                        ),
-                    )
-                } else {
-                    (
-                        "trace catch full",
-                        format!(
-                            "the trace's catch is full across agents: {total} bytes wait for the trace store, {} of them this agent's; its lines arriving are not caught, and the agent's service holds them",
-                            state.held_bytes
-                        ),
-                    )
-                };
-                tracing::error!("{id}: {summary}");
-                self.raise(id, subject, summary.clone(), summary);
-            }
+            let (subject, summary) = if over_agent {
+                (
+                    "trace catch full",
+                    format!(
+                        "the trace's catch for this agent is full: {} bytes wait for the trace store; lines arriving are not caught, and the agent's service holds them",
+                        state.held_bytes
+                    ),
+                )
+            } else {
+                (
+                    "trace catch full",
+                    format!(
+                        "the trace's catch is full across agents: {total} bytes wait for the trace store, {} of them this agent's; its lines arriving are not caught, and the agent's service holds them",
+                        state.held_bytes
+                    ),
+                )
+            };
+            tracing::error!("{id}: {summary}");
+            self.raise(id, subject, summary.clone(), summary);
             return Ok(out);
         }
         let hash = sha256_hex(&bytes);
@@ -1637,7 +1643,6 @@ impl Catch {
                     && total < self.inner.cfg.total_bytes);
             if room {
                 h.asked = Some(Instant::now());
-                state.full = false;
                 due.push(ToClient::FeedFrom {
                     instance: f.instance.clone(),
                     n: h.at,
@@ -1650,12 +1655,7 @@ impl Catch {
     /// Whether anything is owed, for the writer's next pass.
     fn owes(&self, agent: &Agent) -> bool {
         let state = agent.state.lock().expect("state");
-        state.link.is_some()
-            && (state.owed.is_some()
-                || state
-                    .hole
-                    .as_ref()
-                    .is_some_and(|h| h.why == Why::Full && h.asked.is_none()))
+        state.link.is_some() && (state.owed.is_some() || state.is_full())
     }
 
     /// **Stored**: the writer committed every line through `n` of
@@ -1701,7 +1701,6 @@ impl Catch {
                     instance: f.instance.clone(),
                     n: h.at,
                 });
-                state.full = false;
             }
         }
         frames
@@ -2537,6 +2536,7 @@ fn raise(alerts: &Alerts, id: &AgentId, subject: &str, summary: String, detail: 
             detail,
             first: None,
             options: Vec::new(),
+            run: None,
             source: "server",
             once: false,
         },
@@ -2994,7 +2994,11 @@ async fn take_drop(
             }
             match sync_folder(&folder(dir, agent.id.as_str(), &feed_id)).await {
                 Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                // **A file is gone only where its folder stands**: with the trace
+                // store away it seems gone, and comes back with it.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => left.push(
+                    "the feed's folder is not there now, so the file may still stand where the trace store is".to_owned(),
+                ),
                 Err(e) => left.push(format!("syncing the feed's folder: {e}")),
             }
             let left = (!left.is_empty()).then(|| left.join("; "));

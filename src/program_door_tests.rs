@@ -219,6 +219,7 @@ pub(crate) fn message(key: &str, body: Value) -> Request<Body> {
 /// and the gate's close its end.
 #[tokio::test]
 async fn a_message_goes_and_its_record_names_the_program() {
+    crate::test_dir::clear_of_midnight().await;
     let Some(mut r) = rig(5).await else { return };
     let (status, talk) = r.talk().await;
     assert_eq!(status, StatusCode::OK);
@@ -434,6 +435,7 @@ async fn the_agent_refuses_by_how_it_stands() {
 /// **One message at a time, and so many in a day**, a day in UTC.
 #[tokio::test]
 async fn one_is_under_way_and_the_day_is_counted() {
+    crate::test_dir::clear_of_midnight().await;
     let Some(mut r) = rig(2).await else { return };
     assert_eq!(r.sends(1, RUN, SAID).await.0, StatusCode::ACCEPTED);
     let (id, _) = take_turn(&mut r.gate).await;

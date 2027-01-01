@@ -362,7 +362,8 @@ fn a_not_held_or_a_later_unloaded_show_clears_the_hold() {
 /// told the hold is gone, a refusal takes a release's place (the Planner's
 /// review of #459, m1) and a release never takes a refusal's, the
 /// superseded asking is told so, and only the standing asking's end keeps
-/// the last answer's words on the hold.
+/// the last answer's words on the hold. The hold read again from an
+/// opening's replay keeps the asking that stands.
 ///
 /// Perturbations (each measured 2026-12-16): let any press mark the hold,
 /// and two releases ask again at once; let no answer take another's place,
@@ -384,6 +385,11 @@ fn a_hold_is_asked_again_by_one_press_at_a_time() {
         Start::AlreadyAsking(HeldAnswer::Release)
     );
     assert_eq!(holds.still_asking(&ag, RUN, TURN, release), Still::Mine);
+    // An opening reads the record again while the release is asked.
+    holds.said(&ag, RUN, TURN, "busy".into());
+    holds.observe(&ag, read(&held_record(), at(2)));
+    assert_eq!(holds.still_asking(&ag, RUN, TURN, release), Still::Mine);
+    assert_eq!(holds.of(&ag).unwrap().said.as_deref(), Some("busy"));
     let Start::Started(refuse) = holds.start_asking(&ag, RUN, TURN, HeldAnswer::Refuse) else {
         panic!("a refusal takes a release's place");
     };

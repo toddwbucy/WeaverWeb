@@ -57,10 +57,6 @@ const AUTHORITY_INIT_TEMPLATE: &str =
     include_str!("../install/units/weaver-web-authority-init.service.in");
 const DUMP_TEMPLATE: &str = include_str!("../install/units/weaver-web-dump.service.in");
 const DUMP_TIMER_TEMPLATE: &str = include_str!("../install/units/weaver-web-dump.timer.in");
-/// **Claude Code's two units** (Spec 2.16 and 8.4): `weaver-claude`'s and
-/// `weaver-wire-test`'s, plain units on the console's machine.
-pub const CLAUDE_UNIT: &str = "weaver-claude.service";
-pub const WIRE_TEST_UNIT: &str = "weaver-wire-test.service";
 
 pub(crate) const CLAUDE_TEMPLATE: &str = include_str!("../install/units/weaver-claude.service.in");
 pub(crate) const WIRE_TEST_TEMPLATE: &str =

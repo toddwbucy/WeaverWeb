@@ -73,6 +73,7 @@ impl Drafts {
                         "path": path, "size": 0, "bytes": "",
                     }})
                     .to_string(),
+                    "mute" => "not an answer".to_owned(),
                     word => refused(word, "the file could not be written"),
                 }
             }
@@ -432,6 +433,33 @@ async fn a_save_that_wrote_nothing_keeps_the_persons_text() {
     assert_eq!(drafts.get("put_turn.py"), None);
 }
 
+/// **A save without an answer keeps the person's text** (#701): where the
+/// service was asked and gave no answer that can be read, the page says that the
+/// file may have been written, and where it could not be reached, that nothing
+/// was saved. The text is on the page both times.
+#[tokio::test]
+async fn a_save_without_an_answer_keeps_the_persons_text() {
+    use crate::surfaces::loop_hand::{NOT_SENT, SENT_NO_ANSWER};
+    let drafts = Drafts::default();
+    let Some((o, app, fake)) = rigged(true, &drafts).await else {
+        return;
+    };
+    step_drawn(&o, "put_turn", LEGS).await;
+    *drafts.refuse.lock().unwrap() = Some("mute");
+    let (status, _, page) = save(&app, &o, "wire", "absent", "kept = 4\n").await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{page}");
+    assert!(page.contains("kept = 4"), "{page}");
+    assert!(page.contains(SENT_NO_ANSWER), "{page}");
+    assert!(page.contains("Save your text over put_turn.py"), "{page}");
+
+    drop(fake);
+    let (status, _, page) = save(&app, &o, "wire", "absent", "kept = 5\n").await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{page}");
+    assert!(page.contains("kept = 5"), "{page}");
+    assert!(page.contains(NOT_SENT), "{page}");
+    assert!(!page.contains(SENT_NO_ANSWER), "{page}");
+}
+
 /// **A person whose `operator` ended while a save ran gets the refusal that
 /// the page itself gives, and no file** (Spec 6.3; #398's class): the grant
 /// is taken away as the service answers the write.
@@ -670,6 +698,9 @@ async fn the_ask_path_refuses_a_write() {
     let Some(o) = operated(&["show"]).await else {
         return;
     };
+    let granted =
+        crate::host::grant_add(o.rig.store(), &o.ada, "operator", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
     let answering = drafts.clone();
     let fake = Fake::start(move |line| answering.answer(line)).await;
     let app = o

@@ -200,8 +200,9 @@ pub(super) async fn unload(
     seams: &Reading,
     headers: &HeaderMap,
     agent: &AgentId,
+    run: Option<String>,
 ) -> Response {
-    let verb = Asking::Verb("unload".to_owned());
+    let verb = Asking::Verb("unload".to_owned(), run);
     let shown = match asked(store, seams, headers, agent.as_str(), verb).await {
         Ok(placed) => placed.shown,
         Err(refused) => return refused,

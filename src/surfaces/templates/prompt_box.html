@@ -35,6 +35,7 @@
 <p class="note read">{{ b.installed_said }}</p>
 <form method="post" action="/agents/{{ b.agent_id }}/prepare/prompt" hx-post="/agents/{{ b.agent_id }}/prepare/prompt" hx-target="#prompt-box" hx-swap="innerHTML">
 <input type="hidden" name="version" value="{{ b.version }}">
+<p class="note" id="prompt-replaces">{{ b.replaces }}</p>
 {%- if b.install_offered %}
 <button type="submit" class="verb">Install prompt</button>
 {%- else %}

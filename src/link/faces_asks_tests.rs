@@ -967,6 +967,12 @@ async fn the_loop_door_judges_a_read_and_a_list_by_the_ask() {
     }
 }
 
+/// Each channel's last kept conversation, as the channels' page reads it.
+async fn kept_of(lab: &Lab, agent: &AgentId) -> Vec<KeptConversation> {
+    let read = lab.store.kept_and_emptying(agent).await.unwrap();
+    read.kept.into_iter().map(|(kept, _)| kept).collect()
+}
+
 /// **A channel's conversation set reaches admin-con, and the last kept
 /// value is read from the sets their outcomes kept** (Spec 7.12; the
 /// operator's ruling of 2026-12-18, Q2): the frame carries the channel and
@@ -1069,7 +1075,7 @@ async fn a_conversation_set_reaches_admin_con_and_the_kept_value_is_the_latest_k
         assert!(outcome_of(&lab, &first.0).await.is_some(), "{first:?}");
     }
     assert_eq!(
-        lab.store.kept_conversations(&karl.id).await.unwrap(),
+        kept_of(&lab, &karl.id).await,
         [
             KeptConversation {
                 channel: 0,
@@ -1129,10 +1135,8 @@ async fn a_conversation_set_reaches_admin_con_and_the_kept_value_is_the_latest_k
         assert!(answered.is_ok(), "{answered:?}");
     }
     assert_eq!(
-        lab.store
-            .kept_conversations(&karl.id)
+        kept_of(&lab, &karl.id)
             .await
-            .unwrap()
             .into_iter()
             .find(|k| k.channel == 4)
             .and_then(|k| k.conversation),
@@ -1158,14 +1162,7 @@ async fn a_conversation_set_reaches_admin_con_and_the_kept_value_is_the_latest_k
     fake.expect_refusal_frame(Refusal::Malformed).await;
     let answered = tokio::time::timeout(SOON, asked).await.unwrap().unwrap();
     assert!(answered.is_err(), "{answered:?}");
-    assert!(
-        !lab.store
-            .kept_conversations(&karl.id)
-            .await
-            .unwrap()
-            .iter()
-            .any(|k| k.channel == 3)
-    );
+    assert!(!kept_of(&lab, &karl.id).await.iter().any(|k| k.channel == 3));
 
     for statement in [
         "UPDATE conversation_set SET conversation = 'q'",

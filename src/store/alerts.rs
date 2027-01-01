@@ -91,6 +91,9 @@ pub struct Raise {
     pub first: Option<String>,
     /// A decision prompt's options.
     pub options: Vec<String>,
+    /// **The run a prompt is about** (migration `0101`), none where the alert
+    /// is about no run or its name is not known.
+    pub run: Option<String>,
     /// **Where it came from** (migration `0020`): `server`, `admin` (the
     /// box's `admin.log`), `admin-con`, `gate-con` or `trace`.
     pub source: &'static str,
@@ -103,18 +106,19 @@ pub struct Raise {
 /// A raise's one statement: an insert resolving its conflict on the open
 /// alert's index.
 const RAISE: &str = "INSERT INTO alert (agent_id, kind, subject, source, summary, detail, \
-     first_record, options) VALUES ($1, $2, $3, $8, $4, $5, $6, $7) \
+     first_record, options, run) VALUES ($1, $2, $3, $8, $4, $5, $6, $7, $9) \
      ON CONFLICT (agent_id, kind, subject) WHERE acknowledged_at IS NULL \
      DO UPDATE SET last_at = now(), occurrences = alert.occurrences + 1, \
      version = alert.version + 1, summary = EXCLUDED.summary, \
      detail = EXCLUDED.detail, first_record = EXCLUDED.first_record, \
-     options = EXCLUDED.options, source = EXCLUDED.source, restored_at = NULL \
+     options = EXCLUDED.options, run = EXCLUDED.run, source = EXCLUDED.source, \
+     restored_at = NULL \
      RETURNING alert_id";
 
 /// A raise once ever's one statement: an insert where none stands.
 const RAISE_ONCE: &str = "INSERT INTO alert (agent_id, kind, subject, source, summary, detail, \
-     first_record, options) \
-     SELECT $1, $2, $3, $8, $4, $5, $6, $7 WHERE NOT EXISTS ( \
+     first_record, options, run) \
+     SELECT $1, $2, $3, $8, $4, $5, $6, $7, $9 WHERE NOT EXISTS ( \
        SELECT 1 FROM alert WHERE agent_id = $1 AND kind = $2 AND subject = $3) \
      ON CONFLICT (agent_id, kind, subject) WHERE acknowledged_at IS NULL DO NOTHING \
      RETURNING alert_id";
@@ -134,6 +138,7 @@ async fn raise_in(conn: &mut sqlx::PgConnection, raise: &Raise) -> anyhow::Resul
         .bind(&raise.first)
         .bind(&raise.options)
         .bind(raise.source)
+        .bind(&raise.run)
         .fetch_one(&mut *conn)
         .await?;
     Ok(Some(id))
@@ -155,6 +160,7 @@ async fn raise_once_in(
         .bind(&raise.first)
         .bind(&raise.options)
         .bind(raise.source)
+        .bind(&raise.run)
         .fetch_optional(&mut *conn)
         .await?)
 }
@@ -284,6 +290,8 @@ pub struct Alert {
     pub detail: String,
     pub first_record: Option<String>,
     pub options: Vec<String>,
+    /// The run a prompt is about, none where it names none.
+    pub run: Option<String>,
     pub raised_at: chrono::DateTime<chrono::Utc>,
     pub last_at: chrono::DateTime<chrono::Utc>,
     pub occurrences: i32,
@@ -421,7 +429,7 @@ impl Store {
     pub async fn alerts_on(&self, agent: &AgentId, limit: i64) -> anyhow::Result<Vec<Alert>> {
         Ok(sqlx::query_as(
             "SELECT alert_id, agent_id, kind, subject, source, summary, detail, first_record, \
-             options, raised_at, last_at, occurrences, restored_at, version, acknowledged_at, \
+             options, run, raised_at, last_at, occurrences, restored_at, version, acknowledged_at, \
              acknowledged_by FROM alert WHERE agent_id = $1 \
              ORDER BY (acknowledged_at IS NULL) DESC, last_at DESC LIMIT $2",
         )
@@ -435,7 +443,7 @@ impl Store {
     pub async fn alert(&self, alert: &str) -> anyhow::Result<Option<Alert>> {
         Ok(sqlx::query_as(
             "SELECT alert_id, agent_id, kind, subject, source, summary, detail, first_record, \
-                 options, raised_at, last_at, occurrences, restored_at, version, acknowledged_at, \
+                 options, run, raised_at, last_at, occurrences, restored_at, version, acknowledged_at, \
                  acknowledged_by FROM alert WHERE alert_id = $1",
         )
         .bind(alert)

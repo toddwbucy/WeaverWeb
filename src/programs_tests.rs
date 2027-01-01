@@ -419,6 +419,7 @@ async fn the_store_checks_the_right_and_the_bound_by_itself() {
 /// where it has an end, and one at most is under way.
 #[tokio::test]
 async fn the_schema_holds_the_programs_records_together() {
+    crate::test_dir::clear_of_midnight().await;
     let Some(fresh) = fresh_store().await else {
         return;
     };

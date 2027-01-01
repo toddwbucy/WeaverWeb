@@ -1009,6 +1009,10 @@ pub enum VerbError {
     /// one under way or the day's count: nothing was sent, and the ask's
     /// first is answered `failed`.
     NotTaken(NotTaken),
+    /// **The run that is loaded is not the one the verb was pressed for**
+    /// (Spec 2.13), or its name is not known: nothing was sent, and the ask's
+    /// first is answered `failed`.
+    AnotherRun { verb: String },
     /// The server is taking no more asks now, or none more of this
     /// person's: nothing was asked and nothing recorded.
     Shed,
@@ -1081,6 +1085,10 @@ impl std::fmt::Display for VerbError {
             ),
             VerbError::FirstWaits => f.write_str(FIRST_WAITS),
             VerbError::NotTaken(refused) => refused.fmt(f),
+            VerbError::AnotherRun { verb } => write!(
+                f,
+                "the page showed another run of the agent than the one that this server knows to be loaded now, so the {verb} was not asked. Load the page again, read how the agent stands, and press again if you still want it"
+            ),
             VerbError::Shed => write!(
                 f,
                 "the server is taking no more asks now; nothing was asked, ask again"
@@ -1117,6 +1125,13 @@ const GATE_REQUEST_BOUND: usize = 16 * 1024;
 #[derive(Debug)]
 pub enum Act {
     Verb(String),
+    /// **A verb pressed for one run** (Spec 2.13): it goes only while that
+    /// run is the loaded one, judged at its frame. `run` is none where the
+    /// page that offered it knew of none.
+    VerbOfRun {
+        verb: String,
+        run: Option<String>,
+    },
     Turn(TurnText),
     /// **The agent's wire file, installed from a saved version** (Spec 7.4).
     InstallLoop(LoopInstall),
@@ -1499,7 +1514,40 @@ impl std::fmt::Debug for TurnText {
     }
 }
 
+/// **The verbs that act on a run that stands** (Spec 2.13). Each other verb
+/// begins a run or acts on none.
+const OF_A_RUN: [&str; 4] = ["unload", "force-unload", "save-point", STOP];
+const STOP: &str = "stop";
+
 impl Act {
+    /// **A verb that a page asked, for the run that it showed** (Spec 2.13),
+    /// none or empty where it showed none.
+    pub fn pressed(verb: impl Into<String>, run: Option<String>) -> Act {
+        let verb = verb.into();
+        match OF_A_RUN.contains(&verb.as_str()) {
+            true => Act::VerbOfRun {
+                verb,
+                run: run.filter(|run| !run.is_empty()),
+            },
+            false => Act::Verb(verb),
+        }
+    }
+
+    /// **Whether the act may go while the run `named` is the loaded one.** A
+    /// page that named a run is refused where the loaded one's name is not
+    /// known, since it may be another. Where neither names one the act goes,
+    /// since a run that nobody can name must end too. **`stop` ends one answer and no run**, so it is refused only
+    /// where both names are known and differ.
+    fn goes_to(&self, named: Option<&str>) -> bool {
+        match self {
+            Act::VerbOfRun { verb, run } if verb == STOP => {
+                run.is_none() || named.is_none() || run.as_deref() == named
+            }
+            Act::VerbOfRun { run, .. } => run.as_deref() == named,
+            _ => true,
+        }
+    }
+
     /// The program's message it is, where it is one.
     fn message(&self) -> Option<&Message> {
         match self {
@@ -1512,6 +1560,7 @@ impl Act {
     fn plane(&self) -> Plane {
         match self {
             Act::Verb(_)
+            | Act::VerbOfRun { .. }
             | Act::InstallLoop(_)
             | Act::ReadLoop
             | Act::GateRequest
@@ -1720,7 +1769,7 @@ impl Act {
     /// line.
     fn line(&self) -> &str {
         match self {
-            Act::Verb(verb) => verb,
+            Act::Verb(verb) | Act::VerbOfRun { verb, .. } => verb,
             Act::Turn(_) => "turn",
             Act::InstallLoop(_) => "install-loop",
             Act::ReadLoop => "read-loop",
@@ -1767,7 +1816,7 @@ impl Act {
     /// the box never reads; a turn carries its text, which it alone does.
     fn frame(self, id: u64, person_id: &str) -> ToClient {
         match self {
-            Act::Verb(verb) => ToClient::Verb {
+            Act::Verb(verb) | Act::VerbOfRun { verb, .. } => ToClient::Verb {
                 id,
                 verb,
                 principal: Principal::Person {
@@ -2432,12 +2481,30 @@ pub(crate) const FIRST_WAITS: &str = "this agent goes on with a talk from an ear
 
 /// **What is known of an agent's loaded run** (Spec 2.18).
 #[derive(Debug, Clone, Default)]
-struct RunWord {
+pub(crate) struct RunWord {
     /// Its name, none where none is loaded or its name is not known.
     named: Option<String>,
     /// The newest run ever heard of, by the names' own times.
     newest: Option<String>,
 }
+
+/// What is known of every agent's loaded run. The alerts read it too, for the
+/// run that a prompt is about.
+pub(crate) type RunWords = Arc<Mutex<HashMap<AgentId, RunWord>>>;
+
+/// **The run that stood at `wall_ms`** (Spec 2.14), for a line that the box
+/// wrote then: the one that is loaded now, where its own name says that it
+/// began no later. None where a run has begun since, or where no name is known.
+pub(crate) fn stood_at(runs: &RunWords, agent: &AgentId, wall_ms: i64) -> Option<String> {
+    let named = runs.lock().unwrap().get(agent)?.named.clone()?;
+    let began = named.get(..RUN_INSTANT)?;
+    let began = DateTime::parse_from_rfc3339(began).ok()?;
+    (began.timestamp_millis() <= wall_ms).then_some(named)
+}
+
+/// The length of the instant that a run's name begins with, an RFC 3339 one in
+/// UTC to the millisecond.
+const RUN_INSTANT: usize = "2026-01-01T00:00:00.000Z".len();
 
 /// Whether a run that is loaded takes messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2781,7 +2848,7 @@ struct Inner {
     /// **Three locks have one order**: `first_waits`, then `runs`, then
     /// `replays_seen`. A turn's frame is judged under all three, so whoever
     /// holds a later one never waits for an earlier one.
-    runs: Mutex<HashMap<AgentId, RunWord>>,
+    runs: RunWords,
     /// The agents whose talk plays on and whose first message has not gone.
     first_waits: Mutex<HashMap<AgentId, usize>>,
     /// When each agent was last heard to run, and to be unloaded.
@@ -3101,6 +3168,7 @@ impl Listener {
         let mut notifications = sqlx::postgres::PgListener::connect_with(&store.pool).await?;
         notifications.listen(REVOCATION_CHANNEL).await?;
         let (alerts, alert_tasks) = Alerts::start(store.clone(), operations_log);
+        let runs = alerts.runs();
         let listener = Self {
             inner: Arc::new(Inner {
                 store,
@@ -3237,7 +3305,7 @@ impl Listener {
                 close_reask_ms: AtomicU64::new(CLOSE_REASK.as_millis() as u64),
                 holds: crate::link::hold::Holds::default(),
                 replays_seen: watch::Sender::new(HashMap::new()),
-                runs: Mutex::new(HashMap::new()),
+                runs,
                 first_waits: Mutex::new(HashMap::new()),
                 stood: Mutex::new(HashMap::new()),
                 hold_reask_ms: AtomicU64::new(HOLD_REASK.as_millis() as u64),
@@ -4685,174 +4753,6 @@ impl Listener {
         (admission, asked, raises)
     }
 
-    /// A person's verb, admitted, asked, and its answer awaited without a
-    /// bound.
-    pub async fn verb_for_person(
-        &self,
-        asker: &Asker,
-        agent: &AgentId,
-        verb: &str,
-    ) -> Result<VerbOutcome, VerbError> {
-        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
-        self.ask_as_person(admission, asker, agent, Act::Verb(verb.to_owned()))
-            .await?
-            .answer()
-            .await
-    }
-
-    /// **A person's install of a saved loop** (Spec 7.4, 2.13), admitted,
-    /// asked through the same held ask as a verb, and admin's answer awaited
-    /// without a bound: `install-loop` must be in the person's grants on the
-    /// agent and in the connection's ceiling, and the connection must have
-    /// stated `loop`.
-    pub async fn install_loop_for_person(
-        &self,
-        asker: &Asker,
-        agent: &AgentId,
-        install: LoopInstall,
-    ) -> Result<VerbOutcome, VerbError> {
-        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
-        self.ask_as_person(admission, asker, agent, Act::InstallLoop(install))
-            .await?
-            .answer()
-            .await
-    }
-
-    /// **A person's read of the loop** (Spec 7.4, 2.13), on the same terms
-    /// with `read-loop`, its answer awaited without a bound.
-    pub async fn read_loop_for_person(
-        &self,
-        asker: &Asker,
-        agent: &AgentId,
-    ) -> Result<LoopBack, VerbError> {
-        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
-        self.ask_as_person(admission, asker, agent, Act::ReadLoop)
-            .await?
-            .loop_read()
-            .await
-    }
-
-    /// **A person's read of one loop by name** (Spec 7.12, 2.13), on the
-    /// same terms as [`Listener::read_loop_for_person`], the connection
-    /// having stated `named`; its laid loop names the loop asked.
-    pub async fn read_named_loop_for_person(
-        &self,
-        asker: &Asker,
-        agent: &AgentId,
-        name: &str,
-    ) -> Result<LoopBack, VerbError> {
-        let name = LoopName::new(name).map_err(VerbError::Server)?;
-        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
-        self.ask_as_person(admission, asker, agent, Act::ReadNamedLoop(name))
-            .await?
-            .loop_read()
-            .await
-    }
-
-    /// **A person's list of the laid loops** (Spec 7.12, 2.13), under
-    /// `read-loop`'s grant, the connection having stated `named`; its
-    /// answer awaited without a bound.
-    pub async fn list_loops_for_person(
-        &self,
-        asker: &Asker,
-        agent: &AgentId,
-    ) -> Result<LoopsBack, VerbError> {
-        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
-        self.ask_as_person(admission, asker, agent, Act::ListLoops)
-            .await?
-            .loops_read()
-            .await
-    }
-
-    /// **A person's removal of one laid loop** (Spec 7.12, 2.13), on the
-    /// same terms with `remove-loop`, the connection having stated `named`;
-    /// beside its first record stands the name. admin's answer is awaited
-    /// without a bound.
-    pub async fn remove_loop_for_person(
-        &self,
-        asker: &Asker,
-        agent: &AgentId,
-        name: &str,
-    ) -> Result<VerbOutcome, VerbError> {
-        let name = LoopName::new(name).map_err(VerbError::Server)?;
-        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
-        self.ask_as_person(admission, asker, agent, Act::RemoveLoop(name, None))
-            .await?
-            .answer()
-            .await
-    }
-
-    /// **A person's set of a channel's conversation** (Spec 7.12, 2.13), on
-    /// the same terms with `set-conversation`, the connection having stated
-    /// `conversation`; beside its first record stand the channel and the
-    /// conversation. admin's answer is awaited without a bound.
-    pub async fn set_conversation_for_person(
-        &self,
-        asker: &Asker,
-        agent: &AgentId,
-        set: ConversationSet,
-    ) -> Result<VerbOutcome, VerbError> {
-        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
-        self.ask_as_person(admission, asker, agent, Act::SetConversation(set))
-            .await?
-            .answer()
-            .await
-    }
-
-    /// **A person's install of the tables alone** (Spec 7.12, 2.13), on the
-    /// same terms with `install-tables`, the connection having stated
-    /// `hold`; beside its first record stand the version laid, each table
-    /// and each row sent, never a value. admin's answer is awaited without
-    /// a bound. At an answer of exit 0, which the door has checked names a
-    /// save point, the connection that took it keeps the save point in its
-    /// `ok` outcome's own transaction, before this wait is answered and
-    /// whether or not it still waits (#472).
-    pub async fn install_tables_for_person(
-        &self,
-        asker: &Asker,
-        agent: &AgentId,
-        install: TablesInstall,
-    ) -> Result<VerbOutcome, VerbError> {
-        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
-        self.ask_as_person(admission, asker, agent, Act::InstallTables(install))
-            .await?
-            .answer()
-            .await
-    }
-
-    /// **A person's install of the agent's system prompt** (Spec 7.5, 2.13),
-    /// admitted, asked through the same held ask as a verb, and admin's
-    /// answer awaited without a bound: `seed` must be in the person's grants
-    /// on the agent and in the connection's ceiling, and the connection must
-    /// have stated `prompt`. Beside its first record stands the prompt's
-    /// digest and length, never its text.
-    pub async fn install_prompt_for_person(
-        &self,
-        asker: &Asker,
-        agent: &AgentId,
-        install: PromptInstall,
-    ) -> Result<VerbOutcome, VerbError> {
-        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
-        self.ask_as_person(admission, asker, agent, Act::InstallPrompt(install))
-            .await?
-            .answer()
-            .await
-    }
-
-    /// **A person's read of the prompt** (Spec 7.5, 2.13), on the same terms
-    /// with `read-prompt`, its answer awaited without a bound.
-    pub async fn read_prompt_for_person(
-        &self,
-        asker: &Asker,
-        agent: &AgentId,
-    ) -> Result<PromptBack, VerbError> {
-        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
-        self.ask_as_person(admission, asker, agent, Act::ReadPrompt)
-            .await?
-            .prompt_read()
-            .await
-    }
-
     /// **A person's listing of the save points** (Spec 7.5, 2.13), on the
     /// same terms with `list-save-points`, its answer awaited without a
     /// bound.
@@ -4868,41 +4768,7 @@ impl Listener {
             .await
     }
 
-    /// **A person's naming of the save point the next load restores** (Spec
-    /// 7.5, 2.13), on the same terms with `restore`, the connection having
-    /// stated `prompt`; beside its first record stands the save point named.
-    /// admin's answer is awaited without a bound.
-    pub async fn restore_named_for_person(
-        &self,
-        asker: &Asker,
-        agent: &AgentId,
-        name: SaveName,
-    ) -> Result<VerbOutcome, VerbError> {
-        let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
-        self.ask_as_person(admission, asker, agent, Act::RestoreNamed(name))
-            .await?
-            .answer()
-            .await
-    }
-
-    /// **A person's answer to a held turn** (the operator contract's section
-    /// 8.17, 2.13), on the same terms with the answer's line, `release-turn`
-    /// or `refuse-turn`, the connection having stated `hold`; beside its
-    /// first record stand the line, the run and the turn. admin's answer is
-    /// awaited without a bound. A refusal at exit 1 (`not_held`,
-    /// `unanswered` and the others) is the outcome as it came, `failed`.
-    /// The ask is a press of its own ([`crate::link::hold::Holds::press`]).
-    pub async fn held_turn_for_person(
-        &self,
-        asker: &Asker,
-        agent: &AgentId,
-        held: HeldTurnAnswer,
-    ) -> Result<VerbOutcome, VerbError> {
-        let press = self.inner.holds.press(agent, held.run(), held.turn());
-        self.held_turn_of_press(asker, agent, held, press).await
-    }
-
-    /// [`Listener::held_turn_for_person`] for the press of number `press`: a
+    /// A person's one answer to a held turn, for the press of number `press`: a
     /// release that a later refusal overtook is [`VerbError::Overtaken`].
     async fn held_turn_of_press(
         &self,
@@ -4926,7 +4792,7 @@ impl Listener {
 
     /// **A person's answer to a held turn, asked again on `busy`** (Spec
     /// 6.3, 7.10; the Planner's pick of 2026-12-16, approved by the
-    /// operator): asked through [`Listener::held_turn_for_person`], each
+    /// operator): asked as a verb is, each
     /// send its own first record and outcome, in a task the listener owns
     /// and aborts at its halt, so the person's request leaving cuts
     /// nothing. **A `busy` is asked again** every `HOLD_REASK` while the
@@ -5065,30 +4931,6 @@ impl Listener {
                 None => holds.said(&agent, &run, &turn, said),
             }
             return ended(&mut tell, HoldAsked::Answered(asked));
-        }
-    }
-
-    /// **A person's turn** (Spec 7.1, 2.13), admitted, placed through the
-    /// same held ask as a verb, and its close awaited without a bound. **No
-    /// deadline on the close**: the gate serializes turns and a queued turn
-    /// legitimately waits; a connector that drops with the turn in flight
-    /// answers it `Unanswered`, its outcome unknown.
-    pub async fn turn_for_person(
-        &self,
-        asker: &Asker,
-        agent: &AgentId,
-        text: &str,
-    ) -> Result<GateClose, TurnError> {
-        let admission = self
-            .admit_ask(&asker.person_id)
-            .ok_or(TurnError::Refused(VerbError::Shed))?;
-        match self
-            .ask_as_person(admission, asker, agent, Act::Turn(TurnText::new(text)))
-            .await
-        {
-            Ok(enqueued) => enqueued.close().await,
-            Err(VerbError::NotConnected) => Err(TurnError::NotConnected),
-            Err(refused) => Err(TurnError::Refused(refused)),
         }
     }
 
@@ -6298,9 +6140,19 @@ impl Inner {
             if let Act::Replay(ask) = &act {
                 crossings.begin(id, ask);
             }
+            // **A verb pressed for a run goes to that run or not at all**
+            // (Spec 2.13). The names are held until the frame is placed, so no
+            // word of another run comes between the two.
+            let runs = self.runs.lock().unwrap();
+            if !act.goes_to(runs.get(agent).and_then(|of| of.named.as_deref())) {
+                return Err(VerbError::AnotherRun {
+                    verb: verb.to_owned(),
+                });
+            }
             self.sends(agent, verb, id, || {
                 drop(permit.send(act.frame(id, &asker.person_id)));
             });
+            drop(runs);
         }
         unsent.disarm();
         // **The commit is bounded too**: past the deadline the transaction
@@ -8238,6 +8090,7 @@ fn failure_of(
             detail: raised.detail,
             first,
             options: raised.options,
+            run: None,
             source: "server",
             once: false,
         },
@@ -8400,6 +8253,7 @@ impl CheckedEntry {
             detail,
             first: None,
             options,
+            run: None,
             source,
             once: false,
         };
@@ -10324,6 +10178,8 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         // **The `show` asked at the door's last close** (Spec 2.12, 7.2),
         // while its answer or a re-ask is owed. Any door frame ends it.
         let mut close_show: Option<CloseShow> = None;
+        // When `show` is asked for the events whose row was not written.
+        let mut missed_show: Option<tokio::time::Instant> = None;
         // When the read's silence window began. A re-ask resumes the read
         // without starting the window again, so a re-ask never stretches
         // the silence bound.
@@ -10354,6 +10210,18 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     let reasks = close_show.as_ref().map_or(0, |c| c.reasks) + 1;
                     match ask_show(&inner, &agent.agent_id, &tx, &asks, &mut close_rx).await {
                         Ok(id) => close_show = Some(CloseShow { id, reasks, due: None }),
+                        Err(why) => {
+                            reason = why;
+                            break;
+                        }
+                    }
+                    resumed = true;
+                    continue;
+                }
+                _ = reask_at(missed_show) => {
+                    missed_show = None;
+                    match ask_show(&inner, &agent.agent_id, &tx, &asks, &mut close_rx).await {
+                        Ok(id) => close_show = Some(CloseShow { id, reasks: 0, due: None }),
                         Err(why) => {
                             reason = why;
                             break;
@@ -10552,9 +10420,20 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                                 // of it does. As a close's: the server's own
                                 // ask, holding nothing.
                                 Ok(outs) => {
-                                    let ended = inner.carry_catch(&agent.agent_id, &tx, outs).await
-                                        && close_shows;
+                                    let Carried { ended, missed } =
+                                        inner.carry_catch(&agent.agent_id, &tx, outs).await;
+                                    // **An event that changes the row and was
+                                    // not written is made good by a `show`**
+                                    // (Spec 7.11): no replay brings it again.
+                                    // One ask a gap later serves all of them,
+                                    // and a store that failed has come back.
+                                    if missed && close_shows {
+                                        missed_show.get_or_insert_with(|| {
+                                            tokio::time::Instant::now() + inner.close_reask()
+                                        });
+                                    }
                                     let asks_show = ended
+                                        && close_shows
                                         && match bounded(
                                             inner.reads_unloaded(&agent.agent_id),
                                             inner.silence,
@@ -11343,14 +11222,15 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     let quiet =
                         verb == keeping::LINE && keeping::quiet(principal == "server", said);
                     if let Some(raised) = answer.raised(&verb).filter(|_| !quiet) {
-                        inner.alerts.raise(failure_of(
-                            &agent.agent_id,
-                            plane,
-                            &verb,
-                            first,
-                            principal,
-                            raised,
-                        ));
+                        // **A prompt names its run** (Spec 2.14): the one that
+                        // stands at rest as this answer comes.
+                        let of = (raised.kind == AlertKind::SavePointMissed)
+                            .then(|| inner.run_loaded(&agent.agent_id))
+                            .flatten();
+                        let mut failure =
+                            failure_of(&agent.agent_id, plane, &verb, first, principal, raised);
+                        failure.raise.run = of;
+                        inner.alerts.raise(failure);
                     }
                     // **What the agent says it keeps** (Spec 7.13), whoever
                     // asked. One that is not written leaves the last word
@@ -11627,6 +11507,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     caught_up = !open || feeds;
                     boundary = tail;
                     close_show = None;
+                    missed_show = None;
                     // An opening asks where the ceiling grants `show`; a
                     // close only of a connection that takes one.
                     let asks_show = if open {
@@ -12117,6 +11998,14 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
     );
 }
 
+/// **What the catch's answers to a line held**: a run's `end`, and an event
+/// that changes the agent's row and could not be written there.
+#[derive(Debug, Clone, Copy, Default)]
+struct Carried {
+    ended: bool,
+    missed: bool,
+}
+
 /// The instance a feed report names.
 fn feed_instance(frame: &FromClient) -> Option<&str> {
     match frame {
@@ -12526,6 +12415,7 @@ impl Inner {
                     detail: detail.to_string(),
                     first: None,
                     options: Vec::new(),
+                    run: None,
                     source: "trace",
                     once: true,
                 },
@@ -12621,15 +12511,14 @@ impl Inner {
     /// **What the catch answers for a line or a report** (Spec 7.11): an
     /// event taken as the relay's are, and a frame for admin-con. The
     /// catch holds the line already, and no replay brings it again, so an
-    /// event whose landing failed still enters the window. Whether a run's
-    /// `end` was among them.
+    /// event whose landing failed still enters the window, and is told of.
     async fn carry_catch(
         &self,
         agent: &AgentId,
         tx: &mpsc::Sender<ToClient>,
         outs: Vec<crate::link::catch::Out>,
-    ) -> bool {
-        let mut ended = false;
+    ) -> Carried {
+        let mut carried = Carried::default();
         for out in outs {
             match out {
                 crate::link::catch::Out::Event(event) => {
@@ -12637,14 +12526,15 @@ impl Inner {
                         tracing::warn!(
                             "{agent}: a caught event's landing failed; the event enters the window"
                         );
+                        carried.missed = true;
                         self.show_live(agent, event);
                     }
                 }
                 crate::link::catch::Out::Send(frame) => send(tx, frame).await,
-                crate::link::catch::Out::Ended => ended = true,
+                crate::link::catch::Out::Ended => carried.ended = true,
             }
         }
-        ended
+        carried
     }
 
     /// The event into the agent's live window, where the window takes it.
@@ -12688,6 +12578,7 @@ impl Inner {
                     detail: summary,
                     first: None,
                     options: Vec::new(),
+                    run: None,
                     source: "server",
                     once: false,
                 },
@@ -12754,6 +12645,9 @@ impl Inner {
         }
     }
 }
+
+#[cfg(test)]
+mod person_asks_tests;
 
 #[cfg(test)]
 mod bounded_tests {

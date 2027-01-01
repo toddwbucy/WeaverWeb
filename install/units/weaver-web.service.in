@@ -23,8 +23,9 @@ UMask=0077
 ExecStart=@BINARIES@/weaver-web --config @CONFIG_ROOT@/config.toml serve
 Restart=on-failure
 RestartSec=5
-# The stop's bound, the blocking tasks' bound and a margin (listen::UNIT_STOP_SECS).
-TimeoutStopSec=90
+# The bounds of the pages' stop, the link's and the blocking tasks', and a margin
+# (listen::UNIT_STOP_SECS).
+TimeoutStopSec=120
 StateDirectory=weaver/trace weaver/state weaver/state/authority weaver/state/database weaver/models
 StateDirectoryMode=0700
 

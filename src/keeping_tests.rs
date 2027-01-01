@@ -229,6 +229,27 @@ async fn a_person_sets_what_the_agent_keeps() {
         );
         holds(&looked, &["The agent keeps its last 10 states"]);
     }
+    // The list may be older than what the agent holds (#693).
+    for (state, at, more) in [
+        ("unloaded", "- interval '1 hour'", false),
+        ("unloaded", "+ interval '1 hour'", true),
+        ("idle", "- interval '1 hour'", true),
+    ] {
+        let set = format!(
+            "UPDATE agent SET load_state = $2, load_state_at = now() {at} WHERE agent_id = $1"
+        );
+        let set = sqlx::query(sqlx::AssertSqlSafe(set))
+            .bind(o.karl.as_str())
+            .bind(state);
+        set.execute(&o.rig.store().pool).await.unwrap();
+        let looked = page(&o, &o.bea_session, "?keep=4").await;
+        holds(
+            &looked,
+            &["This is counted from the list that the agent gave at "],
+        );
+        let said = looked.contains("It may have run since, so more may go.");
+        assert_eq!(said, more, "{state} {at}: {looked}");
+    }
     let same = page(&o, &o.bea_session, "?keep=10").await;
     lacks(&same, &["Nothing is removed now."]);
     for wrong in ["0", "1001", "x", ""] {

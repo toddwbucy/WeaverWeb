@@ -15,15 +15,18 @@ use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
 
-use crate::admin_tests::{send_as, signed_in};
+use crate::admin_tests::{admin, send_as, signed_in};
 use crate::claude::client::Client;
-use crate::claude_code_tests::{Fake, panel_answers, post_form, tested_answers};
+use crate::claude_code_tests::{Fake, ask, panel_answers, post_form, tested_answers};
 use crate::claude_conversation_tests::{Turns, ended};
 use crate::host;
 use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
+use crate::store::admin::Refusal;
+use crate::store::claude::AskRow;
 use crate::store::draft_write::LastWriter;
+use crate::surfaces::claude_code::NO_SUCH_AGENT;
 use crate::surfaces::claude_conversation::{
     APP, DEVELOPMENT, MEMORY, MEMORY_SAID, MODE, NO_TURN_YET, NOT_ADMITTED, READ_ONLY, SEND_AGAIN,
     SESSION_LOST, SESSION_LOST_NEXT, SWITCHED_TO_APP, SWITCHED_TO_DEVELOPMENT,
@@ -321,6 +324,140 @@ async fn every_grant_holder_reads_and_the_admin_grant_writes() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+/// **An ask of an agent takes a grant on it**: dora, an admin with no grant
+/// on karl, is answered as for an unknown agent wherever an ask names karl
+/// or reads a run of karl's, one refusal record each, and no service is
+/// asked. An agent that is not in the register has no record, as no target
+/// stands for one. An ask that names no agent is hers as before, and so is the stop
+/// of a run. ada, who holds both, reads karl's folder.
+///
+/// Perturbations (measured 2026-12-31): answer every ask's agent as
+/// granted, and dora's turn is sent; read no agent from a run, and she
+/// reads karl's run; read the admin's grant alone in the row's
+/// transaction, and the row is written.
+#[tokio::test]
+async fn an_ask_of_an_agent_takes_a_grant_on_it() {
+    let turns = Turns::new();
+    let Some((o, app, claude, tester)) = rigged(&turns).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let (status, _) = post_turn(
+        &app,
+        &o.karl,
+        &[("message", "Draft put_turn."), ("context", "")],
+        &o.ada_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    ended(&s, 1).await;
+    let run: String = sqlx::query_scalar("SELECT run_id FROM claude_turn")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    let (dora, session) = admin(&o.rig.app, &s, &mut authenticator(), "dora").await;
+    let refusals = async || -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM audit WHERE person_id = $1 \
+             AND refusal = 'no grant on the agent'",
+        )
+        .bind(&dora)
+        .fetch_one(&s.pool)
+        .await
+        .unwrap()
+    };
+
+    let (seen, tests) = (asked(&claude), asked(&tester));
+    let unknown = "ag-00000000000000ff";
+    let mut records = 0;
+    for (agent, recorded) in [(o.karl.as_str(), 1), (unknown, 0)] {
+        let turn = format!("/agents/{agent}/claude/turn");
+        let mut posts = vec![
+            (turn.as_str(), vec![("message", "Mine."), ("context", "")]),
+            (
+                "/admin/claude-code/read",
+                vec![("path", "put_turn.py"), ("agent", agent)],
+            ),
+            ("/admin/claude-code/missing", vec![("agent", agent)]),
+        ];
+        if agent == o.karl {
+            posts.push((
+                "/admin/claude-code/run",
+                vec![("run", run.as_str()), ("agent", "")],
+            ));
+        }
+        for (uri, fields) in posts {
+            let (status, answer) = post_form(&app, uri, &fields, &session, false).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{uri}: {answer}");
+            assert!(answer.contains(NO_SUCH_AGENT), "{uri}: {answer}");
+            records += recorded;
+            assert_eq!(refusals().await, records, "{uri}");
+        }
+        for body in [
+            serde_json::json!({"ask": "send", "message": "Mine.", "agent": agent}),
+            serde_json::json!({"ask": "memory", "agent": agent}),
+            serde_json::json!({"ask": "test", "draft": "put_turn", "agent": agent}),
+        ] {
+            let (status, _, answer) = ask(&app, &body.to_string(), &session).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{body}: {answer}");
+            records += recorded;
+            assert_eq!(refusals().await, records, "{body}");
+        }
+    }
+    assert_eq!(
+        (asked(&claude), asked(&tester)),
+        (seen, tests),
+        "no service was asked"
+    );
+    let theirs: i64 = sqlx::query_scalar("SELECT count(*) FROM claude_ask WHERE person_id = $1")
+        .bind(&dora)
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(theirs, 0);
+
+    // The ask's own transaction reads the grant again.
+    let at: i64 = sqlx::query_scalar("SELECT session_id FROM session WHERE person_id = $1")
+        .bind(&dora)
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let row = AskRow {
+        ask: "missing",
+        line_bytes: 20,
+        ..AskRow::default()
+    };
+    let (first, ask_id) = ("au-00000000000000aa", "ca-00000000000000aa");
+    let written = s
+        .claude_ask_row(&dora, at, first, ask_id, &row, Some(&karl))
+        .await
+        .unwrap();
+    assert!(matches!(written, Err(Refusal::NoSuchAgent)), "{written:?}");
+
+    // What is of no agent stays an admin's, and so does the stop.
+    for body in [
+        serde_json::json!({"ask": "missing"}),
+        serde_json::json!({"ask": "stop", "run": run}),
+    ] {
+        let before = asked(&claude);
+        let (status, _, answer) = ask(&app, &body.to_string(), &session).await;
+        assert_ne!(status, StatusCode::NOT_FOUND, "{body}: {answer}");
+        assert_eq!(asked(&claude), before + 1, "{body}");
+    }
+    assert_eq!(refusals().await, records);
+
+    let (status, answer) = post_form(
+        &app,
+        "/admin/claude-code/read",
+        &[("path", "put_turn.py"), ("agent", &o.karl)],
+        &o.ada_session,
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
 }
 
 /// **A lost session is said where it happened**: the send weaver-claude

@@ -177,6 +177,13 @@ pub(crate) fn answer(verb: &str, object: serde_json::Value, exit: i32) -> VerbOu
     }
 }
 
+/// The run that a page of `agent` drawn now carries in its forms.
+fn run_shown(rig: &Rig, agent: &str) -> String {
+    let id: Option<AgentId> = agent.parse().ok();
+    id.and_then(|id| rig.listener.run_loaded(&id))
+        .unwrap_or_default()
+}
+
 /// A verb asked from the page, its request running as its own task.
 pub(crate) fn ask(
     rig: &Rig,
@@ -184,11 +191,12 @@ pub(crate) fn ask(
     agent: &str,
     verb: &str,
 ) -> tokio::task::JoinHandle<(StatusCode, axum::http::HeaderMap, String)> {
+    let run = run_shown(rig, agent);
     let (app, session, uri, body) = (
         rig.app.clone(),
         session.to_owned(),
         format!("/agents/{agent}/verb"),
-        form(&[("verb", verb)]),
+        form(&[("verb", verb), ("run", &run)]),
     );
     tokio::spawn(async move { send_as(&app, "POST", &uri, Some(body), &session).await })
 }
@@ -220,6 +228,30 @@ pub(crate) async fn take_verb(c: &mut Connector) -> (u64, String, Principal) {
             other => panic!("expected a verb frame, got {other:?}"),
         }
     }
+}
+
+/// **The agent's word that `run` is loaded**, or that one is whose name it
+/// does not give, in its answer to a `show` that bea asks.
+pub(crate) async fn says_loaded(o: &mut Operated, run: Option<&str>) {
+    let state = match run {
+        Some(run) => json!({"kind": "state", "state": "idle", "load": {"run": run}}),
+        None => json!({"kind": "state", "state": "idle"}),
+    };
+    says(o, state).await;
+}
+
+/// bea's `show` is answered with `state`.
+pub(crate) async fn says(o: &mut Operated, state: serde_json::Value) {
+    let asked = ask(&o.rig, &o.bea_session, &o.karl, "show");
+    let (id, verb, _) = take_verb(&mut o.admin_con).await;
+    assert_eq!(verb, "show");
+    let frame = FromClient::Verb {
+        id,
+        outcome: Some(answer("show", state, 0)),
+        error: None,
+    };
+    o.admin_con.send(frame).await;
+    assert_eq!(asked.await.unwrap().0, StatusCode::OK);
 }
 
 /// No verb frame reaches admin-con within the receive bound.
@@ -1095,7 +1127,14 @@ async fn asks_past_the_bound_are_shed_with_no_record() {
     for (reached, _) in &pauses {
         reached.notified().await;
     }
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    let until = tokio::time::Instant::now() + Duration::from_secs(10);
+    while beas.iter().filter(|a| a.is_finished()).count() < LIFECYCLE.len() - 4 {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "what is past bea's share is shed at once"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let (shed, admitted): (Vec<_>, Vec<_>) = beas.into_iter().partition(|a| a.is_finished());
     assert_eq!(shed.len(), LIFECYCLE.len() - 4, "bea's share is four");
     for answer in shed {
@@ -1110,7 +1149,12 @@ async fn asks_past_the_bound_are_shed_with_no_record() {
     );
 
     let caras = ask(&o.rig, &cara_session, &o.karl, "load");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let until = tokio::time::Instant::now() + Duration::from_secs(10);
+    while o.rig.listener.outstanding_asks() < 5 {
+        assert!(!caras.is_finished(), "cara is admitted within her share");
+        assert!(tokio::time::Instant::now() < until, "cara's ask came in");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     assert!(!caras.is_finished(), "cara is admitted within her share");
     assert_eq!(o.rig.listener.outstanding_asks(), 5);
 
@@ -1772,11 +1816,12 @@ pub(crate) fn ask_hx(
     agent: &str,
     verb: &str,
 ) -> tokio::task::JoinHandle<(StatusCode, axum::http::HeaderMap, String)> {
+    let run = run_shown(rig, agent);
     let (app, session, uri, body) = (
         rig.app.clone(),
         session.to_owned(),
         format!("/agents/{agent}/verb"),
-        form(&[("verb", verb)]),
+        form(&[("verb", verb), ("run", &run)]),
     );
     tokio::spawn(async move { send_hx(&app, "POST", &uri, Some(body), &session).await })
 }

@@ -166,8 +166,17 @@ impl Rig {
         ))
     }
 
+    /// A signed-in admin who holds `operator` on every agent of the register
+    /// too, as an ask of an agent takes.
     pub(crate) async fn admin(&self, name: &str) -> (String, String) {
-        admin(&self.web, self.store(), &mut authenticator(), name).await
+        let made = admin(&self.web, self.store(), &mut authenticator(), name).await;
+        for agent in self.store().agents().await.unwrap() {
+            let agent = Some(agent.agent_id.as_str());
+            let granted = crate::host::grant_add(self.store(), &made.0, "operator", agent, None);
+            let granted = granted.await;
+            assert!(granted.ok, "{}", granted.value);
+        }
+        made
     }
 
     /// The person's audit records of asks: first records, `ok` outcomes,

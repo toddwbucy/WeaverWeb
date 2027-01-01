@@ -34,7 +34,8 @@
 use askama::Template;
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::rejection::FormRejection;
+use axum::extract::{DefaultBodyLimit, Form, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
@@ -50,8 +51,8 @@ use crate::surfaces::alerts::Step;
 use crate::surfaces::claude_context::tested_said;
 use crate::surfaces::cycle_loop::{LOOP_FORM_MOST, first_and_save, landed_answer, ready};
 use crate::surfaces::reading::{
-    NO_SUCH_AGENT, Seams, fault, live_ceiling, not_found, readable, refusal_status, session_of,
-    when,
+    NO_SUCH_AGENT, RunShown, Seams, fault, live_ceiling, not_found, readable, refusal_status,
+    session_of, shown_run, when,
 };
 
 /// **What a save does not do**, beside the stored digest (the Planner's
@@ -143,9 +144,12 @@ pub fn routes(seams: Seams) -> Router<Store> {
         .route(
             "/agents/{agent}/loop/reload",
             axum::routing::post(
-                move |State(store): State<Store>, headers: HeaderMap, Path(agent): Path<String>| {
+                move |State(store): State<Store>,
+                      headers: HeaderMap,
+                      Path(agent): Path<String>,
+                      shown: Result<Form<RunShown>, FormRejection>| {
                     let seams = reload_seams.clone();
-                    async move { reload(store, &seams, headers, agent).await }
+                    async move { reload(store, &seams, headers, agent, shown_run(shown)).await }
                 },
             ),
         )
@@ -274,6 +278,9 @@ struct ObjectRow {
 pub(crate) struct ReloadView {
     pub(crate) offered: bool,
     pub(crate) reason: &'static str,
+    /// The run that is loaded, which the press ends, empty where its name is
+    /// not known.
+    pub(crate) run: String,
 }
 
 /// **The reload pane's offer**, by the first condition that fails.
@@ -300,6 +307,7 @@ pub(crate) fn reload_view(
     ReloadView {
         offered: reason.is_empty(),
         reason,
+        run: String::new(),
     }
 }
 
@@ -308,7 +316,7 @@ pub const RELOAD_NOT_OPERATOR: &str = "Reload is for a person holding operator o
 /// Why reload is not offered: the grants.
 pub const RELOAD_NOT_GRANTED: &str = "Your grants on this agent do not carry both unload and load.";
 /// Why reload is not offered: no connection.
-pub const RELOAD_NOT_CONNECTED: &str = "admin-con is not connected, so no verb can be asked.";
+pub(crate) const RELOAD_NOT_CONNECTED: &str = crate::surfaces::ADMIN_CON_AWAY_SAID;
 /// Why reload is not offered: the ceiling.
 pub const RELOAD_NOT_CEILING: &str =
     "The connection's ceiling does not grant both unload and load.";
@@ -395,7 +403,8 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
     };
     let ceiling = live_ceiling(&row);
     let operator = roles.iter().any(|r| r == "operator");
-    let reload = reload_view(operator, &granted, &row);
+    let mut reload = reload_view(operator, &granted, &row);
+    reload.run = seams.asker.run_loaded(&id).unwrap_or_default();
     let text = head.as_ref().map(|h| h.text.clone()).unwrap_or_default();
     let version = head.as_ref().map(|h| h.version).unwrap_or(0);
     let (install, read_back) = super::cycle_loops::views(
@@ -562,10 +571,11 @@ pub async fn unload_then_load(
     admission: Admission,
     asker: Asker,
     agent: AgentId,
+    run: Option<String>,
 ) -> Vec<Step> {
     let mut steps = Vec::new();
     let (admission, asked) = listener
-        .ask_under(admission, &asker, &agent, Act::Verb("unload".into()))
+        .ask_under(admission, &asker, &agent, Act::pressed("unload", run))
         .await;
     let (first, answered) = match asked {
         Ok(enqueued) => {
@@ -674,6 +684,7 @@ fn half_done(
             detail: String::new(),
             first: Some(unload_first.to_owned()),
             options: Vec::new(),
+            run: None,
             source: "server",
             once: false,
         },
@@ -699,7 +710,13 @@ const RELOAD_NO_OPERATOR: &str = "only a person holding operator on the agent re
 /// with the action `loop reload`, before any frame leaves; then the two
 /// asks in a task the request cannot cut. The page shows each step, or that
 /// the reload runs on past the silence bound (202).
-async fn reload(store: Store, seams: &Seams, headers: HeaderMap, agent: String) -> Response {
+async fn reload(
+    store: Store,
+    seams: &Seams,
+    headers: HeaderMap,
+    agent: String,
+    run: Option<String>,
+) -> Response {
     if !is_agent_id(&agent) {
         return (
             StatusCode::BAD_REQUEST,
@@ -746,7 +763,9 @@ async fn reload(store: Store, seams: &Seams, headers: HeaderMap, agent: String) 
     let asker = Asker::session(session.session_id, session.person_id.clone());
     let (listener, task_agent) = (seams.asker.clone(), id.clone());
     let sequence =
-        tokio::spawn(async move { unload_then_load(listener, admission, asker, task_agent).await });
+        tokio::spawn(
+            async move { unload_then_load(listener, admission, asker, task_agent, run).await },
+        );
     // **A refusal at its own status** (Spec 2.8): the reload stops at its
     // first refusal, so the steps carry at most one; no grant answers as an
     // unknown agent. **A step asked before the refusal is drawn**, at the

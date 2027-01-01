@@ -17,7 +17,7 @@ use crate::passkeys_tests::authenticator;
 use crate::replay_ask::Named;
 use crate::replay_ask_tests::{ask_of, id, marked_over, next, replaying, says, shows};
 use crate::traceview::TraceEvent;
-use crate::verbs_tests::{Operated, answer, records};
+use crate::verbs_tests::{Operated, answer, records, says_loaded};
 
 const LINES: [&str; 4] = ["show", "replay", "unload", "load"];
 
@@ -208,6 +208,11 @@ async fn a_replay_is_asked_followed_and_the_agent_loaded_again() {
             "up to its turn 2",
         ],
     );
+    // The press carries the run that the unload ends (Spec 2.13).
+    says_loaded(&mut o, Some(THIRD)).await;
+    let asks = shown(&o).await;
+    let ends = format!(r#"<input type="hidden" name="loaded" value="{THIRD}">"#);
+    assert!(asks.contains(&ends), "{asks}");
 
     let bea = o.bea_session.clone();
     let (status, said) = begins(&mut o, &bea, Value::Null).await;

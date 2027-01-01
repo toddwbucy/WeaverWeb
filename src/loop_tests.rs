@@ -518,7 +518,7 @@ async fn a_reload_asks_load_only_after_unload_exits_0() {
     .2;
     assert!(
         page.contains(&format!(
-            "<form method=\"post\" action=\"/agents/{}/loop/reload\"><button type=\"submit\" class=\"verb\">Reload</button></form>",
+            "<form method=\"post\" action=\"/agents/{}/loop/reload\"><input type=\"hidden\" name=\"run\" value=\"\"><button type=\"submit\" class=\"verb\">Reload</button></form>",
             o.karl
         )),
         "offered: {page}"

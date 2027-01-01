@@ -24,13 +24,13 @@ use crate::box_report::{BoxMembers, BoxReports, Card};
 use crate::gguf::Header;
 use crate::hugging_face::RepoId;
 use crate::hugging_face::cache::snapshot_path;
-use crate::store::Store;
 use crate::store::admin::{Refusal, grant_authorized};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::base_identity::KeptFileType;
 use crate::store::commit::commit_with_outcome;
 use crate::store::identity;
 use crate::store::setup::{MAX_TOKENS_PER_TURN, scale_refused};
+use crate::store::{AgentId, Store};
 
 /// **A part as the tuple names it**: its path under the models mount, in
 /// Hugging Face's layout, its blob, its SHA-256 and its bytes, from the
@@ -652,6 +652,23 @@ impl Store {
         }
         commit_with_outcome(tx, "setup confirm", self, first).await?;
         Ok(Ok(()))
+    }
+
+    /// **Who confirmed the agent's parts, and when** (#704): of its latest
+    /// confirmed setup, or none where the agent has none.
+    pub async fn parts_confirmed(
+        &self,
+        agent: &AgentId,
+    ) -> anyhow::Result<Option<(String, DateTime<Utc>)>> {
+        Ok(sqlx::query_as(
+            "SELECT p.name, t.confirmed_at FROM agent_setup s \
+             JOIN deployment_tuple t ON t.setup_id = s.setup_id \
+             JOIN person p ON p.person_id = t.confirmed_by \
+             WHERE s.agent_id = $1 ORDER BY t.confirmed_at DESC, t.tuple_id DESC LIMIT 1",
+        )
+        .bind(agent.as_str())
+        .fetch_optional(&self.pool)
+        .await?)
     }
 
     /// **The setup's confirmed tuple**, read from its row, or none before

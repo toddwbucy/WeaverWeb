@@ -180,6 +180,9 @@ pub struct PackRun {
     pub after: Option<String>,
 }
 
+/// What the reason of a pack that was not made says where its file stays.
+pub(crate) const FILE_KEPT: &str = "Its file is kept";
+
 const COLUMNS: &str = "pack_id, agent_id, count, state, seal, before_pack, record, began_at, why, \
      bytes, sha256, sealed_at, missing_since, loose_gone_at, checked_at, deleted_by, deleting_at, \
      deleted_record, deleted_at, mark_off_at, not_made_at";
@@ -834,6 +837,21 @@ impl Store {
             deleted_by: row.get("deleter"),
         };
         Ok((rows.iter().map(shown).collect(), every as u64))
+    }
+
+    /// **The agent's packs that were not made and whose file was kept**, the
+    /// latest first, one a day at most. Whether a file still stands is for the
+    /// folder to say.
+    pub async fn packs_kept(&self, agent: &AgentId) -> anyhow::Result<Vec<PackRow>> {
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {COLUMNS} FROM trace.pack WHERE agent_id = $1 AND state = 'not_made' \
+             AND position($2 IN why) > 0 ORDER BY not_made_at DESC"
+        )))
+        .bind(agent.as_str())
+        .bind(FILE_KEPT)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.iter().map(pack_of).collect())
     }
 
     /// **The pack of each run of these feeds** that is in one, is being packed

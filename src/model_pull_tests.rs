@@ -380,6 +380,16 @@ impl Rig {
     /// An ask of `files`, its first record written first, as an admin's
     /// write does.
     async fn ask(&self, puller: &Puller, files: &[RepoFile]) -> (String, Result<(), Refusal>) {
+        self.ask_of(puller, &repo(), files).await
+    }
+
+    /// As [`Rig::ask`], of a repository named.
+    async fn ask_of(
+        &self,
+        puller: &Puller,
+        repo: &RepoId,
+        files: &[RepoFile],
+    ) -> (String, Result<(), Refusal>) {
         let s = self.store();
         let pull_id = s.mint_key("mp").await.unwrap();
         let first = s
@@ -399,7 +409,7 @@ impl Rig {
                 self.session_id,
                 &first,
                 &pull_id,
-                &repo(),
+                repo,
                 COMMIT,
                 Some("ada-hf"),
                 files,
@@ -737,7 +747,7 @@ async fn too_little_space_refuses_before_any_byte() {
     assert!(
         reason
             .unwrap()
-            .contains(&format!("needs {MODEL_LEN} bytes free"))
+            .contains("needs 3.00 MiB free for what remains")
     );
     assert_eq!(rig.fakes.fetched.load(Ordering::SeqCst), 0);
     assert!(
@@ -977,7 +987,16 @@ async fn pulls_left_running_resume_no_more_than_at_once() {
         1,
         "the older is held"
     );
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // **Another round has passed the younger by** once a pull asked now ends: a
+    // round takes up what runs before it checks what was asked, and this one's
+    // file is in the cache already, so it is checked and never fetched.
+    let other = RepoId::parse("org/other").unwrap();
+    let blobs = rig.root().join("models--org--other").join("blobs");
+    std::fs::create_dir_all(&blobs).unwrap();
+    std::fs::write(blobs.join(config_file().blob_id), CONFIG).unwrap();
+    let (found, asked) = rig.ask_of(&puller, &other, &[config_file()]).await;
+    asked.unwrap();
+    assert_eq!(rig.ended(&found).await, ("verified".into(), None));
     let config = |seen: &[Seen]| seen.iter().any(|s| s.path.ends_with("config.json"));
     assert!(!config(&rig.hub()), "the younger waits: {:?}", rig.hub());
     rig.fakes.release.notify_one();
@@ -2248,6 +2267,52 @@ async fn a_pull_waits_for_the_space_the_running_ones_still_owe() {
             .waiting_for,
         None
     );
+    puller.stop();
+}
+
+/// The free space of `org/other` cannot be read; every other has plenty.
+fn none_read_of_other(dir: &Path) -> std::io::Result<u64> {
+    match dir.to_string_lossy().contains("models--org--other") {
+        true => Err(std::io::Error::other("not read")),
+        false => plenty(dir),
+    }
+}
+
+/// **A download that cannot start holds no other back** (#699, Spec 2.15):
+/// with the model's pull held at its fetch, one whose free space cannot be read
+/// waits and says so, and the next behind it runs and is verified.
+#[tokio::test]
+async fn a_pull_that_cannot_start_holds_no_other_back() {
+    let Some(rig) = rig().await else { return };
+    rig.fakes.modes.lock().unwrap().push_back(Mode::Held);
+    let puller = rig.puller(Settings {
+        at_once: 3,
+        stall: Duration::from_secs(60),
+        free_space: none_read_of_other,
+        ..quick()
+    });
+    let (model, asked) = rig.ask(&puller, &[model_file()]).await;
+    asked.unwrap();
+    taken(&rig, &model).await;
+    let [other, behind] = ["org/other", "org/behind"].map(|r| RepoId::parse(r).unwrap());
+    let (stuck, asked) = rig.ask_of(&puller, &other, &[config_file()]).await;
+    asked.unwrap();
+    let (next, asked) = rig.ask_of(&puller, &behind, &[config_file()]).await;
+    asked.unwrap();
+    assert_eq!(rig.ended(&next).await, ("verified".into(), None));
+    assert_eq!(state_of(&rig, &model).await, "running");
+    let by = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let stuck = rig.store().pull(&stuck).await.unwrap().unwrap();
+        assert_eq!(stuck.state, "queued");
+        if stuck.waiting_for.as_deref() == Some(crate::hugging_face::pull::CANNOT_START) {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < by, "{stuck:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    rig.fakes.release.notify_one();
+    assert_eq!(rig.ended(&model).await, ("verified".into(), None));
     puller.stop();
 }
 

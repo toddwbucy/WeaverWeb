@@ -237,7 +237,7 @@ fn entry_of(row: &sqlx::postgres::PgRow) -> anyhow::Result<Entry> {
     })
 }
 
-fn draft_of(row: &sqlx::postgres::PgRow) -> anyhow::Result<Draft> {
+pub(super) fn draft_of(row: &sqlx::postgres::PgRow) -> anyhow::Result<Draft> {
     let source: String = row.get("source");
     Ok(Draft {
         version: row.get("version"),
@@ -344,21 +344,6 @@ impl Store {
         rows.iter().map(entry_of).collect()
     }
 
-    /// **Whether the agent declares any live entry**, read without listing
-    /// them (the ring page's link to the entries' wide view, the Planner's
-    /// review of #454).
-    pub async fn state_entries_exist(&self, agent: &AgentId) -> anyhow::Result<bool> {
-        let (any,): (bool,) = sqlx::query_as(
-            "SELECT EXISTS (SELECT 1 FROM (SELECT DISTINCT ON (entry_id) retired \
-             FROM state_entry WHERE agent_id = $1 ORDER BY entry_id, version DESC) e \
-             WHERE NOT e.retired)",
-        )
-        .bind(agent.as_str())
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(any)
-    }
-
     /// **How many live entries the agent declares**, read without listing
     /// them (the agent page's whole database, act 3b).
     pub async fn state_entries_count(&self, agent: &AgentId) -> anyhow::Result<i64> {
@@ -371,25 +356,6 @@ impl Store {
         .fetch_one(&self.pool)
         .await?;
         Ok(count)
-    }
-
-    /// **The newest draft of each entry named**, by its entry, in one read:
-    /// an entry with no draft is absent.
-    pub async fn state_draft_heads(
-        &self,
-        entry_ids: &[String],
-    ) -> anyhow::Result<std::collections::HashMap<String, Draft>> {
-        let rows = sqlx::query(
-            "SELECT DISTINCT ON (entry_id) entry_id, version, value, sha256, bytes, source, \
-             turn_id, person_id, saved_at FROM state_draft WHERE entry_id = ANY($1) \
-             ORDER BY entry_id, version DESC",
-        )
-        .bind(entry_ids)
-        .fetch_all(&self.pool)
-        .await?;
-        rows.iter()
-            .map(|r| Ok((r.try_get::<String, _>("entry_id")?, draft_of(r)?)))
-            .collect()
     }
 
     /// **An entry's newest draft**, or none.
@@ -407,8 +373,7 @@ impl Store {
     /// **An entry's newest `most` drafts**, newest first: the box's head
     /// with its value, and its older versions by digest and length alone,
     /// each `value` empty (CodeRabbit on #416), since the page lists them and
-    /// draws no value of theirs; [`Store::state_draft_version`] reads one's
-    /// value where a difference needs it.
+    /// draws no value of theirs.
     pub async fn state_drafts(&self, entry_id: &str, most: i64) -> anyhow::Result<Vec<Draft>> {
         let rows = sqlx::query(
             "SELECT version, CASE WHEN version = max(version) OVER () THEN value ELSE '' END \
@@ -421,23 +386,6 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
         rows.iter().map(draft_of).collect()
-    }
-
-    /// **One version of an entry's draft**, or none: what a diff reads.
-    pub async fn state_draft_version(
-        &self,
-        entry_id: &str,
-        version: i64,
-    ) -> anyhow::Result<Option<Draft>> {
-        let row = sqlx::query(
-            "SELECT version, value, sha256, bytes, source, turn_id, person_id, saved_at \
-             FROM state_draft WHERE entry_id = $1 AND version = $2",
-        )
-        .bind(entry_id)
-        .bind(version)
-        .fetch_optional(&self.pool)
-        .await?;
-        row.as_ref().map(draft_of).transpose()
     }
 
     /// **The agent's held changes not acted on, on its live entries**,

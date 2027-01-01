@@ -146,7 +146,7 @@ pub(crate) fn is_loop_id(id: &str) -> bool {
 /// Why a read is not offered: the person's grants.
 pub(crate) const READ_NOT_GRANTED: &str = "Your grants on this agent do not carry read-loop.";
 /// Why neither is offered: no admin-con.
-pub(crate) const NOT_CONNECTED: &str = "admin-con is not connected, so nothing can be asked.";
+pub(crate) const NOT_CONNECTED: &str = crate::surfaces::ADMIN_CON_AWAY_SAID;
 /// **"Not here yet"** (Spec 7.4): admin-con's service speaks the operator
 /// contract's version 1, which carries no loop, so this is no failure.
 pub(crate) const NOT_HERE_YET: &str = "The loop is not here yet on this agent: its admin service speaks an earlier version of the operator contract, which carries no loop.";

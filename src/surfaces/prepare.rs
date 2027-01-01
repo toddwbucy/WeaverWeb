@@ -893,10 +893,19 @@ pub fn full_said() -> String {
 /// The page's HTML at its status, never kept by a cache.
 fn finished(status: StatusCode, html: Result<String, askama::Error>) -> Response {
     match html {
-        Ok(html) => (status, [(header::CACHE_CONTROL, "no-store")], Html(html)).into_response(),
+        Ok(html) => {
+            let mut answer =
+                (status, [(header::CACHE_CONTROL, "no-store")], Html(html)).into_response();
+            answer.extensions_mut().insert(Drawn);
+            answer
+        }
         Err(e) => fault(e),
     }
 }
+
+/// The mark of an answer that is drawn, and not a refusal's words alone.
+#[derive(Clone, Copy)]
+struct Drawn;
 
 /// **The Prepare state address, read** (Spec 6.3): 303 to the agent page
 /// with its database open, its `entry` carried where it is an entry's

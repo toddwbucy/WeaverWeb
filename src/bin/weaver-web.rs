@@ -736,41 +736,25 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
         program_door::routes(programs).with_state(store.clone()),
         weaver_web::surfaces::gate::guard(instrument, policy),
     );
-    // The listener halting itself (its lock session lost) ends the process,
-    // so the operator's supervisor restarts it into a clean start.
-    let halting = link.clone();
-    // **A stop within its bound** (#476): at the signal every live view
-    // closes, and what is still open at the bound is dropped.
-    let (windows, bound) = (link.windows().clone(), weaver_web::listen::STOP_BOUND);
+    // **A stop within its bounds** (#476, Spec 2.14): at the signal every
+    // live view closes, what is still open at the bound is dropped, and the
+    // link stops after the pages. The listener halting itself (its lock
+    // session lost) ends the process, so the operator's supervisor restarts
+    // it into a clean start.
+    let bound = weaver_web::listen::STOP_BOUND;
     // **With a certificate and key, TLS only**: no plain listener stands
     // beside it.
     match browser_tls {
         Some((tls, _)) => {
             tracing::info!("listening on {} with TLS", cfg.listen);
             let listener = weaver_web::listen::TlsListener::new(listener, tls)?;
-            tokio::select! {
-                served = weaver_web::listen::serve_until_stopped(
-                    listener, app, shutdown_signal(), windows, bound,
-                ) => {
-                    served?;
-                }
-                why = halting.halted() => anyhow::bail!("the listener halted: {why}"),
-            }
+            weaver_web::listen::serve_then_stop(listener, app, shutdown_signal(), link, bound).await
         }
         None => {
             tracing::info!("listening on {}", cfg.listen);
-            tokio::select! {
-                served = weaver_web::listen::serve_until_stopped(
-                    listener, app, shutdown_signal(), windows, bound,
-                ) => {
-                    served?;
-                }
-                why = halting.halted() => anyhow::bail!("the listener halted: {why}"),
-            }
+            weaver_web::listen::serve_then_stop(listener, app, shutdown_signal(), link, bound).await
         }
     }
-    drop(link);
-    Ok(())
 }
 
 /// **The hooks' door opened** (Spec 2.17): the server's own uid refused in

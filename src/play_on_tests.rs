@@ -151,12 +151,14 @@ async fn turns_within(gate: &mut Connector, ms: u64) -> Vec<String> {
 async fn pressed(o: &mut Operated) -> (u64, Value, Vec<u8>) {
     let (app, session) = (o.rig.app.clone(), o.bea_session.clone());
     let to = format!("/workbench/analysis/{}/replay", o.karl);
+    let loaded = format!("{THIRD}-play-on");
     let fields = [
         ("run", THIRD),
         ("turn", "t-1"),
         ("on", "yes"),
         ("act", "replay"),
         ("unloads", "yes"),
+        ("loaded", &loaded),
         ("words", NEW),
     ];
     let body = form(&fields);

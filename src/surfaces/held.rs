@@ -67,7 +67,7 @@ fn why_not(
     line: &str,
 ) -> Option<String> {
     if !row.admin.connected || takes_holds.is_none() {
-        return Some("admin-con is not connected".to_owned());
+        return Some(crate::surfaces::ADMIN_CON_AWAY.to_owned());
     }
     if !crate::surfaces::reading::live_ceiling(row)
         .iter()

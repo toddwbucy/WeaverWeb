@@ -6,17 +6,6 @@
 use crate::store::Store;
 use crate::store::key::AgentId;
 
-/// One install's record, as it is written.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LoopInstallRecord {
-    pub first_record: String,
-    pub agent_id: String,
-    pub person_id: String,
-    pub loop_id: String,
-    pub sha256: String,
-    pub bytes: i32,
-}
-
 impl Store {
     /// **The install's record**, beside its first: refused by the store's
     /// checks where an identity, the digest or the size is of another shape.
@@ -99,35 +88,6 @@ impl Store {
         Ok(())
     }
 
-    /// **Each install's loop and cap as recorded**, oldest first: the first
-    /// record, and the name and cap, `default` and 8 where the row names
-    /// neither, as every install before version 10 laid (migration
-    /// `0079`).
-    pub async fn loop_install_names(
-        &self,
-        agent: &AgentId,
-    ) -> anyhow::Result<Vec<(String, String, u64)>> {
-        let rows: Vec<(String, Option<String>, Option<i32>)> = sqlx::query_as(
-            "SELECT first_record, name, max_decodes FROM loop_install WHERE agent_id = $1 \
-             ORDER BY asked_at, first_record",
-        )
-        .bind(agent.as_str())
-        .fetch_all(&self.pool)
-        .await?;
-        rows.into_iter()
-            .map(|(first, name, cap)| {
-                Ok((
-                    first,
-                    name.unwrap_or_else(|| crate::link::admin_service::DEFAULT_LOOP.to_owned()),
-                    match cap {
-                        Some(cap) => u64::try_from(cap)?,
-                        None => 8,
-                    },
-                ))
-            })
-            .collect()
-    }
-
     /// **The name, the digest and the cap of the loop laid last** (Spec
     /// 6.6), by the installs admin answered, one whose name's removal landed
     /// after it left out: none where none landed or every one was removed.
@@ -153,29 +113,5 @@ impl Store {
         .bind(under)
         .fetch_optional(&self.pool)
         .await?)
-    }
-
-    /// The install records an agent holds, oldest first.
-    pub async fn loop_installs(&self, agent: &AgentId) -> anyhow::Result<Vec<LoopInstallRecord>> {
-        let rows: Vec<(String, String, String, String, String, i32)> = sqlx::query_as(
-            "SELECT first_record, agent_id, person_id, loop_id, sha256, bytes \
-             FROM loop_install WHERE agent_id = $1 ORDER BY asked_at, first_record",
-        )
-        .bind(agent.as_str())
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows
-            .into_iter()
-            .map(
-                |(first_record, agent_id, person_id, loop_id, sha256, bytes)| LoopInstallRecord {
-                    first_record,
-                    agent_id,
-                    person_id,
-                    loop_id,
-                    sha256,
-                    bytes,
-                },
-            )
-            .collect())
     }
 }

@@ -15,6 +15,18 @@ use std::process::{Command, Stdio};
 
 pub(crate) use weaver_link::test_dir::{SOCKET, socket_dir, tempdir};
 
+/// **A test that counts by the day begins clear of midnight**: the store's day
+/// is UTC's, so a test that midnight falls into counts in two. Within the
+/// day's last minute it waits for the next one.
+#[cfg(feature = "passkeys")]
+pub(crate) async fn clear_of_midnight() {
+    use chrono::Timelike;
+    let left = 86_400 - chrono::Utc::now().num_seconds_from_midnight();
+    if left <= 60 {
+        tokio::time::sleep(std::time::Duration::from_secs(u64::from(left) + 1)).await;
+    }
+}
+
 /// **A stand-in program** at `path`: a shell script of `body` under the
 /// `#!` line, mode 0755, written over what stands there. A child process
 /// writes it from its standard input and is waited for, so this process

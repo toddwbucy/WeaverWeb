@@ -43,6 +43,7 @@ use super::{Client, RepoFile, RepoId, Token, is_commit, is_repo_path};
 use crate::store::Store;
 use crate::store::admin::Refusal;
 use crate::store::model_pull::{Pull, PullFile, Source};
+use crate::surfaces::hugging_face::bytes;
 
 /// The bound on a fetch's answer and on each read of its body: past it the
 /// read is a stall, retried by range.
@@ -488,6 +489,10 @@ impl Drop for Leaving {
     }
 }
 
+/// Why a pull waits whose folder, free space or row could not be read.
+pub(crate) const CANNOT_START: &str =
+    "waits: this server could not make ready for it, and its log says why. It is tried again";
+
 /// One round of the dispatcher (its doc on [`work`]).
 async fn dispatch(inner: &Arc<Inner>) -> anyhow::Result<()> {
     let at_once = inner.settings.at_once.clamp(1, MAX_PULLS_AT_ONCE);
@@ -522,7 +527,16 @@ async fn dispatch(inner: &Arc<Inner>) -> anyhow::Result<()> {
         if inner.held.lock().unwrap().contains_key(&pull.pull_id) {
             continue;
         }
-        let why = wants_space(inner, &pull).await?;
+        // **An error of one pull is that pull's own reason to wait** (#699): its
+        // folder that cannot be made holds no other back. A store that fails
+        // here fails the write below too, which ends the round.
+        let why = match wants_space(inner, &pull).await {
+            Ok(why) => why,
+            Err(e) => {
+                tracing::warn!("the pull {} cannot start yet: {e:#}", pull.pull_id);
+                Some(CANNOT_START.to_owned())
+            }
+        };
         if why != pull.waiting_for {
             inner
                 .store
@@ -586,11 +600,6 @@ fn still_owed(cache: &Cache, repo: &RepoId, files: &[PullFile]) -> u64 {
             f.file.size.saturating_sub(held)
         })
         .fold(0, u64::saturating_add)
-}
-
-/// Bytes as gigabytes, for a reason a person reads.
-fn gigabytes(bytes: u64) -> String {
-    format!("{:.1} GB", bytes as f64 / 1e9)
 }
 
 /// **Why `pull` waits for its download slot**, or none (Spec 2.15):
@@ -661,9 +670,9 @@ async fn wants_space(inner: &Inner, pull: &Pull) -> anyhow::Result<Option<String
     Ok((free.saturating_sub(owed) < need).then(|| {
         format!(
             "waits for space: {} still owed to the downloads that run, and it needs {} of the {} free",
-            gigabytes(owed),
-            gigabytes(need),
-            gigabytes(free)
+            bytes(owed),
+            bytes(need),
+            bytes(free)
         )
     }))
 }
@@ -897,7 +906,9 @@ async fn run(inner: &Inner, pull: &Pull) -> Result<(), Ended> {
             .map_err(|e| failed(format!("the cache's free space could not be read: {e}")))?;
         if free < remaining {
             return Err(failed(format!(
-                "the cache needs {remaining} bytes free for what remains and has {free}"
+                "the cache needs {} free for what remains and has {}",
+                bytes(remaining),
+                bytes(free)
             )));
         }
         // Steps 4 to 6.

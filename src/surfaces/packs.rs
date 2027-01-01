@@ -6,6 +6,8 @@
 //! (Spec 7.11) says the same of its marks and of the later conversations that
 //! need it, so those words live here too.
 
+use std::path::Path;
+
 use askama::Template;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
@@ -14,7 +16,7 @@ use super::analysis;
 use super::hugging_face::bytes;
 use super::reading::{Seams, fault, not_found, session_of, when};
 use crate::link::admin_service::sha256_hex;
-use crate::packing::{Asked, LOOSE_STAY, delete as delete_pack};
+use crate::packing::{self, Asked, LOOSE_STAY, delete as delete_pack};
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::catch::{Looked, RunRow};
 use crate::store::identity::is_agent_id;
@@ -37,6 +39,40 @@ pub(super) struct Pane {
     packs: Vec<Line>,
     /// How many earlier ones there are.
     more: u64,
+    /// What is said of each file that stands of a pack that was not made.
+    kept: Vec<String>,
+}
+
+/// **The files that stand of packs that were not made**, each said with the
+/// room that it takes and the reason of its row. One that cannot be looked at is
+/// said as such, and only one that is known to be gone is left out: one that is
+/// not in the packs' folder while that folder stands.
+async fn files_kept(store: &Store, id: &AgentId, dir: &Path) -> anyhow::Result<Vec<String>> {
+    let mut kept = Vec::new();
+    for row in store.packs_kept(id).await? {
+        let (dir, agent, pack) = (dir.to_owned(), id.clone(), row.pack_id.clone());
+        let looked =
+            tokio::task::spawn_blocking(move || packing::stands(&dir, agent.as_str(), &pack));
+        let takes = match looked.await? {
+            Ok(Some(length)) => {
+                format!("its file {}.tar still takes {}", row.pack_id, bytes(length))
+            }
+            Ok(None) => continue,
+            Err(e) => {
+                tracing::error!(agent = %id.as_str(), pack = %row.pack_id, "the file of a pack that was not made could not be looked at: {e}");
+                format!(
+                    "whether its file {}.tar still stands, and what it takes, could not be checked",
+                    row.pack_id
+                )
+            }
+        };
+        kept.push(format!(
+            "A pack could not be made at {}, and {takes}. Why it was not made: {}",
+            row.ended.map(when).unwrap_or_default(),
+            row.why.unwrap_or_default()
+        ));
+    }
+    Ok(kept)
 }
 
 struct Line {
@@ -105,10 +141,13 @@ impl Pane {
         store: &Store,
         id: &AgentId,
         operator: bool,
+        dir: &Path,
     ) -> anyhow::Result<Option<Pane>> {
         let (packs, every) = store.packs_shown(id, SHOWN).await?;
         let retired = crate::pack_ahead::retired(store, id).await?;
-        Ok((every > 0).then(|| Pane {
+        let kept = files_kept(store, id, dir).await?;
+        Ok((every > 0 || !kept.is_empty()).then(|| Pane {
+            kept,
             agent_id: id.as_str().to_owned(),
             operator,
             more: every - packs.len() as u64,

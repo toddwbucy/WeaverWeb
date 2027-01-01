@@ -390,7 +390,6 @@ async fn confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk
         Some(format!("/workbench/make/{setup}?step=build").as_str())
     );
     assert_eq!(rig.transfers.asked(), 1);
-    tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(s.setup(&setup).await.unwrap().unwrap().state, "open");
     assert!(s.deployment_tuple(&setup).await.unwrap().is_none());
     assert_eq!(last_outcome(s).await, None, "the outcome waits for the end");
@@ -443,6 +442,9 @@ async fn confirm_writes_the_tuple_only_once_every_file_stands_on_the_models_disk
         records,
         "and records nothing"
     );
+    // All of the copy's life has passed but its end, and still none is written.
+    assert_eq!(s.setup(&setup).await.unwrap().unwrap().state, "open");
+    assert!(s.deployment_tuple(&setup).await.unwrap().is_none());
 
     rig.transfers.release(None).await;
     tuple_written(s, &setup).await;

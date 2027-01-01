@@ -30,9 +30,9 @@ use crate::store::system_prompt::shipped_default;
 use crate::surfaces::prompt_box::{
     BEFORE_FOUR, BESIDE_THE_BOX, CUT, HOLDS_CONTROL, INSTALL_STALE, KEPT, LATEST_INSTALLED,
     NEXT_LOAD, NONE_INSTALLED, NONE_SAVED, NOT_THE_INSTALL_FORM, NOT_THE_PROMPT_FORM,
-    NOT_THE_RESTORE_FORM, PAST_BOUND, READ_PENDING, SAVE_STALE, SAVE_UNCHANGED, SEED_ACTION,
-    SHIPPED_MARK, TOO_LARGE_TO_CARRY, TYPED_NOT_SAVED, parse_install, parse_restore, parse_save,
-    why,
+    NOT_THE_RESTORE_FORM, PAST_BOUND, PROMPT_REPLACES, READ_PENDING, SAVE_STALE, SAVE_UNCHANGED,
+    SEED_ACTION, SHIPPED_MARK, TOO_LARGE_TO_CARRY, TYPED_NOT_SAVED, parse_install, parse_restore,
+    parse_save, why,
 };
 use crate::verbs_tests::{Operated, operated_saying, operated_saying_with};
 
@@ -317,6 +317,7 @@ async fn the_box_reads_back_its_four_answers_and_lists_the_save_points() {
         "{page}"
     );
     assert!(page.contains(BESIDE_THE_BOX), "{page}");
+    assert!(page.contains(PROMPT_REPLACES), "{page}");
     assert!(
         page.contains("<button type=\"submit\" class=\"verb\">Save</button>"),
         "{page}"

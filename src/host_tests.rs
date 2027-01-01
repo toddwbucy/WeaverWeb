@@ -278,6 +278,47 @@ async fn names_differing_by_case_width_or_composition_are_one() {
     );
 }
 
+/// **The host issues a disabled person nothing** (Spec 2.13): `person token`,
+/// `person sign-in-token` and `person reset` each refuse, and the reset
+/// clears no passkey and issues no token.
+///
+/// Perturbation (measured 2026-12-31): reset without reading whether the
+/// person is enabled, and it answers a token.
+#[tokio::test]
+async fn a_disabled_person_is_issued_nothing_by_the_host() {
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    let a = host::bootstrap(s, &cfg(), "ada", None, LAB).await;
+    let ada = ok(&a)["person"].as_str().unwrap().to_owned();
+    for sql in [
+        "INSERT INTO passkey (credential_id, person_id, credential) VALUES ('cred-1', $1, '{}')",
+        "UPDATE enrollment_token SET ended_at = now(), ended = 'revoked' WHERE person_id = $1",
+        "UPDATE person SET enabled = false, version = version + 1 WHERE person_id = $1",
+    ] {
+        sqlx::query(sql).bind(&ada).execute(&s.pool).await.unwrap();
+    }
+    let mut by_token = cfg();
+    by_token.sign_in = vec![crate::config::SignInMethod::Token];
+    for answer in [
+        host::token(s, &cfg(), &ada, None, LAB).await,
+        host::sign_in_token(s, &by_token, &ada, None, LAB).await,
+        host::reset(s, &cfg(), &ada, None, LAB).await,
+    ] {
+        refused(&answer, "a disabled person is issued nothing");
+    }
+    let (passkeys, tokens): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM passkey WHERE person_id = $1), \
+         (SELECT count(*) FROM enrollment_token WHERE person_id = $1 AND ended_at IS NULL)",
+    )
+    .bind(&ada)
+    .fetch_one(&s.pool)
+    .await
+    .unwrap();
+    assert_eq!((passkeys, tokens), (1, 0));
+}
+
 /// **A token is never issued for a person holding a passkey**, until the
 /// host reset clears them; and never for longer than seven days.
 #[tokio::test]

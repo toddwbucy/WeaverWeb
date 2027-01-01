@@ -10,8 +10,8 @@
       {%- if !part.said.is_empty() %}
       <p>{{ part.said }}</p>
       {%- endif %}
-      {%- if let Some(agent) = part.unload %}
-      <form method="post" action="/agents/{{ agent }}/verb" hx-post="/workbench/make/{{ setup_id }}/unload" hx-target="#load-unloaded" hx-swap="innerHTML" hx-disabled-elt="find button"><input type="hidden" name="verb" value="unload"><button type="submit">Unload</button></form>
+      {%- if let Some((agent, run)) = &part.unload %}
+      <form method="post" action="/agents/{{ agent }}/verb" hx-post="/workbench/make/{{ setup_id }}/unload" hx-target="#load-unloaded" hx-swap="innerHTML" hx-disabled-elt="find button"><input type="hidden" name="verb" value="unload"><input type="hidden" name="run" value="{{ run }}"><button type="submit">Unload</button></form>
       <div id="load-unloaded" aria-live="polite"></div>
       {%- endif %}
       {%- if let Some(form) = part.grants %}

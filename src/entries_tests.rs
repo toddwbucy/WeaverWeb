@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::agents_tests::{Connector, Rig};
-use crate::alerts_tests::{alerts, wait_alerts, wait_log};
+use crate::alerts_tests::{STOOD, alerts, wait_alerts, wait_log};
 use crate::link::admin_log;
 use crate::link::admin_service::LogEvent;
 use crate::link::entries::{BACKLOG_ENTRIES, Entries};
@@ -18,7 +18,7 @@ use crate::link::frames::{ENTRY_BOUND, FromClient, Position, Refusal, ToClient};
 use crate::store::AgentId;
 use crate::store::alerts::Alert;
 use crate::traceview::TraceEvent;
-use crate::verbs_tests::{Operated, dial_gate, operated, readmitted_admin};
+use crate::verbs_tests::{Operated, dial_gate, operated, readmitted_admin, says_loaded};
 
 /// A run as a connector draws one.
 const RUN: &str = "0123456789abcdef";
@@ -263,6 +263,38 @@ async fn the_boxs_refusals_are_classified_by_the_doors_rules() {
         !shown.contains(&THEIRS.to_string()),
         "the peer's uid is shown: {shown}"
     );
+}
+
+/// **A prompt of the box's own line names the run that stood as the line was
+/// written** (Spec 2.14): the loaded one, where its name says that it began no
+/// later. A line of before it is about another run, so its prompt names none.
+///
+/// Perturbation: name the loaded run whatever the line's time is.
+#[tokio::test]
+async fn a_prompt_of_the_boxs_line_names_the_run_that_stood_then() {
+    let Some(mut o) = operated(&["show"]).await else {
+        return;
+    };
+    says_loaded(&mut o, Some(STOOD)).await;
+    let began = chrono::DateTime::parse_from_rfc3339(&STOOD[..24]).unwrap();
+    let began = began.timestamp_millis();
+    for (n, (at, run)) in [(began - 1, None), (began, Some(STOOD))]
+        .into_iter()
+        .enumerate()
+    {
+        let refusal = json!({"kind": "save_point_not_taken", "missed": "finished"});
+        let mut line = line("unload", THEIRS, refusal);
+        line["wall_ms"] = json!(at);
+        let entry = box_entry(line, false);
+        send_entry(&mut o.admin_con, n as u64 + 1, admin_log::SOURCE, entry).await;
+        let count = n as i32 + 1;
+        let found = wait_alerts(&o.rig, &o.karl, "the prompt", |a| {
+            open_of(a, "save_point_missed").is_some_and(|a| a.occurrences == count)
+        })
+        .await;
+        let prompt = open_of(&found, "save_point_missed").unwrap();
+        assert_eq!(prompt.run.as_deref(), run, "{at}");
+    }
 }
 
 /// **A connector's own failure is a `failed` alert from its source**, its

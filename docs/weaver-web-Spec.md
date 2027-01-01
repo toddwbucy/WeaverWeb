@@ -35,12 +35,13 @@ src/
                 identities, the audit and the alerts
   surfaces/     the browser surfaces of sections 6, 2.13 and 2.14, one module
                 each
-  link/         the link of section 8, both halves: the listener and the
-                register verbs the server runs, and the client each
-                connector runs, admin-con's client of the weaver-admin
-                service among them. The link of this entry is a connection and
-                not the seam kind the clause below names
-  adapters/     gate.rs, gate-con's client of the gate (section 7.1)
+  link/         the server's half of the link of section 8: the listener, the
+                register verbs, the trace's catch and the asks. The frames are
+                WeaverAgent's `weaver-link`, and the connectors' half its
+                `weaver-connectors`, which the tests alone link. The link of
+                this entry is a connection and not the seam kind the clause
+                below names
+  adapters/     the gate's vocabulary, WeaverAgent's (section 7.1)
   claude/       weaver-claude, Claude Code beside the console (sections 2.16
                 and 8.4): its socket, its asks, the drafts folder, the one
                 credential and the run; and weaver-wire-test's runner, a
@@ -75,15 +76,15 @@ src/
 
 **The box-bound reaches are linked by the two connector binaries and never
 by the server**, which is how the server's never reaching an agent is a
-build fact rather than a sentence. The reaches live in `adapters/gate.rs`,
-gate-con's client of the gate socket per section 7.1, and in
-`link/relay.rs` and `link/service_invoker.rs`, admin-con's reader of the
-trace relay and its client of the weaver-admin service for admin's verbs
-per section 7.2, and `link/feed.rs` and `link/feed_door.rs`, its client of
-the trace's feed per section 7.11. The two connectors are named as binaries under `bin/`
-because the split between them is a split of posture and not of module:
-admin-con runs as a service user the weaver-admin service admits on its
-socket, and gate-con as one the gate admits, and a module tree cannot say
+build fact rather than a sentence. The connectors and the link's language
+stand in WeaverAgent alone, by the operator's ruling of 2026-12-29: its crate
+`weaver-connectors` holds gate-con's client of the gate socket per section
+7.1, and admin-con's reader of the trace relay, its client of the weaver-admin
+service per section 7.2 and its client of the trace's feed per section 7.11.
+This crate links that one for its tests and never in the server. The two are
+binaries apart because the split between them is a split of posture and not of
+module: admin-con runs as a service user the weaver-admin service admits on
+its socket, and gate-con as one the gate admits, and a module tree cannot say
 which process carries which. Below version 11 of the operator contract
 admin-con reads the trace relay, which that contract's section 8.5 retires;
 whom the relay admits is the contract's to say.
@@ -93,13 +94,13 @@ hold no module. The authored writes of section 3.2 that are built are
 section 2.13's identity writes, which are `store/`'s, and section 2.12's
 register writes, which are `link/register.rs`'s.
 
-**This crate links no crate of the agent** and reaches it exactly as an
+**This crate links no crate of the agent's interior** and reaches it exactly as an
 outside consumer does: a socket dialed by path, a binary run by the
 operator's verb, and a record read where the operator keeps it. **The party
 that does each of those is one of the two connectors of section 8 and never
 the server**, per the design session of 2026-09-30 and the operator's ruling
-of 2026-10-01: the connectors are this crate's, they stand on the agent's
-box, they reach the server, and the server reaches nothing past them. That
+of 2026-10-01: the connectors stand on the agent's box, they reach the
+server, and the server reaches nothing past them. That
 property is load-bearing and is not spent by the seam of section 7.3, which is a stream
 this crate reads rather than a crate it links.
 
@@ -2172,7 +2173,9 @@ it decides are stated here and in section 2.8, and the reasons are there.
   after an enable. Disabling a person does
   revoke their outstanding enrollment tokens and sign-in tokens in the same
   write, under the same exclusion, the tokens being part of the person row,
-  each ending `revoked`. Redeeming a token
+  each ending `revoked`. **A disabled person is issued no token**, by the host's three
+  commands or by an admin, **and an enable revokes one that stands all the same**, in its
+  own write, so none crosses from one state to the other. Redeeming a token
   checks that its person is enabled too, so a token issued before a disable
   can never land a credential on a disabled row. **Redemption, as built on
   2026-10-08**: the page `/enroll` takes the token pasted, never in a URL;
@@ -2544,7 +2547,8 @@ it decides are stated here and in section 2.8, and the reasons are there.
   state only under a grant;
   `GET /agents/{ag}` shows one agent's register row (presence per plane,
   the declared ceiling, the trace door, the load state with its source and
-  date, the run's tuple and constituents) and the person's roles on it.
+  date, the run's tuple and constituents, and, where the agent was made on
+  this server, who confirmed its parts and when) and the person's roles on it.
   As built on 2026-11-13 it also carries the way on, at the foot of its
   main column: for every reader, a link to The Record that says it is the
   whole record, not filtered by the agent, since a landed run names no
@@ -2706,11 +2710,17 @@ it decides are stated here and in section 2.8, and the reasons are there.
   with the runtime. No outcome is written for what it was doing: a Claude
   Code ask still waiting on its service (a test's wait runs to about 147
   seconds) keeps its first record with no outcome and no "outcome unknown"
-  line, as a crash would leave it. The runtime's end then waits at most
+  line, as a crash would leave it. **The link stops after the pages**
+  (`listen::serve_then_stop`), since a page may wait for an agent's answer:
+  each connection is torn down in the order of section 2.14, so a verb or a
+  turn still in flight is an alert that says its outcome is unknown, and the
+  alerts' worker writes what was queued. That has `listen::LINK_STOP_BOUND`,
+  30 seconds; past it the server logs an error and ends, and what was not
+  written is left with its first record. The runtime's end then waits at most
   `listen::BLOCKING_BOUND`, 5 seconds, for its blocking tasks, since a hash
   of a large file on the blocking pool checks no stop; one still running is
   left, and ends with the process. The server's unit sets its stop timeout
-  above both (section 8.1). The admin's register page is unchanged, showing no
+  above the three (section 8.1). The admin's register page is unchanged, showing no
   agent's door, load state or trace. **As built on 2026-10-13, a person's
   verbs**: `POST /agents/{ag}/verb` parses the identity and the verb, the
   roles' vocabulary without `turn` (400, no record), then **admits the ask
@@ -2747,7 +2757,22 @@ it decides are stated here and in section 2.8, and the reasons are there.
   person was not told of, one statement's flight excepted (section 10).
   Past the grant check either failure is an alert besides (section 2.14),
   and before it neither is. The frame names the person by
-  their `pe-` identity. The page offers the verbs the person's grants carry
+  their `pe-` identity.
+  **A verb that acts on a run goes to the run that the page showed, or not at all**: `unload`,
+  `force-unload` and `save-point`, from the agent's page, a prompt, Talk, the Workbench, the
+  loop's reload and a replay that unloads first. Each form carries the name of the run that its
+  page shows as loaded, empty where the page knows of none. The server judges it as the frame
+  goes out, under the lock that holds the agent's last word of its run: where the two are not
+  the same, or only one of the two is known, nothing is sent, the ask's first record is
+  answered `failed`, and the person is answered 409 and told to load the page again. Where
+  neither is known the verb goes, since a run that nobody can name must end too. A replay that
+  is unloaded so that the agent can be loaded again is named by its session, which its page
+  shows, and the unload is for that replay's run. The agent
+  page's pane is read again every 15 s, and its input for the run stands beside the form that
+  htmx keeps, so the press is always for the run that the pane shows. `stop` ends one answer and
+  no run, so it is refused only where both names are known and differ. The verbs that begin a
+  run or act on none carry no run.
+  The page offers the verbs the person's grants carry
   and the connection's ceiling grants, and after an ask waits for admin's
   answer to the silence bound and shows it. **The answer is drawn in the
   pane that asked** (the operator's words of 2026-11-13, and this
@@ -3484,8 +3509,14 @@ connection, a teardown or an ask. **The line and the store agree in each
 outcome of the raise** (this document's election of 2026-11-12):
 
 - **Raised**: the line names the alert, and the alert stands.
-- **Refused by the store**: the line names none (`"alert": null`), no
-  alert stands, and the worker logs the refusal at error.
+- **Refused by the store**: the line names none (`"alert": null`), and the
+  worker logs the refusal at error and tries twice more, one second and then
+  three seconds later, since nothing else brings the alert to the agent's
+  page. It waits beside the queue: a failure in the queue goes first, and
+  waits for one such try at most.
+  The server's stop tries it once more at once, and a loss of contact is not
+  raised once contact is back. Where the last try is refused too, no alert
+  stands.
 - **The bound passes first**: the raise is never sent, its deadline read
   before it is polled (section 7.2). The line names none, no alert stands,
   and the worker logs the bound at error, one statement's flight excepted
@@ -3599,6 +3630,18 @@ kept per live connection in the listener's memory and never written per
 heartbeat; for a plane that is down, since when. The connector's heartbeat
 and the silence bound of section 8 stay the check; the page only reflects
 what the listener knows, within its 15-second re-fetch.
+
+**A prompt is about one run and names it** (migration `0101`): the run that is loaded as the
+refusal comes, and for a line of the box's `admin.log`, which names none, the run that is loaded
+as the line is read, where the time in its own name is no later than the line's. Each option
+carries that name (section 2.13), so a prompt that stands past its run ends no later one. **Once
+another run is loaded, or the agent is known to be unloaded, the prompt is not drawn**, and its
+alert stands until it is acknowledged. While the loaded run is not known the prompt is drawn,
+offers no option and says so. A choice that carries another run than its prompt's is refused at
+409 with no record. A prompt that names no run offers no option either, and a choice on it is
+refused the same way: one raised while the name was not known, and **every row written before the
+migration**.
+Such a row is read and acknowledged as before.
 
 **The prompt** is shown on the agent page as a `<dialog open>` with the
 problem, the status and **only the options the person's grants and the
@@ -3839,7 +3882,7 @@ cancel that lands first is never undone. It waits queued, saying why, where:
   file both would write: once that pull ends, this one finds the blob and fetches
   nothing;
 - **the space**: the free space, less the bytes the running pulls still owe (each file
-  not yet verified, less its partial), does not cover its own ("waits for space: N GB
+  not yet verified, less its partial), does not cover its own ("waits for space: N GiB
   still owed to the downloads that run"); with nothing running it is never held back,
   and its step 3 refuses it where the disk is too small.
 
@@ -4388,7 +4431,11 @@ months, plus a button that spends one turn to check it"):
 1. **The switch.** `claude_code` in the server's config is off by default. While it is
    off, every page of this section answers 404 and the server never opens either socket.
 2. **The admin grant**, read in the identity transaction at each ask, as an admin write
-   reads it (section 2.13).
+   reads it (section 2.13), **and a live grant on the agent for an ask that is of one**: one
+   that names an agent, and one that reads the run of an agent's turn. A person with no grant
+   on it is answered as for an unknown agent, 404, with one refusal record and nothing asked.
+   A `stop` takes the admin grant alone: it reads nothing of the agent's and ends the one run
+   that every other ask waits for.
 3. **Every ask is audited** through the audit's one writer: a first record before the
    ask and an outcome after, with the person, the ask and its sizes, and for `send` **the
    message text itself, bounded at 64 KiB**, since the operator asked that what is sent to
@@ -7794,7 +7841,8 @@ text.
   version is read, so a person whose roles do not carry it never learns what is saved, then
   **no schema laid on the agent** (409, no record, "A schema is laid: use Install state."),
   since the prompt sent alone replaces all of state, the routes and every row with it (the
-  operator contract's section 8.12), and Install state sends the saved prompt with them (the
+  operator contract's section 8.12), which the box says above the button
+  (`prompt_box::PROMPT_REPLACES`), and Install state sends the saved prompt with them (the
   operator's approval of 2026-12-31), then
   the latest saved version resolved with no record, refused where none is saved ("No version is saved yet: save
   the text, then install it.", 422) or where it is newer than the version the form names (409,
@@ -8146,15 +8194,18 @@ record and no ask (code needs a drawn step, above); then the asks, each through 
   `changed`, and the page answers 409 drawing both files as they stand now, the person's
   text beside the changed one, unsaved. **A save that wrote nothing keeps the person's
   text, whatever the file now is** (the Planner's round on #440, 2026-12-12): 409, 413
-  past 256 KiB, 422 for the service's other refusals and 502 for an answer with no write
+  past 256 KiB, 422 for the service's other refusals and 502 for an answer with no write, for
+  an ask without an answer and for a service that could not be reached
   each draw the page with the text, in a form that saves it over the file as it now
   stands where the file's editor stands, else read-only; where the files cannot be read
   again for a failure of the service's door, the text alone. Each says nothing was
   saved, but for `not_restored` (409), which says the text stands and where the file it
-  replaced is kept. A read refused meanwhile for the person's authority answers as it
-  stands, since no page is drawn for an authority that no longer stands. **`operator` on the
-  agent is asked for again as the page is drawn**, after a save or a test as on its opening, and
-  one who lost it meanwhile gets that refusal, with no file and no output of a test.
+  replaced is kept, and for an ask that was sent and had no answer, which says that the file may
+  have been written or not (`toddwbucy/WeaverWeb#701`). A read refused meanwhile for the
+  person's authority answers as it stands, since no page is drawn for an authority that no
+  longer stands. **`operator` on the agent is asked for again as the page is drawn**, after a save
+  or a test as on its opening, and one who lost it meanwhile gets that refusal, with no file and
+  no output of a test.
 - **`POST /agents/{agent}/loop/drafts/{name}/test`**, an empty form, asks
   `weaver-wire-test` to test the pair as it stands and draws the page with the result:
   the end, the exit, the time and the output's tail. **It is recorded only against the
@@ -8379,7 +8430,8 @@ agent (404), a grant without `operator` refused (403), each with one refusal rec
 naming the agent with the action `loop reload` (section 2.13), before any frame leaves,
 whatever verbs another role carries; then a task the request cannot cut asks
 `unload` through `Listener::ask_under` and, **only where it exits 0**, `load`; any other
-answer ends the reload with no `load`. Each ask passes every gate a verb passes and is
+answer ends the reload with no `load`. The `unload` is for the run that the page showed
+(section 2.13). Each ask passes every gate a verb passes and is
 recorded and audited as one (section 2.13), and each answer is drawn as it came (section
 7.2), a refusal in its words, its `kind` and each member as it came, so a `load` refused
 `ConfigInvalid` names what to fix after the unload ran, the page showing each step, or that the reload runs on past the silence bound
@@ -9112,6 +9164,10 @@ carrying `seed`, the ceiling and the `seed` capability under its hold (section 2
 answer's save point is kept with its `ok` outcome**, in the outcome's own transaction, by the
 connection that took the answer and before the ask's waiter is answered, so neither stands
 without the other whatever became of the request (#472). admin's `prompt_refused` naming `entries` is said in Weaver Web's sentence.
+**Each answer of Seed is drawn in its pane**: a post through htmx is answered 200 with the pane
+read again and the outcome above it, whatever the status, since the page's htmx swaps no 422 and
+no 502; where the pane cannot be read, the words stand alone. Without htmx the post keeps its
+status.
 **A seed replaces all of the agent's state**, and the page says so beside Seed. **The seed's
 record** (`state_seed`, `state_seed_entry`, `state_seed_answer`) stands beside its first record
 as `prompt_install` does: the prompt's version, digest and length, and each entry sent with its
@@ -10094,7 +10150,7 @@ section 6.3's three views can go (act e).
   the column it opens. Opening the column asks nothing and writes nothing.
 - **A form is drawn where the person's grants carry its write or its line.** Where it does
   not apply, it is drawn disabled with its reason, never hidden, as the design system's
-  controls are. The reasons are "not in your roles", "admin-con not connected", "the agent
+  controls are. The reasons are "not in your roles", "admin-con is not connected", "the agent
   is loaded; unload it first" (for a line answered only while the agent is down) and "this
   agent's schema is laid". **This page holds no lifecycle verb**: Load and Unload stand on
   the agent's own page (section 6.3). So where a form's reason says to unload the agent
@@ -12804,8 +12860,8 @@ section 7.12 says, and its version 11 lines as section 7.11 says. The Planner
 compares the figure at each push word, and a change on WeaverAgent's side is a new pin in
 a commit of its own.
 
-**The server asks them** (`Listener::install_prompt_for_person`,
-`read_prompt_for_person`, `save_points_for_person` and `restore_named_for_person`, over
+**The server asks them** (`Listener::ask_as_person` with `Act::InstallPrompt`,
+`Act::ReadPrompt`, `Act::SavePoints` and `Act::RestoreNamed`, over
 `link::prompt_box`), each through the held ask a person's verb takes (section 2.13):
 admitted, the session and the grants checked under the shared hold, the connection's
 ceiling and capability checked, the first record committed before the frame, and the
@@ -13263,7 +13319,7 @@ the panel a person answers from is section 6.3's.
   7.12): the grants at 9, a held turn released and one not held, the tables installed and
   refused naming a row, and a held turn whose turn is a number refused `ask_malformed`.
 
-**The server asks `held_turn` alone** (`Listener::held_turn_for_person`, `link::held_turn`,
+**The server asks `held_turn` alone** (`Listener::answer_hold`, `link::held_turn`,
 migration `0076`), as a person's held ask, as a verb is (section 2.13):
 
 - **The answer is judged when it is made** (`HeldTurnAnswer::new`): a run or a turn out of its
@@ -13304,7 +13360,7 @@ after a restart, where the server asks the admission's `show` before it reads th
 hold whose worker died goes with that `show`'s answer.
 
 **A `busy` is asked again** (`Listener::answer_hold`), on the Planner's pick of 2026-12-16,
-approved by the operator. A person's press asks through `held_turn_for_person` in a task the
+approved by the operator. A person's press asks in a task the
 listener owns and aborts at its halt, so the request leaving cuts nothing:
 
 - each send is its own first record and outcome, with every check above made again;
@@ -13316,6 +13372,9 @@ listener owns and aborts at its halt, so the request leaving cuts nothing:
 - **the press waits** the page's wait, the silence bound, for the first answer that is not
   `busy`, and answers 202 past it. The panel says the server is asking, and then what the last
   answer said;
+- **an opening that reads the record again cuts no asking**: the hold keeps the answer asked and
+  what was last said of it, as it keeps its presses, where the run and the turn are the same
+  (`toddwbucy/WeaverWeb#697`);
 - **one press asks again for a hold at a time.** A second press answered `busy` while another
   asks again is told which answer is asked and asks no more, save **a refusal while a release
   is asked again**, which takes its place as the safer answer (the Planner's review of #459):
@@ -13501,6 +13560,11 @@ on 2026-12-28 with a stand-in for the service, `toddwbucy/WeaverWeb#550`). It as
 row reads `unloaded` and a `load` was sent that no `show` has answered for: the row may read so of
 the run before, and only the answer ends that doubt (section 2.14).
 
+**An event whose row could not be written asks `show` too**, where the connection takes a close's.
+The catch holds the line by then, so no replay brings the event again, and the row would say what
+stood before it until the trace door next opens (`toddwbucy/WeaverWeb#695`). It is asked one
+`CLOSE_REASK` after the first such event, once for all that came meanwhile.
+
 ```graph
 node: web-admin-con-sends-taken-only-for-what-the-server-stored
 kind: assertion
@@ -13595,8 +13659,10 @@ server has admin-con send `from` at the first line it dropped. Room has returned
 both bounds have it, or where the agent's catch holds nothing, since its empty catch
 admits a line whatever the total. The operations log and the
 agent's alerts say the catch is full, naming the agent, or for the total each agent
-waiting, and how many bytes wait. The lines a start takes again (below) are not held to
-either bound.
+waiting, and how many bytes wait. **The catch is full for as long as that line is missing
+and not asked for again**, so a new opening of the connection, which names it, ends that too,
+and the next overflow raises the alert again. The lines a start takes again (below) are not
+held to either bound.
 
 **A full or failing `trace_store`** (a write or a sync refused, the storage full): the
 writer stops for the feed it was writing and tries again every five seconds; nothing more is
@@ -14136,8 +14202,9 @@ the agent, audited as the other operator writes are:
   The store's page offers an `operator` holder the drop of each run kept that can be
   dropped, a plain form: a done drop answers 303 to that page, an older feeds' page it was
   asked from kept by the form's `before`, one the writer has not taken within 10 seconds
-  202, the writer taking it later, and a file the drop could not remove is said, the
-  server's next start removing it or cutting it. The same holds where a drop's commit
+  202, the writer taking it later, and a file the drop could not remove is said, also where
+  its folder is not there and it may come back with it, the server's next start removing it
+  or cutting it. The same holds where a drop's commit
   answer was lost and its outcome stays unknown: the row is read at the next start and
   acted on as it stands. **A dropped run's file is gone by its row**: the start's recovery
   reads no dropped run's file and says no loss for it, and removes one a drop left,
@@ -14277,29 +14344,29 @@ loops on the data-cycle page, section 6.5) come in a later act, over the asks be
   - **A loop's install by name** (`LoopInstall::named`, the name and the cap judged when it
     is made): the frame names the loop and its cap, the install's record keeps both
     (`loop_install`'s two columns, absent on every row kept before, which reads as
-    `default` at 8, `Store::loop_install_names`), and `loop_installed` must name the
+    `default` at 8, `Store::loop_installed`), and `loop_installed` must name the
     digest, the size, the loop and the cap, 8 where none was asked. An install naming
     neither goes as before to any connection that stated `loop`.
-  - **A read by name** (`read_named_loop_for_person`) asks `read_loop` naming the loop, by
+  - **A read by name** (`Act::ReadNamedLoop`) asks `read_loop` naming the loop, by
     `read-loop`; its laid loop must name the loop asked, and a name or a cap it names must
-    be of the grammar. **The list** (`list_loops_for_person`) asks `list_loops`, by
+    be of the grammar. **The list** (`Act::ListLoops`) asks `list_loops`, by
     `read-loop`, answered by the `loop` frame's `loops` member, judged by
     `admin_service::judge_loops`; a read answered with a list and a list answered with a
     laid loop or none are each the server's refusal of the frame. Neither is a record but
     the audit's, as a read of `default` is.
-  - **A removal** (`remove_loop_for_person`), by `remove-loop`: beside its first record the
+  - **A removal** (`Act::RemoveLoop`), by `remove-loop`: beside its first record the
     name (`laid_loop_removal`, append-only), and `loop_removed` must name it.
-  - **A channel's conversation** (`set_conversation_for_person`, `ConversationSet` judged
+  - **A channel's conversation** (`Act::SetConversation`, `ConversationSet` judged
     when it is made), by `set-conversation`: beside its first record the channel and the
     conversation, or none where it clears (`conversation_set`, append-only), and
     `conversation_kept` must name both and `at`. **The last kept value of a channel** is
-    read from these records alone (`Store::kept_conversations`): of the sets whose outcome
+    read from these records alone (`Store::kept_and_emptying`): of the sets whose outcome
     record answers them `ok`, the one whose outcome landed last, the operator's ruling of
     2026-12-18, so no table holds the conversations themselves and a set admin refused
     leaves the earlier value. The order is the answers', not the asks': admin runs one
     invocation at a time, so of two sets of one channel in flight at once the one answered
     last is the one the agent kept.
-  - **The tables' install** (`install_tables_for_person`), by `install-tables`, of a
+  - **The tables' install** (`Act::InstallTables`), by `install-tables`, of a
     connection that stated `hold`: `TablesInstall` builds the frame from each of the ten fixed
     tables the laid version declares, judged as Install state judges them
     (`state_install::judge_tables`, shared; the ruling of 2026-12-18), its rows in their spelling,
@@ -14625,10 +14692,13 @@ another refusal of admin's, an agent retired or away for a day, a compare that f
 at step 6. The part file goes, or the renamed one, the mark is taken off once the agent answers, and
 the loose files stand as before. **A renamed file goes only where each run's own file is found the
 same beside it.** Else it may be the one whole copy of a run, so it stays at its place, and the row
-says so. The job tries again a day later at the earliest. **Until step 6 every reader reads the
-loose file, and after it the pack.** At no moment does a line stand in neither. Where the free space
-is under twice what the pack can need at most, nothing begins, and the page says so. From step 1 a
-drop of a run in the pack is refused: "this run is being packed".
+says so. The agent's trace store page names each such file for as long as it stands, with the room
+that it takes and the row's reason. One that cannot be looked at is named as not checked, and only
+one that is known to be gone is left out: one that is not in the packs' folder while that folder
+stands. The job tries again a day later at the earliest. **Until
+step 6 every reader reads the loose file, and after it the pack.** At no moment does a line stand in
+neither. Where the free space is under twice what the pack can need at most, nothing begins, and the
+page says so. From step 1 a drop of a run in the pack is refused: "this run is being packed".
 
 **One hand is at an agent's packs at a time.** Whoever makes a pack, looks at one or does step 7
 holds the lock of the agent's `packs` folder until its last write is done, also where the one who
@@ -14720,7 +14790,9 @@ The act is `trace_pack_delete` in the audit, and the columns are migration `0096
 (`src/surfaces/packs.rs`, `src/packing.rs`). It takes a sealed pack, or one that is missing, and
 no other. It needs no lock of the packs' folder, which the making of another pack may hold for long:
 whoever else writes or removes a file of a pack asks its row first. A file that cannot be removed
-leaves the row "being deleted", the page says so, and the next start goes on. **Step 4 is
+leaves the row "being deleted", the page says so, and the next start goes on. **A file that is not
+there is gone only where the agent's `packs` folder stands**: with the trace store away every file
+would seem gone and come back with it, so the deletion waits in the same way. **Step 4 is
 the job's**, which asks until the agent answers. Until then the page says of a deleted pack that the
 agent still keeps its save point, and that Weaver Web asks it to let go of that.
 
@@ -14876,7 +14948,9 @@ agent is not connected". Nothing is queued. It holds:
   one, and a list may show more. **Another number is set in two steps**: a person writes it, and the
   page says that nothing is removed now, and how many save points at most go at the end of the next
   clean unload. That unload's own is counted among the kept. Where the agent's list leaves older
-  ones out, the page says that the number is not known here. Then one button sets it.
+  ones out, the page says that the number is not known here. **It names the time of the list that
+  it counted**, and where the agent may have run since, by its row, it says that more may go: a save
+  point taken after the list is not counted (`toddwbucy/WeaverWeb#693`). Then one button sets it.
 - **Each save point** with who marked it: a person, a pack by its count, or Weaver Web. "Keep this
   one" puts the person's mark, and "Take the mark off" stands beside a person's mark alone. A pack's
   mark goes with the pack. **One that may go at the next clean unload says so**, by the number that
@@ -16021,9 +16095,9 @@ operator runs as root to apply the staged files stands outside the
 one-privileged-invocation rule, are the operator's, named in section 10.
 
 **Four units.** `weaver-web.service` runs the
-server, with `TimeoutStopSec=90` (`listen::UNIT_STOP_SECS`): the server's
-own stop takes at most 75 seconds for its connections and 5 for its
-blocking tasks (section 2.13, #476), so it exits on its own before the
+server, with `TimeoutStopSec=120` (`listen::UNIT_STOP_SECS`): the server's
+own stop takes at most 75 seconds for its pages' connections, 30 for the
+link and 5 for its blocking tasks (section 2.13, #476), so it exits on its own before the
 service manager's timeout. **It lays the directories the data stands in**
 (section 8.5): `StateDirectory=weaver/trace weaver/state
 weaver/state/authority weaver/state/database weaver/models`, so the service
@@ -18275,7 +18349,7 @@ ran.
 | every check of the audit is false, never unknown, on a missing value | perturbation in `src/store/audit_tests.rs`, one row per check with its guarded member missing, each in a transaction rolled back: drop the guard on the outcome, and an outcome record with no outcome lands and takes its first record's one outcome; drop it on an agent target's identity, and an agent target naming no row lands; drop it on a person's identity, and a person nobody can name lands |
 | the admin role grants no action on any agent | perturbation, in `src/verbs_tests.rs`: let the server-wide admin grant carry verbs on every agent, and an admin holding no grant on an agent asks `show` of it |
 | reading an agent takes a grant on it | perturbation in `src/reading_tests.rs`, against a real listener: drop the list's grant filter, and a person sees an agent they hold no grant on; drop the page's grant check, and a person holding no grant on an agent reads its row and its live window; answer the agent without a grant differently from an unknown one, and the page is an oracle for agent identities; give the admin's register view the door and the load state, and an admin with no grant reads an agent's state |
-| the server's stop ends within its bound: an open live view closes at the stop's signal with its reason; a connection that never ends no longer holds the stop past its bound and is counted as abandoned; a blocking task does not hold the runtime's end past its bound; and the server unit's stop timeout is above both bounds (#476) | perturbations in `src/stop_tests.rs`, each measured 2026-12-18, over a real socket: `an_open_live_view_does_not_hold_the_stop`: leave the windows unstopped at the signal, or drop the view's watch on the stop, and the stop waits on the open view; `a_connection_that_never_ends_is_abandoned_at_the_bound`: wait for the graceful stop with no bound, and the stop never ends; in `src/surfaces/reading.rs`, the view built directly: `a_send_stuck_on_a_full_channel_closes_at_the_stop`: drop the stop from `View::deliver`'s race, and a delivery on a full channel is still pending at the stop; `a_recheck_stalled_on_the_store_closes_at_the_stop`: drop the stop from the re-check's race, and a re-check on a store that never answers is still waiting at the stop; `a_blocking_task_does_not_hold_the_runtimes_end`: drop the runtime plainly, and its end waits for the task; and `the_units_stop_timeout_covers_the_stop` reads the unit's `TimeoutStopSec=` |
+| the server's stop ends within its bound: an open live view closes at the stop's signal with its reason; a connection that never ends no longer holds the stop past its bound and is counted as abandoned; a blocking task does not hold the runtime's end past its bound; an act in flight is an alert that its outcome is unknown before the stop ends; and the server unit's stop timeout is above every bound (#476) | perturbations in `src/stop_tests.rs`, each measured 2026-12-18, over a real socket: `an_open_live_view_does_not_hold_the_stop`: leave the windows unstopped at the signal, or drop the view's watch on the stop, and the stop waits on the open view; `a_connection_that_never_ends_is_abandoned_at_the_bound`: wait for the graceful stop with no bound, and the stop never ends; in `src/surfaces/reading.rs`, the view built directly: `a_send_stuck_on_a_full_channel_closes_at_the_stop`: drop the stop from `View::deliver`'s race, and a delivery on a full channel is still pending at the stop; `a_recheck_stalled_on_the_store_closes_at_the_stop`: drop the stop from the re-check's race, and a re-check on a store that never answers is still waiting at the stop; `a_blocking_task_does_not_hold_the_runtimes_end`: drop the runtime plainly, and its end waits for the task; `an_act_in_flight_at_the_stop_is_an_alert_before_the_stop_ends`: end with no stop of the link, and no alert stands; and `the_units_stop_timeout_covers_the_stop` reads the unit's `TimeoutStopSec=` |
 | an open live view ends within its bound of what ended its session or grant | perturbation in `src/reading_tests.rs`, the re-check's interval set short: drop the stream's re-check, and a view stays open after its grant is revoked by the host, its person disabled, or its session signed out; drop the grant from the re-check, and the revocation alone leaves it open; drop the view's watch on its viewer, and a view dropped on a quiet agent keeps its task and its subscription to the window until its session or grant ends; send plainly instead of racing each send against the re-check, fill the channel with a reader that never reads, and revoke the grant, and the view stays open past its interval; drop the body's gate, and the events queued before the cut drain to a reader resuming after it |
 | a trace kind or content block this repository does not know passes through the relay, the window and the live view, and raises nothing | perturbation in `src/reading_tests.rs`, karl's admin-con run on its real config against a fake relay and the real listener, relaying a `model.unrecovered_call` record and a `message.assistant` record whose content holds an `unrecovered_call` block (`toddwbucy/WeaverAgent#136`): refuse at the listener a kind outside the ones it reads, and the window and the live view never hold the record; turn a record holding a content block of a type admin-con does not know into a mark where it parses the record, and the window and the view carry the mark in place of the record |
 | the ceremonies in flight are bounded, each expiring and used once | perturbation in `src/passkeys_tests.rs`, on a paused clock: drop the cap, and a sixty-fifth ceremony starts; take a ceremony without removing it, and it finishes twice; drop the expiry, and a ceremony past five minutes is taken; keep expired ceremonies against the cap, and the table refuses while none is live |
@@ -18517,6 +18591,9 @@ ran.
 | the stand-in keeps a wire's writes for its whole run, so a later pass reads back the newest value written under a key; a write answered `false` keeps nothing, and a read's given answer is sent as it is (sections 2.16 and 8.4) | perturbation in `src/wire_test_tests.rs`, `a_wire_that_writes_reads_it_back_in_a_later_pass`: clear the stand-in's state between passes, and the later pass finds nothing (measured 2026-12-04) |
 | with `claude_code` off, the column's paths and the ask's path answer 404 and no socket is opened by them; the drafts' paths stand alone where both sockets are named (the operator's ruling 2 of 2026-12-12) | perturbation in `src/claude_code_tests.rs`, `with_the_switch_off_every_path_answers_404_and_no_socket_is_opened`: a config naming both sockets with the switch off mounts the drafts' paths alone, an admin's `send` and `test` and a `GET` of the ask's path each answer 404, neither fake service is dialed and nothing is recorded; the same config with the switch on answers the `send`; read the switch as on, and the 404s fail. `the_switch_is_off_by_default_and_on_names_both_sockets`: a switch on without either socket, or with one relative, is refused at load (each measured 2026-11-30) |
 | every ask to either service is audited, `send` with its message bounded, and no record carries the credential's value | perturbations in `src/claude_code_tests.rs`: `each_ask_is_one_first_record_and_its_outcome`, a `send`, a status and a `test` each one first record and its `ok` outcome, the run kept naming its ask, the `test` reaching the tester alone, a refused `stop` `failed`, an unreachable socket `failed`, an ask sent and answered with no readable line left with no outcome, and three bodies not of the vocabulary refused with no record; write no outcome at a refusal, write `failed` at an unknown outcome, keep no run, or ask the test of `weaver-claude`, and it fails. `a_run_acknowledged_and_unrecorded_is_never_failed`: a `send` answered with a run already kept is answered 500 naming the run, its first record standing with no outcome; write `failed` for an answered ask whose record fails, as for an ask not sent, and it fails. `a_run_not_of_its_shape_is_an_unknown_outcome`: a `send` answered with a run not of its shape is answered 502 saying it is unknown, with no outcome; write `failed` for it, and it fails (each measured 2026-12-01). `an_ask_without_the_admin_grant_is_refused_with_one_record`: three asks from a person without the grant, each one refusal record and no socket dialed. `a_grant_gone_after_the_gate_is_refused_and_dials_nothing`: the grant removed while the ask is held after the gate, the ask refused in its transaction with its first record's `failed` outcome, no row and no dial; drop the re-check, and the ask is sent. `a_message_is_recorded_whole_and_one_past_its_bound_is_refused`: a 64 KiB message is its row's whole, one byte more is 413 with no record; drop the bound, or cut the message in the row, and it fails. `no_record_carries_the_credentials_value`: a `credential_set` reaches the service with its value, and no row of `audit`, `claude_ask` or `claude_run` holds it, the row its size; record the value, and it fails. `the_client_reads_an_answer_at_the_testers_bound` and `an_answer_past_the_line_bound_is_refused_and_no_listener_is_unreachable`: a `tested` answer whose kept output is every byte escaped to six is read whole, and a line past 4 MiB is refused, never cut; read the line unbounded, and the second fails; a line bound under `ANSWER_BOUND` does not compile, by a constant assertion in `src/claude/client.rs` (each measured 2026-11-30) |
+| a verb that acts on a run, and a prompt's choice, goes to the run that its page showed or not at all (sections 2.13, 2.14) | perturbations: in `src/run_meant_tests.rs`, judge every run as the page's, and `a_verb_goes_to_the_run_that_the_page_showed_or_not_at_all` and the two beside it see a frame; take a name that is not known as the page's, or judge `stop` as the others, and the first fails; draw no run on the agent's page, and `each_form_carries_the_run_that_its_page_shows` finds no input; draw the prompt whatever run is loaded or once the agent is unloaded, offer the options while the loaded run is not known, or take a choice on a prompt that names no run or one that carries another run than its prompt's, and `a_choice_goes_to_the_run_of_its_prompt_alone` fails; in `src/entries_tests.rs`, name the loaded run whatever the line's time is, and `a_prompt_of_the_boxs_line_names_the_run_that_stood_then` finds a name on the earlier line; draw no run in the forced unload of a talk whose memory is lost, and `a_lost_memory_is_said_until_the_next_load` in `src/workbench_talk_tests.rs` fails; draw none in the replay's form, and `a_replay_is_asked_followed_and_the_agent_loaded_again` in `src/replay_page_tests.rs` does (each measured 2027-01-01) |
+| an ask of an agent takes a live grant on it beside the admin grant: one that names the agent, and one that reads the run of an agent's turn; a person with none is answered as for an unknown agent with one refusal record, and nothing is asked of a service; the ask's own transaction reads the grant again (section 2.16) | perturbations in `src/claude_column_tests.rs`, `an_ask_of_an_agent_takes_a_grant_on_it`: answer every ask's agent as granted, and the row's own check stops the turn, in other words and with no refusal record; read no agent from a run, and the run is read; read the admin's grant alone in the row's transaction, and the row is written (each measured 2026-12-31) |
+| a disabled person is issued no token by the host or by an admin, and an enable revokes one that stands (section 2.13) | perturbations: in `src/host_tests.rs`, `a_disabled_person_is_issued_nothing_by_the_host`: reset without reading whether the person is enabled, and it answers a token; in `src/admin_tests.rs`, `a_disabled_person_is_issued_no_token_and_an_enable_revokes_one`: issue it whether the person is enabled or not, and the post answers 200; revoke at the disable alone, and both tokens stand after the enable (each measured 2026-12-31) |
 | a send naming an agent is a turn of its one conversation, the session the server's, begun and then continued, and a lost session opens the next; the server follows each turn, copies each event once and writes the turn's end with the follow's outcome, `lost` and `failed` where weaver-claude no longer holds the run; a server's start takes up every turn with no end; a grant holder alone reads the conversation; its tables are append-only (section 2.16) | perturbations in `src/claude_conversation_tests.rs`, against a fake weaver-claude: `a_send_naming_an_agent_is_a_turn_and_its_events_are_copied`: fill in no session, and the first send carries none; keep a send's own session, and a send naming no agent carries it; continue every send, and the first continues; write the end at the run's end with events still to be read, and two are missing; `a_lost_session_opens_the_next_and_the_next_turn_begins_it`: open no session at the loss, and the next send continues the lost one; `a_run_weaver_claude_lost_ends_its_turn_lost`: read `unknown_run` as another answer, and the turn never ends; write a lost turn's follow `ok`, and its outcome is not `failed`; `a_turn_with_no_end_is_taken_up_and_ended_once`: list ended turns as open, and the ended turn is taken up; copy an event without its conflict clause, and the event read again is refused; `a_grant_holder_reads_the_conversation_and_nobody_else_learns_it_exists`: skip the grant check, and a person holding none reads it; `the_conversations_tables_are_append_only`: drop the events' row trigger, and their delete is taken (each measured 2026-12-05) |
 | the two pages of section 2.16 stand for an admin where the switch is on, the bar naming them, and their load asks nothing | perturbations in `src/claude_code_tests.rs`, `the_pages_stand_for_an_admin_where_the_switch_is_on_and_ask_nothing_at_load`: off, both pages answer 404; on, a person without the admin grant is refused 403, an admin reads both with the bar naming Claude Code, every pane's form posts its ask, the credential's status is the page's own post at load, and neither fake service is dialed nor anything recorded; serve a person without the grant, ask the status at the page's load, or name the pages nowhere in the bar, and it fails (each measured 2026-11-30) |
 | each ask posted from a page is drawn in the pane that asked, a failure naming its status at 200, and a bare post drawn as the answer's page | perturbations in `src/claude_code_tests.rs`: `the_panels_flow_runs_end_to_end_against_the_fake_services`, send with its context one path a line, the run and its files with a test offered for the draft alone, a file as text escaped, a test's output tail, the missing report, each one first record and its `ok` outcome, and a bare post drawn as a page; offer a test for every `.py`, or draw a bare post as a fragment, and it fails. `a_refusal_is_drawn_in_the_pane_that_asked`: a message past its bound drawn in the pane naming 413, the bare post's 413 its words, the service's refusal drawn with its word, a post not of its form refused 400 with nothing sent; draw the failure at its own status, and it fails (each measured 2026-11-30) |
@@ -18651,7 +18728,7 @@ ran.
 | a loop's write is drawn landing: a `state.write` is marked written by the loop, naming its key, and the State lane's entries card draws each entry the turn's writes made, key and value, the later write of a key standing over the earlier and saying so, on the page and again in the stream as each write lands, and whole after a view falls behind, read again from the window (section 6.5, act b; the operator's pick of 2026-12-17) | perturbation in `src/cycle/tests.rs`: keep the earlier write of a key standing, and the entry holds the first value; perturbation in `src/cycle_routes_tests.rs`: send no entries card when a write lands, and the stream never redraws the entries; answer a lag with its mark alone, and the entries card never shows the key's later value |
 | the Loop lane's loops (section 6.5, act d): opening them asks nothing, no frame and no record; the column lists the latest load's loops, or says the window holds no load, or that the latest load names none; it draws the list and a read where `read-loop` is granted, the install of a saved version by a name and a cap where `install-loop` is, disabled with its reason where none is saved, and a removal where `remove-loop` is; an agent without a grant answers as an unknown one; the list says each laid loop against the latest load the window holds by its name and digest together; a read by name names its loop and draws its file and status, and `none` is said; a named install sends the version its button named, never one saved after the page was drawn, with the name and cap asked, its record keeping both, and its answer names the version, says what came of gate-con and that a name already laid is replaced; an identity of no saved version is 404 with nothing sent, judged only once the person's roles carry `install-loop`; a bad name or cap is 400 on the framed page with no frame and no record, from a person with no grant too; admin's refusal is said in its words on the list, a removal and an install; sent and not confirmed is 502, an install's saying gate-con was not asked; an ask past the page's wait is 202; a removal names its loop, and a person without `remove-loop` is refused with its one record and nothing sent; the answer page's heading names the ask done only where admin answered it, an answer otherwise headed as answered, a 502 or a 202 as asked with no answer read, and a refusal before any ask as not done | perturbations in `src/cycle_loops_tests.rs`, each measured 2026-12-18: `the_loops_column_draws_each_form_where_its_grant_carries_it`: draw the removal whatever the grants, and the observer's column offers it; `opening_the_loops_asks_nothing`: ask the list as the column is drawn, and a frame leaves the server; `the_list_says_each_loops_status_against_the_load`: compare by the name alone, and the loop laid again is said to run; `a_read_by_name_draws_its_text_and_status`: ask the read of `default` whatever the form names, and the frame names no loop; `a_named_install_sends_the_saved_head_with_its_name_and_cap`: install at the default cap whatever the form asks, and the frame's cap is not 3; and, on the Planner's review of #475, measured the same day: `an_install_lays_the_version_its_button_named`: install the head at post time, and the frame carries the later version's bytes; `a_named_install_sends_the_saved_head_with_its_name_and_cap`: leave gate-con's step off the answer, and the page does not say it; `a_bad_name_or_cap_is_refused_before_any_record`: judge the form after the grant, and the person with no grant meets 404 and a refusal record; `admins_refusal_is_said_in_its_words` and `an_ask_refused_before_admin_con_is_headed_not_asked`: head every answer by its ask's own heading, and the refused install is headed installed and the removal outside the ceiling removed (2026-12-20); `the_grant_of_install_loop_is_judged_before_the_version`: judge the install's grant on `show`, and the version never saved is answered 404 (measured 2026-12-20, #489) |
 | the loop's text is edited in place (section 6.5, act c): opening the loop draws a box over the saved head with Save and the newest versions with who saved each and when, asking nothing; a save lands back on the column as the next version, its records naming the digest and never the text; a save over a moved head is 409 and draws the page again with the head now standing beside the person's text, kept in the box over the new head; no grant answers as an unknown agent, an `observer` reads the box read only with Save disabled and its reason, a save posted anyway 403, each refusal one record; a form not of its shape 400 with no record | `the_loops_text_is_saved_in_place_over_the_head_read` in `src/cycle_loop_tests.rs`: draw the head's text in the box at 409, and the person's text is lost; land a done save on the board's address, and the save does not return to the column; `the_loop_editor_is_drawn_by_grant_and_saves_by_operator_alone`: take every grant holder as holding `operator`, and an observer's box is a form (each measured 2026-12-22) |
-| the schema is edited in place (section 6.5, act c, item 2): the State lane links the schema and the lanes hold no form; the column draws the library with Load this version, the loaded version's parts, the Adds of the fixed tables, New template, Stage this version and Lay the schema, asking nothing and writing nothing; a table, a query and the whole file are each saved from their form as the template's next version over the newest the page read, a landed save 303 to the column on it, a refused one drawing the page again with the form as typed over the number it read, marked for a turn drawn in place; a query that does not prove is refused 422 by the proof of the one query saved, a stored version holding another unproved query still loading and saving its others; a refused file names its line; no grant answers as an unknown agent and a grant lacking `seed` 403, each one record before the version is resolved, and a save over a moved newest is 409; a version is staged by `seed`, a staging of another refused 409 once one is laid; the schema is laid by `lay-schema` through section 6.4's steps, admin's object drawn in `pre.raw`, and a lay of another version than the one laid is refused before anything is sent; a form that does not apply is drawn disabled with its reason; from a version the rules for a saved version refuse, New table is no link, Save, Add, New template and Stage are disabled with the reader's reason and each post is 409 with it, no record and no version written; a query's `translate-returns` is said on its form and kept by its save; every page a post draws names the column's own address for a turn drawn in place, and the version picker is kept through one. **Landed**: the table's form, the query's form, the whole file, the fixed tables, New template, Stage and Lay. **Not landed**: the named append's form, the election's form | `src/cycle_schema_tests.rs`: `the_fixed_tables_are_added_from_the_column`: judge no version as declaring them, and a second Add saves a version; offer an Add whatever is declared, and the disabled one is not found; `a_new_template_is_made_from_the_column`: keep no name on a refusal, and the field is empty; take the newest version's bytes, and the template made from an older one holds others; `a_version_that_does_not_read_offers_no_add_and_no_template`: offer New template on such a version, and the disabled one is not found (each measured 2026-12-30); `a_version_that_does_not_read_is_no_base_of_any_post`: drop the check of `schema_edit::not_a_base` in a table's, a query's or Add's save, in `new_asked` or in `stage_asked`, and that post is not 409; `a_version_that_does_not_read_offers_no_post_where_it_is_staged` in `src/prepare_schema_tests.rs`: ask that the staged version parses before another is staged over it, and that staging answers 500; draw Save whatever the version reads, or link New table there, and it is found; and in `src/prepare_schema_tests.rs` `a_version_that_does_not_read_offers_no_post_where_it_is_staged`: read a version that does not parse as template 1, and the page of rows is not drawn; `the_schema_column_draws_the_library_and_the_parts_and_asks_nothing`: draw a form in the State lane, and the lanes hold a form; drop the picker's `data-keep`, and the picker's form is not found; mark no version of a template not loaded, or no type of the Add column row, and a kept select marks none; `a_querys_translate_returns_is_said_and_kept`: read every query as not translating, and the sentence is not drawn; `an_observer_reads_the_forms_disabled_with_their_reason`: take every reader as carrying `seed`, and the observer's Stage is drawn enabled; `a_table_is_saved_in_place_as_the_next_version`: land a done save on the page of rows' address, and its `Location` is not the column's; redraw a refusal with no form kept, and the typed column is gone; drop the script's loop over the forms marked `data-keep`, and it keeps no schema form; `a_query_is_proved_before_it_is_saved`: take every query as proved, and the query reading no declared table is saved; `the_whole_file_is_saved_in_place_and_a_refusal_names_its_line`: say the refusal without its line, and the answer names none; `every_save_is_refused_by_the_grant_and_over_a_moved_newest`: resolve the version before the grant, and a save over an unknown version writes no record; send the store the newest number, and the stale saves land; `a_version_is_staged_from_the_column`: send the store no `read`, and the staging over the version read is refused as moved; offer Stage whatever is laid, and the laid agent's Stage is drawn enabled; name the page's address only where a form is unsaved, and a refused staging's page and a refused lay's name none; `an_answer_outlives_the_page_it_could_not_be_drawn_on`: answer the failed draw itself, and a refused save is 500; `the_schema_is_laid_from_the_column_and_never_over_a_laid_one`: drop the check of another version laid, and its lay is sent; do not read the lay laid, and Lay is offered on the laid agent; draw no object, and the answer holds no `pre.raw`; skip the grant of `lay-schema`, and the person without it is answered 422; leave the link out beside a loaded agent's reason, or draw it beside another (2026-12-31), and the test fails; `lay_is_disabled_with_the_first_reason_that_holds` in `src/surfaces/cycle_schema.rs`: judge the connection before the laid schema, and a laid agent reads "admin-con not connected" (each measured 2026-12-24; the picker's, the selects', the translating query's, the page's address's and the outliving answer's 2026-12-25); and, measured 2026-12-30, `the_page_of_rows_reads_what_the_column_saves_and_stages`: link the column with no version, and the link is not found; `a_table_save_of_a_two_column_key_lands`: read the form's key alone, and the saved key is one column; `a_save_from_a_version_saved_before_todays_rules_meets_them`: read a stored version by today's rules, and no table form is drawn |
+| the schema is edited in place (section 6.5, act c, item 2): the State lane links the schema and the lanes hold no form; the column draws the library with Load this version, the loaded version's parts, the Adds of the fixed tables, New template, Stage this version and Lay the schema, asking nothing and writing nothing; a table, a query and the whole file are each saved from their form as the template's next version over the newest the page read, a landed save 303 to the column on it, a refused one drawing the page again with the form as typed over the number it read, marked for a turn drawn in place; a query that does not prove is refused 422 by the proof of the one query saved, a stored version holding another unproved query still loading and saving its others; a refused file names its line; no grant answers as an unknown agent and a grant lacking `seed` 403, each one record before the version is resolved, and a save over a moved newest is 409; a version is staged by `seed`, a staging of another refused 409 once one is laid; the schema is laid by `lay-schema` through section 6.4's steps, admin's object drawn in `pre.raw`, and a lay of another version than the one laid is refused before anything is sent; a form that does not apply is drawn disabled with its reason; from a version the rules for a saved version refuse, New table is no link, Save, Add, New template and Stage are disabled with the reader's reason and each post is 409 with it, no record and no version written; a query's `translate-returns` is said on its form and kept by its save; every page a post draws names the column's own address for a turn drawn in place, and the version picker is kept through one. **Landed**: the table's form, the query's form, the whole file, the fixed tables, New template, Stage and Lay. **Not landed**: the named append's form, the election's form | `src/cycle_schema_tests.rs`: `the_fixed_tables_are_added_from_the_column`: judge no version as declaring them, and a second Add saves a version; offer an Add whatever is declared, and the disabled one is not found; `a_new_template_is_made_from_the_column`: keep no name on a refusal, and the field is empty; take the newest version's bytes, and the template made from an older one holds others; `a_version_that_does_not_read_offers_no_add_and_no_template`: offer New template on such a version, and the disabled one is not found (each measured 2026-12-30); `a_version_that_does_not_read_is_no_base_of_any_post`: drop the check of `schema_edit::not_a_base` in a table's, a query's or Add's save, in `new_asked` or in `stage_asked`, and that post is not 409; `a_version_that_does_not_read_offers_no_post_where_it_is_staged` in `src/prepare_schema_tests.rs`: ask that the staged version parses before another is staged over it, and that staging answers 500; draw Save whatever the version reads, or link New table there, and it is found; and in `src/prepare_schema_tests.rs` `a_version_that_does_not_read_offers_no_post_where_it_is_staged`: read a version that does not parse as template 1, and the page of rows is not drawn; `the_schema_column_draws_the_library_and_the_parts_and_asks_nothing`: draw a form in the State lane, and the lanes hold a form; drop the picker's `data-keep`, and the picker's form is not found; mark no version of a template not loaded, or no type of the Add column row, and a kept select marks none; `a_querys_translate_returns_is_said_and_kept`: read every query as not translating, and the sentence is not drawn; `an_observer_reads_the_forms_disabled_with_their_reason`: take every reader as carrying `seed`, and the observer's Stage is drawn enabled; `a_table_is_saved_in_place_as_the_next_version`: land a done save on the page of rows' address, and its `Location` is not the column's; redraw a refusal with no form kept, and the typed column is gone; drop the script's loop over the forms marked `data-keep`, and it keeps no schema form; `a_query_is_proved_before_it_is_saved`: take every query as proved, and the query reading no declared table is saved; `the_whole_file_is_saved_in_place_and_a_refusal_names_its_line`: say the refusal without its line, and the answer names none; `every_save_is_refused_by_the_grant_and_over_a_moved_newest`: resolve the version before the grant, and a save over an unknown version writes no record; send the store the newest number, and the stale saves land; `a_version_is_staged_from_the_column`: send the store no `read`, and the staging over the version read is refused as moved; offer Stage whatever is laid, and the laid agent's Stage is drawn enabled; name the page's address only where a form is unsaved, and a refused staging's page and a refused lay's name none; `an_answer_outlives_the_page_it_could_not_be_drawn_on`: answer the failed draw itself, and a refused save is 500; `the_schema_is_laid_from_the_column_and_never_over_a_laid_one`: drop the check of another version laid, and its lay is sent; do not read the lay laid, and Lay is offered on the laid agent; draw no object, and the answer holds no `pre.raw`; skip the grant of `lay-schema`, and the person without it is answered 422; leave the link out beside a loaded agent's reason, or draw it beside another (2026-12-31), and the test fails; `lay_is_disabled_with_the_first_reason_that_holds` in `src/surfaces/cycle_schema.rs`: judge the connection before the laid schema, and a laid agent reads "admin-con is not connected" (each measured 2026-12-24; the picker's, the selects', the translating query's, the page's address's and the outliving answer's 2026-12-25); and, measured 2026-12-30, `the_page_of_rows_reads_what_the_column_saves_and_stages`: link the column with no version, and the link is not found; `a_table_save_of_a_two_column_key_lands`: read the form's key alone, and the saved key is one column; `a_save_from_a_version_saved_before_todays_rules_meets_them`: read a stored version by today's rules, and no table form is drawn |
 | a save that changes a rule, a query or a table says first that it makes a new agent (section 6.5, act c): the sentence "Saving makes the next version of this schema. A changed schema is a new agent: this agent keeps the schema laid on it." stands above Save in the table's form, the query's form and the whole file's, through which a rule, a named append today, is saved. **Not landed**: the rule's own form | `a_table_is_saved_in_place_as_the_next_version`, `a_query_is_proved_before_it_is_saved` and `the_whole_file_is_saved_in_place_and_a_refusal_names_its_line` in `src/cycle_schema_tests.rs`: draw the sentence after the button, and each fails "the sentence stands above Save" (measured 2026-12-24) |
 | the three views' retirement begins by removing none (section 6.5, act (e), R0): the Agent tab opens the data cycle, on the setup's rail, which links no loop's address; the rail lists the data cycle and the database, no ring and, since 2026-12-30, no board; and a Claude Code turn's page link opens the agent's Claude Code page, and a Prepare state turn's the database | `the_rails_agent_step_opens_the_agent_page_once_confirmed` in `src/setup_panes_tests.rs`: open the Agent tab on the loop's address again, and the rail links no data cycle; `the_rail_lists_the_data_cycle_and_the_database` in `src/cycle_routes_tests.rs`: put the ring's link back in the rail, and the rail's views are not the two; `a_turns_page_link_leads_where_its_outcome_is_drawn` in `src/store/claude_conversation.rs`: lead the Loop page's turns to the data cycle, and the link is not the Claude Code page's address (each measured 2026-12-24) |
 | a channel's conversation on the Loop lane (section 6.5, act d): the channels are the positions the stored `routes` rows hold and nothing else, a set the trace records of another channel not drawn; opening them asks nothing; each says the conversation the window's latest serving run records, its opening's sets, each later change and each turn's `conversation`, the last word standing, a `null` clearing and an absent member saying nothing, a `Seeding` run passed over and a serving run's turn writes not taken for one; a channel none names has no conversation, and a run whose `load` has left the window, a tail of it alone in the window or after the serving run's `load`, cannot be told; a set naming no `conversation` says nothing; a set kept and not yet on the record is said beside it until a load's opening records it, and where the record cannot tell, as one it cannot confirm; after an `install-state`, `install-tables` or `restore` answered `ok`, and only at `ok`, each channel whose last set was kept before it is said emptied, the kept sets and the emptying read at one snapshot, and the button sets each such channel again to its last kept conversation, never a refused one, one at a time, a refusal of one by this server said beside its channel and the next asked; admin's answer is said by its exit, kept at 0, refused at 1 (`invocation_in_flight` in the lock's words), not known at any other; sent and not confirmed is 502, past the silence bound 202 naming each channel as answered, asked with no answer yet (from its enqueue) or not asked yet, the asks running on past it; the heading says the channels were set again only where admin kept every set asked, and one channel's set is headed as one; the set is drawn where `set-conversation` is granted, its channel a choice from the rows, the observer's post refused with its one record and nothing sent, whatever the channel; a channel no route holds, a conversation out of the grammar or a form of another shape is 400, framed, with no frame and no record | perturbations in `src/cycle_channels_tests.rs`, measured 2026-12-18 and again on the rebased tree on 2026-12-19: `the_channels_are_the_routes_positions_and_nothing_else`: draw the channels from the trace's sets too, and channel 9 is drawn; `the_conversation_is_the_serving_runs_last_word`: keep each channel's first word, and channel 0 reads `a`; `what_the_record_cannot_tell_is_said_so`: say a run with no load in the window has no conversation, and the channel does not say it cannot tell; take only a `turn.started` for a run's sign, and a `conversation.set` alone is said no run; draw a kept setting only beside a record, and it is not said where the record cannot tell; drop `seeding_mark`'s turn test, and the serving run with a turn's write is taken for a `Seeding` run; read only the serving run (CodeRabbit on #484), and a later run's set after its `load` shows the serving run's word; take a set naming no `conversation` for a `null`, and it clears the channel; `a_kept_setting_shows_until_the_record_shows_it`: say the kept setting whatever the record shows, and it stands beside the load that took it; `an_emptying_is_said_and_set_again_asks_each_last_kept`: read the last set whether or not it was kept, and channel 5's last kept conversation is said to be the refused one; `the_set_is_drawn_by_its_grant_and_a_bad_one_asks_nothing`: draw the set whatever the grants, and the observer's column offers it; take a field the form does not carry, or a body on set-again, and the set is asked or set-again says nothing was emptied; answer a channel no route holds as plain text, and the page is not framed; judge the channel whatever the grants, and the observer's set of channel 7 is 400 with no record; `src/cycle_routes_tests.rs`, `a_turn_is_drawn_with_its_marks_and_the_band_lights_on_a_read`: draw the channels' link without the turn, and it names none; measured 2026-12-19: `a_sets_answer_is_said_by_its_exit`: say "not kept" at every exit but 0, and exit 2 is said refused; `sent_and_not_confirmed_is_502_and_past_the_wait_202`: answer 200 where every set was unconfirmed, and the page is not 502; cancel the sets' task at the silence bound (CodeRabbit on #484), and channel 4 is never asked; `a_refusal_of_set_agains_first_channel_lists_them_all`: return at the first refusal, and channel 4 is not listed; `each_emptying_line_empties_at_its_ok_and_set_again_skips_a_later_set`: drop `install-state` or `install-tables` from `EMPTYING`, and its emptying is not said; drop the emptying read's `ok` filter, and the refused `restore` is said; drop set-again's filter by the emptying's time, and the channel set after it is asked again; `the_kept_and_the_emptying_are_read_at_one_snapshot` (CodeRabbit on #484): read at `READ COMMITTED`, and the emptying is read without the keep after it; `an_emptying_is_said_and_set_again_asks_each_last_kept`: head every answer as set again, and the page whose channel 4 was not kept is headed so (2026-12-20); `a_refusal_of_set_agains_first_channel_lists_them_all`: head a single set by set-again's headings, and its refusal says the channels were not set again (2026-12-20); `past_the_wait_each_channel_is_said_as_it_stands`: say every channel asked and unanswered past the wait, and channel 0's answer is lost; `a_set_not_yet_enqueued_is_not_said_asked`: mark a channel asked before its ask is taken to the listener, and the one held short of its enqueue is said asked; do not say that it is on its way (2026-12-31), and it is said that nothing was sent |

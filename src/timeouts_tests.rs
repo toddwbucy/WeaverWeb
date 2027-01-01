@@ -137,6 +137,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/pairing.rs", "serve", Socket),
     ("src/link/register.rs", "authority_lock_by", Reads), // the pool's checkout for the authority lock
     ("src/listen.rs", "bounded", Socket),
+    ("src/listen.rs", "serve_then_stop", Join), // the link's stop after the pages', the error said past it
     ("src/listen.rs", "serve_until_stopped", Join), // the stop's wait on the connections' tasks, abandoned past it, the warning counting them
     ("src/passkeys.rs", "from_config", NotTokio),   // the ceremony's lifetime
     ("src/surfaces/alerts.rs", "choose", Join),     // the decision, 202 pending
@@ -150,7 +151,8 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/surfaces/cycle_loops.rs", "ask", Join), // a loop's ask on the cycle page, 202 pending
     ("src/surfaces/cycle_tables.rs", "install", Join), // the tables' install on the cycle page, 202 pending
     ("src/surfaces/packs.rs", "delete", Join), // a pack's deletion, which goes on past the page's wait
-    ("src/surfaces/prepare/seed.rs", "seed", Join), // the state's seed, 202 pending
+    ("src/surfaces/prepare/seed.rs", "in_pane", Reads), // the pane read again beside a refusal's words, the words alone answered past it
+    ("src/surfaces/prepare/seed.rs", "seed_asked", Join), // the state's seed, 202 pending
     ("src/surfaces/prepare_move.rs", "lay_asked", Join), // the schema's lay, 202 pending
     ("src/surfaces/prepare_move.rs", "install_asked", Join), // the state's install, 202 pending
     ("src/surfaces/setup/workbench/loops.rs", "install", Join), // the Workbench's install, 504 pending

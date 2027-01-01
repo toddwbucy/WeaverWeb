@@ -6,8 +6,8 @@
 //! the prompt read back in one of its four answers; and the save points
 //! listed, each line judged against section 8.12 of
 //! `weaver-admin-operator-contract`. The listener asks them through its
-//! held ask (`Listener::install_prompt_for_person` and its three siblings),
-//! and checks every answer at the door against these shapes.
+//! held ask (`Listener::ask_as_person`), and checks every answer at the door
+//! against these shapes.
 
 use crate::link::admin_service::{self, KeepAsk, PromptUnfit, SavePointMark};
 use crate::link::frames::VerbOutcome;

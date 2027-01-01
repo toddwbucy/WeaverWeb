@@ -100,7 +100,7 @@ pub const NEW_ACT: &str = "A new template starts as version 1 with the bytes of 
 /// A form the person's grants do not carry.
 pub const NOT_IN_ROLES: &str = "not in your roles";
 /// A lay with no admin connection standing.
-pub const NOT_CONNECTED: &str = "admin-con not connected";
+pub(crate) const NOT_CONNECTED: &str = crate::surfaces::ADMIN_CON_AWAY;
 /// A lay of a running agent.
 pub const LOADED: &str = "the agent is loaded; unload it first";
 /// A lay, or a staging of another version, once a version is laid.
@@ -1712,12 +1712,12 @@ mod tests {
 
     /// **Lay the schema is disabled with the first reason that holds**
     /// (Spec 6.5, act c): "not in your roles", "this agent's schema is
-    /// laid", "admin-con not connected", "the agent is loaded; unload it
+    /// laid", "admin-con is not connected", "the agent is loaded; unload it
     /// first", and any other in the Move pane's words.
     ///
     /// Perturbation (measured 2026-12-24): judge the connection before the
     /// laid schema, and a laid agent whose admin-con is away reads
-    /// "admin-con not connected".
+    /// "admin-con is not connected".
     #[test]
     fn lay_is_disabled_with_the_first_reason_that_holds() {
         let all: BTreeSet<String> = ["lay-schema".to_owned()].into_iter().collect();
@@ -1761,7 +1761,7 @@ mod tests {
         );
         assert_eq!(NOT_IN_ROLES, "not in your roles");
         assert_eq!(LAID, "this agent's schema is laid");
-        assert_eq!(NOT_CONNECTED, "admin-con not connected");
+        assert_eq!(NOT_CONNECTED, "admin-con is not connected");
         assert_eq!(LOADED, "the agent is loaded; unload it first");
     }
 }

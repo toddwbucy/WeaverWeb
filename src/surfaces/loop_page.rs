@@ -316,7 +316,7 @@ pub const RELOAD_NOT_OPERATOR: &str = "Reload is for a person holding operator o
 /// Why reload is not offered: the grants.
 pub const RELOAD_NOT_GRANTED: &str = "Your grants on this agent do not carry both unload and load.";
 /// Why reload is not offered: no connection.
-pub const RELOAD_NOT_CONNECTED: &str = "admin-con is not connected, so no verb can be asked.";
+pub(crate) const RELOAD_NOT_CONNECTED: &str = crate::surfaces::ADMIN_CON_AWAY_SAID;
 /// Why reload is not offered: the ceiling.
 pub const RELOAD_NOT_CEILING: &str =
     "The connection's ceiling does not grant both unload and load.";

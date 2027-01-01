@@ -924,7 +924,7 @@ impl RunView {
                 let why = if !granted.contains(verb) {
                     Some("not in your roles")
                 } else if !row.admin.connected {
-                    Some("admin-con not connected")
+                    Some(crate::surfaces::ADMIN_CON_AWAY)
                 } else if !ceiling.iter().any(|c| c == verb) {
                     Some(ABOVE_THE_CEILING)
                 } else {

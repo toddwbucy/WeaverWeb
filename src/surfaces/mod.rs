@@ -129,6 +129,12 @@ pub(crate) struct HeldBanner {
     pub(crate) label: String,
 }
 
+/// **Why nothing is asked of an agent whose admin-con is away**, in the one
+/// wording that every page's buttons give.
+pub(crate) const ADMIN_CON_AWAY: &str = "admin-con is not connected";
+/// The same, as a sentence of its own.
+pub(crate) const ADMIN_CON_AWAY_SAID: &str = "admin-con is not connected, so nothing can be asked.";
+
 /// **The tab a page belongs to** (Spec 2.8; the operator's words of
 /// 2026-11-13 and 2026-11-27, and their approval of 2026-12-30 for Analysis),
 /// by the `here` the page declares: `agents` for the Agents list and the pages

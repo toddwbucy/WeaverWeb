@@ -4299,7 +4299,10 @@ refused `busy` before any session is read, since that run's session file may not
 yet. **A run starts in the folder its check held**: the agent's folder is walked without
 following a link, and the child takes that open directory as its folder (`fchdir` between
 its fork and its exec), never one that took the name since; what the run wrote is found
-by walking that same directory before and after it, never by the path again. **The missing-primitives report** is the file
+by walking that same directory before and after it, never by the path again. That walk reads
+no folder past what its 4,096 entries have left, and holds a descriptor for each folder on its
+way down alone, never one for each folder queued (#508); what it cannot open or read is left
+out and said in the service's log. **The missing-primitives report** is the file
 `missing.json` at the folder's root, one JSON object whose one member `missing`
 is a list of objects each holding `primitive` and `why`, both strings; a file of any
 other shape is answered as unreadable, never as an empty list. This is this document's

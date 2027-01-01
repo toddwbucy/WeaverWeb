@@ -764,14 +764,8 @@ impl Held {
         Ok(unsafe { stat.assume_init() })
     }
 
-    /// The folder's names, `.` and `..` left out, read from a duplicate of
-    /// its descriptor, best effort: a listing that fails reads as empty,
-    /// which a walk over the folder's files may take.
-    fn names(&self) -> Vec<CString> {
-        self.try_names().unwrap_or_default()
-    }
-
-    /// **The folder's names, or why they could not be read**: a duplicate,
+    /// **The folder's names, `.` and `..` left out, or why they could not be
+    /// read**, from a duplicate of its descriptor: a duplicate,
     /// an opening or a read that fails is the error, so a caller that acts
     /// on the whole listing (removing what it does not name) never takes a
     /// failure for an empty folder (CodeRabbit on #416).
@@ -836,20 +830,45 @@ impl Held {
 /// **The folder's regular files**, walked from the folder's own descriptor
 /// with `openat` and `O_NOFOLLOW` (Spec 2.16), each by its folder's
 /// descriptor, its name and its status, at most [`LISTING_ENTRIES`] entries
-/// and [`LISTING_DEPTH`] folders deep. A link is never followed and no path
-/// is resolved again.
+/// and [`LISTING_DEPTH`] folders deep, no folder read past what the bound
+/// has left. A link is never followed and no path is resolved again. **A
+/// queued folder is opened at its turn**, from its parent and its name, so
+/// the walk holds a descriptor for each folder on its way down and not one
+/// for every folder it queued (#508). What cannot be opened or read is left
+/// out and said in the log.
 fn walk(top: Option<Held>, mut each: impl FnMut(&Held, &CStr, &str, &libc::stat)) {
     let Some(top) = top else {
         return;
     };
+    // An entry removed during the walk is passed over without a word.
+    let left_out = |e: std::io::Error| {
+        if e.raw_os_error() != Some(libc::ENOENT) {
+            tracing::warn!("a drafts listing left out what it could not read: {e}");
+        }
+    };
     let mut seen = 0usize;
-    let mut stack = vec![(top, String::new(), 0usize)];
-    while let Some((dir, prefix, depth)) = stack.pop() {
-        for name in dir.names() {
-            seen += 1;
-            if seen > LISTING_ENTRIES {
-                return;
+    let mut stack: Vec<(std::rc::Rc<Held>, Option<CString>, String, usize)> =
+        vec![(std::rc::Rc::new(top), None, String::new(), 0usize)];
+    while let Some((parent, name, prefix, depth)) = stack.pop() {
+        let dir = match name {
+            None => parent,
+            Some(name) => match parent.open(&name, libc::O_RDONLY | libc::O_DIRECTORY) {
+                Some(sub) => std::rc::Rc::new(Held(sub)),
+                None => {
+                    left_out(std::io::Error::last_os_error());
+                    continue;
+                }
+            },
+        };
+        let (names, more) = match dir.try_names_within(LISTING_ENTRIES - seen) {
+            Ok(read) => read,
+            Err(e) => {
+                left_out(e);
+                continue;
             }
+        };
+        for name in names {
+            seen += 1;
             let Ok(text) = name.to_str() else {
                 continue;
             };
@@ -858,18 +877,24 @@ fn walk(top: Option<Held>, mut each: impl FnMut(&Held, &CStr, &str, &libc::stat)
             } else {
                 format!("{prefix}/{text}")
             };
-            let Some(stat) = dir.stat(&name) else {
-                continue;
+            let stat = match dir.stat_or(&name) {
+                Ok(stat) => stat,
+                Err(e) => {
+                    left_out(e);
+                    continue;
+                }
             };
             match stat.st_mode & libc::S_IFMT {
                 libc::S_IFDIR if depth + 1 < LISTING_DEPTH => {
-                    if let Some(sub) = dir.open(&name, libc::O_RDONLY | libc::O_DIRECTORY) {
-                        stack.push((Held(sub), rel, depth + 1));
-                    }
+                    stack.push((std::rc::Rc::clone(&dir), Some(name), rel, depth + 1));
                 }
                 libc::S_IFREG => each(&dir, &name, &rel, &stat),
                 _ => {}
             }
+        }
+        // Past the bound the walk stops, the names read within it listed.
+        if more {
+            return;
         }
     }
 }

@@ -115,6 +115,7 @@ impl Job {
 
     /// **One turn**, as at `now`.
     pub(crate) async fn turn(&self, now: DateTime<Utc>, pace: Pace) {
+        let began = std::time::Instant::now();
         self.ahead(now).await;
         let rows = match self.store.packs_to_do().await {
             Ok(rows) => rows,
@@ -144,7 +145,7 @@ impl Job {
                 continue;
             }
             let whole = next.as_ref() == Some(&row.pack_id);
-            if let Err(e) = self.at(row, now, whole, pace).await {
+            if let Err(e) = self.at(row, (now, began), whole, pace).await {
                 let (agent, pack) = (&row.agent_id, &row.pack_id);
                 tracing::error!("{agent}: the work at pack {} ({pack}): {e:#}", row.count);
             }
@@ -207,7 +208,7 @@ impl Job {
     async fn at(
         &self,
         row: &PackRow,
-        now: DateTime<Utc>,
+        (now, began): (DateTime<Utc>, std::time::Instant),
         whole: bool,
         pace: Pace,
     ) -> anyhow::Result<()> {
@@ -256,7 +257,10 @@ impl Job {
                         Ok(Freed::NotSealed) => look = true,
                         Ok(Freed::NotRemoved { read: whole, why }) => {
                             tracing::error!("{agent}: pack {count}: its runs' own files: {why}");
-                            (read, stuck) = (whole, Some(now));
+                            // The hour begins here: a turn that read whole
+                            // packs before this one may have taken most of it.
+                            let took = TimeDelta::from_std(began.elapsed()).unwrap_or_default();
+                            (read, stuck) = (whole, Some(now + took));
                         }
                         Err(e) => {
                             tracing::error!("{agent}: pack {count}: its runs' own files: {e:#}");
@@ -265,7 +269,7 @@ impl Job {
                     }
                     let mut all = self.stuck.lock().unwrap();
                     match stuck {
-                        Some(now) => all.insert(row.pack_id.clone(), now),
+                        Some(at) => all.insert(row.pack_id.clone(), at),
                         None => all.remove(&row.pack_id),
                     };
                 }

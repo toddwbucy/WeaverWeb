@@ -1351,7 +1351,8 @@ async fn no_loose_file_goes_for_a_pack_that_was_changed() {
 /// later, once they can.
 ///
 /// Perturbations: look at a pack whose files cannot be removed; read it before
-/// that is known; or forget when it was tried, and the next turn removes them.
+/// that is known; forget when it was tried, and the next turn removes them; or
+/// take the turn's start for when it was tried.
 ///
 /// conforms: web-the-packs-are-looked-after-behind-the-catch
 #[tokio::test]
@@ -1387,12 +1388,19 @@ async fn a_removal_that_fails_reads_no_pack_again_and_waits_an_hour() {
     there.turn(late, FULL).await;
     mode(0o700);
     assert_eq!((noted().await, loose()), (1, [true; 2]));
+    let tried: Vec<_> = there.stuck.lock().unwrap().values().copied().collect();
+    assert!(
+        tried.len() == 2 && tried.iter().all(|at| *at > late),
+        "{tried:?}"
+    );
     there.turn(late + TimeDelta::minutes(5), FULL).await;
     assert_eq!(loose(), [true; 2], "tried again within the hour");
     for pack in &packs {
         checked(&rig, pack, Some(moment)).await;
     }
     there.turn(late + TimeDelta::hours(1), FULL).await;
+    assert_eq!(loose(), [true; 2], "tried within an hour of the failure");
+    there.turn(late + TimeDelta::hours(2), FULL).await;
     assert_eq!(loose(), [false; 2]);
 }
 

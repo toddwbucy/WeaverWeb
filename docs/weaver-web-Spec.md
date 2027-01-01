@@ -2546,7 +2546,8 @@ it decides are stated here and in section 2.8, and the reasons are there.
   state only under a grant;
   `GET /agents/{ag}` shows one agent's register row (presence per plane,
   the declared ceiling, the trace door, the load state with its source and
-  date, the run's tuple and constituents) and the person's roles on it.
+  date, the run's tuple and constituents, and, where the agent was made on
+  this server, who confirmed its parts and when) and the person's roles on it.
   As built on 2026-11-13 it also carries the way on, at the foot of its
   main column: for every reader, a link to The Record that says it is the
   whole record, not filtered by the agent, since a landed run names no
@@ -7824,7 +7825,8 @@ text.
   version is read, so a person whose roles do not carry it never learns what is saved, then
   **no schema laid on the agent** (409, no record, "A schema is laid: use Install state."),
   since the prompt sent alone replaces all of state, the routes and every row with it (the
-  operator contract's section 8.12), and Install state sends the saved prompt with them (the
+  operator contract's section 8.12), which the box says above the button
+  (`prompt_box::PROMPT_REPLACES`), and Install state sends the saved prompt with them (the
   operator's approval of 2026-12-31), then
   the latest saved version resolved with no record, refused where none is saved ("No version is saved yet: save
   the text, then install it.", 422) or where it is newer than the version the form names (409,
@@ -9143,6 +9145,10 @@ carrying `seed`, the ceiling and the `seed` capability under its hold (section 2
 answer's save point is kept with its `ok` outcome**, in the outcome's own transaction, by the
 connection that took the answer and before the ask's waiter is answered, so neither stands
 without the other whatever became of the request (#472). admin's `prompt_refused` naming `entries` is said in Weaver Web's sentence.
+**Each answer of Seed is drawn in its pane**: a post through htmx is answered 200 with the pane
+read again and the outcome above it, whatever the status, since the page's htmx swaps no 422 and
+no 502; where the pane cannot be read, the words stand alone. Without htmx the post keeps its
+status.
 **A seed replaces all of the agent's state**, and the page says so beside Seed. **The seed's
 record** (`state_seed`, `state_seed_entry`, `state_seed_answer`) stands beside its first record
 as `prompt_install` does: the prompt's version, digest and length, and each entry sent with its

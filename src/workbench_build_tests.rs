@@ -353,6 +353,37 @@ pub(crate) async fn built(o: &Operated) -> String {
     "st-00000000000000c1".to_owned()
 }
 
+/// **The agent's page says who confirmed its parts, and when** (Spec 2.13,
+/// #704), in its pane that is read again too, and says nothing of it for an
+/// agent that was not made on this server.
+///
+/// Perturbations (each tried 2027-01-01): say nothing of it for any agent, or
+/// say it for an agent that nobody confirmed here.
+#[tokio::test]
+async fn the_agents_page_says_who_confirmed_its_parts_and_when() {
+    let Some(o) = operated_saying(&["show"], &[capability::MOVE]).await else {
+        return;
+    };
+    let pages = ["", "/run"].map(|to| format!("/agents/{}{to}", o.karl));
+    for uri in &pages {
+        let page = drawn(&o.rig.app, uri, &o.bea_session).await;
+        assert!(!page.contains("<th>Parts</th>"), "{uri}: {page}");
+    }
+    built(&o).await;
+    let at: String = sqlx::query_scalar(
+        "SELECT to_char(confirmed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') \
+         FROM deployment_tuple",
+    )
+    .fetch_one(&o.rig.store().pool)
+    .await
+    .unwrap();
+    let said = format!("<th>Parts</th><td>confirmed by ada, {at} UTC</td>");
+    for uri in &pages {
+        let page = drawn(&o.rig.app, uri, &o.bea_session).await;
+        assert_eq!(page.matches(&said).count(), 1, "{uri}: {page}");
+    }
+}
+
 /// The next lay admin-con is asked: its id, its origin and its digest.
 async fn lay_asked(o: &mut Operated) -> (u64, String, String) {
     loop {

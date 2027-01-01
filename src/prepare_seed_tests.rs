@@ -26,7 +26,7 @@ use crate::store::AgentId;
 use crate::store::state::PersonSource;
 use crate::store::state_tests::{declare, save};
 use crate::surfaces::prepare::{SEED_STALE, carried, parse_seed, seed_why};
-use crate::verbs_tests::{Operated, operated_saying};
+use crate::verbs_tests::{Operated, operated_saying, send_hx};
 
 /// The contract's example frame.
 const EXAMPLE: &str = weaver_link::examples::EXAMPLE_FRAME;
@@ -613,4 +613,62 @@ async fn a_seed_goes_only_to_a_connection_that_stated_seed() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{said}");
     nothing_asked(&mut o.admin_con).await;
+}
+
+/// **Every answer of Seed is drawn on the page that asked** (Spec 6.4): a
+/// browser's htmx swaps no 422 and no 502, so an htmx post is answered with
+/// the pane at 200, its outcome above it: a refusal before the ask, a seed
+/// that the page did not show, and a seed sent whose answer never came. An
+/// agent without a grant is said in words alone, and a post without htmx
+/// keeps its status.
+#[tokio::test]
+async fn each_answer_of_seed_is_drawn_on_the_page() {
+    let Some(mut o) = rigged().await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let (app, bea, session) = (o.rig.app.clone(), o.bea.clone(), o.bea_session.clone());
+    let uri = format!("/agents/{}/prepare/seed", o.karl);
+    let frame = sha256_hex(br#"{"prompt":"p","entries":[]}"#);
+    let form = format!("prompt=1&frame={frame}");
+    let pane = |said: &str| said.contains("name=\"frame\"") && !said.contains("<html");
+
+    let (status, _, said) = send_hx(&app, "POST", &uri, Some(form.clone()), &session).await;
+    let words = format!("Refused (422): {}", seed_why::NO_PROMPT);
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert!(decoded(&said).contains(&words) && pane(&said), "{said}");
+
+    crate::store::system_prompt_tests::save(&s, &bea, &karl, 0, "p").await;
+    let stale = format!("prompt=1&frame={}", "b".repeat(64));
+    let (status, _, said) = send_hx(&app, "POST", &uri, Some(stale), &session).await;
+    let words = format!("Refused (409): {SEED_STALE}");
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert!(decoded(&said).contains(&words) && pane(&said), "{said}");
+
+    let other = format!("/agents/ag-{}/prepare/seed", "0".repeat(16));
+    let (status, _, said) = send_hx(&app, "POST", &other, Some(form.clone()), &session).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert!(said.contains("Refused (404)") && !pane(&said), "{said}");
+    nothing_asked(&mut o.admin_con).await;
+
+    // **Sent, and the connection ends before an answer.**
+    let (at, mine) = (uri.clone(), session.clone());
+    let (asked, body) = (app.clone(), form.clone());
+    let mut answered =
+        tokio::spawn(async move { send_hx(&asked, "POST", &at, Some(body), &mine).await });
+    match sent_by(&mut o.admin_con, &mut answered).await {
+        ToClient::SeedState { .. } => {}
+        other => panic!("expected the seed, got {other:?}"),
+    }
+    drop(o.admin_con);
+    let (status, _, said) = answered.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{said}");
+    let words = crate::surfaces::prepare::SEED_NOT_CONFIRMED;
+    assert!(decoded(&said).contains(words) && pane(&said), "{said}");
+
+    // A post of a page without script keeps its status.
+    let none = format!("prompt=1&frame={}", "b".repeat(64));
+    let (status, _, said) = send_as(&app, "POST", &uri, Some(none), &session).await;
+    assert_eq!((status, said.as_str()), (StatusCode::CONFLICT, SEED_STALE));
 }

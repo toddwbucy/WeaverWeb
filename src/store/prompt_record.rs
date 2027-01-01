@@ -7,25 +7,6 @@
 use crate::store::Store;
 use crate::store::key::AgentId;
 
-/// One seed's record, as it is written.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PromptInstallRecord {
-    pub first_record: String,
-    pub agent_id: String,
-    pub person_id: String,
-    pub sha256: String,
-    pub bytes: i32,
-}
-
-/// One named restore's record, as it is written.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RestoreNamedRecord {
-    pub first_record: String,
-    pub agent_id: String,
-    pub person_id: String,
-    pub save_point: String,
-}
-
 impl Store {
     /// **A seed's record**, beside its first: refused by the store's checks
     /// where an identity, the digest or the length is of another shape.
@@ -52,32 +33,6 @@ impl Store {
         Ok(())
     }
 
-    /// The seed records an agent holds, oldest first.
-    pub async fn prompt_installs(
-        &self,
-        agent: &AgentId,
-    ) -> anyhow::Result<Vec<PromptInstallRecord>> {
-        let rows: Vec<(String, String, String, String, i32)> = sqlx::query_as(
-            "SELECT first_record, agent_id, person_id, sha256, bytes \
-             FROM prompt_install WHERE agent_id = $1 ORDER BY asked_at, first_record",
-        )
-        .bind(agent.as_str())
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows
-            .into_iter()
-            .map(
-                |(first_record, agent_id, person_id, sha256, bytes)| PromptInstallRecord {
-                    first_record,
-                    agent_id,
-                    person_id,
-                    sha256,
-                    bytes,
-                },
-            )
-            .collect())
-    }
-
     /// **A named restore's record**, beside its first: refused by the
     /// store's checks where an identity or the save point is of another
     /// shape.
@@ -99,27 +54,5 @@ impl Store {
         .execute(&self.pool)
         .await?;
         Ok(())
-    }
-
-    /// The named restores' records an agent holds, oldest first.
-    pub async fn restores_named(&self, agent: &AgentId) -> anyhow::Result<Vec<RestoreNamedRecord>> {
-        let rows: Vec<(String, String, String, String)> = sqlx::query_as(
-            "SELECT first_record, agent_id, person_id, save_point \
-             FROM restore_named WHERE agent_id = $1 ORDER BY asked_at, first_record",
-        )
-        .bind(agent.as_str())
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows
-            .into_iter()
-            .map(
-                |(first_record, agent_id, person_id, save_point)| RestoreNamedRecord {
-                    first_record,
-                    agent_id,
-                    person_id,
-                    save_point,
-                },
-            )
-            .collect())
     }
 }

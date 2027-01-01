@@ -304,7 +304,7 @@ pub enum Gate {
 impl Console<'_> {
     /// **A person's install of a saved loop, and gate-con after it** (Spec
     /// 7.4): one admission throughout, the install asked and answered as
-    /// [`Listener::install_loop_for_person`] does, then the enrollment where
+    /// [`Listener::ask_as_person`] does, then the enrollment where
     /// the install answered exit 0, which the door has checked names the
     /// digest and the size sent. The install's own refusal is the answer.
     pub async fn install_loop(

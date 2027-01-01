@@ -8,17 +8,6 @@
 use crate::store::Store;
 use crate::store::key::AgentId;
 
-/// One answer's record, as it is written.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeldAnswerRecord {
-    pub first_record: String,
-    pub agent_id: String,
-    pub person_id: String,
-    pub line: String,
-    pub run: String,
-    pub turn: String,
-}
-
 impl Store {
     /// **An answer's record**, beside its first: refused by the store's
     /// checks where an identity, the line, the run or the turn is of
@@ -45,29 +34,5 @@ impl Store {
         .execute(&self.pool)
         .await?;
         Ok(())
-    }
-
-    /// The answers' records an agent holds, oldest first.
-    pub async fn held_answers(&self, agent: &AgentId) -> anyhow::Result<Vec<HeldAnswerRecord>> {
-        let rows: Vec<(String, String, String, String, String, String)> = sqlx::query_as(
-            "SELECT first_record, agent_id, person_id, line, run, turn \
-             FROM held_answer WHERE agent_id = $1 ORDER BY asked_at, first_record",
-        )
-        .bind(agent.as_str())
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows
-            .into_iter()
-            .map(
-                |(first_record, agent_id, person_id, line, run, turn)| HeldAnswerRecord {
-                    first_record,
-                    agent_id,
-                    person_id,
-                    line,
-                    run,
-                    turn,
-                },
-            )
-            .collect())
     }
 }

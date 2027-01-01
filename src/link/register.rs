@@ -549,36 +549,6 @@ impl Store {
             .ok_or_else(|| anyhow::anyhow!("no registered agent with live credentials at {spec}"))
     }
 
-    /// **Register an agent** (Spec 8, 2.12): write the row with both
-    /// fingerprints. A live row for the same box and name is retired in the
-    /// same transaction, its credentials revoked and the running listener
-    /// told, which is what the partial unique index forces. Answers the new
-    /// identity and the fingerprints retired.
-    pub async fn register_agent(
-        &self,
-        r#box: &str,
-        name: &str,
-        author: Option<&str>,
-        gate_fingerprint: &str,
-        admin_fingerprint: &str,
-        authority: &str,
-    ) -> anyhow::Result<(AgentId, Vec<String>)> {
-        let mut conn = self.pool.acquire().await?;
-        let id = Self::mint_agent_id_on(&mut conn).await?;
-        Self::register_agent_on(
-            &mut conn,
-            &id,
-            r#box,
-            name,
-            author,
-            gate_fingerprint,
-            admin_fingerprint,
-            authority,
-            None,
-        )
-        .await
-    }
-
     /// **A new row's identity, minted by the store** through the function
     /// every kind's identity comes from, before the row is written: the
     /// register verbs stage each client config with the identity it will
@@ -835,19 +805,6 @@ impl Store {
             .collect())
     }
 
-    /// **Revoke one credential** (Spec 8): an authored edit under section
-    /// 3.2, refusing on a stale version, and the running listener told so
-    /// the live connection closes in this act. The plane's link state reads
-    /// disconnected with this act's date.
-    pub async fn revoke_credential(
-        &self,
-        agent: &Agent,
-        plane: Plane,
-        author: Option<&str>,
-    ) -> anyhow::Result<String> {
-        self.revoke_credential_in(agent, plane, author, None).await
-    }
-
     /// **The same as the host's `revoke`**, its `ok` outcome committed with
     /// it and a lost commit answer read back by that record
     /// (`store::commit`).
@@ -908,30 +865,6 @@ impl Store {
             None => tx.commit().await?,
         }
         Ok(fingerprint)
-    }
-
-    /// **Rotate both credentials** (Spec 8): new fingerprints, both live,
-    /// both planes dropped until a person has placed the new config,
-    /// the old two revoked and the listener told. Answers the fingerprints
-    /// retired.
-    pub async fn rotate_credentials(
-        &self,
-        agent: &Agent,
-        author: Option<&str>,
-        gate_fingerprint: &str,
-        admin_fingerprint: &str,
-        authority: &str,
-    ) -> anyhow::Result<Vec<String>> {
-        let mut conn = self.pool.acquire().await?;
-        Self::rotate_credentials_on(
-            &mut conn,
-            agent,
-            author,
-            gate_fingerprint,
-            admin_fingerprint,
-            authority,
-        )
-        .await
     }
 
     /// The same on a given connection: a verb that holds the authority
@@ -2088,3 +2021,6 @@ impl Store {
             .collect())
     }
 }
+
+#[cfg(test)]
+mod acts_tests;

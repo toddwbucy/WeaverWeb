@@ -237,7 +237,7 @@ fn entry_of(row: &sqlx::postgres::PgRow) -> anyhow::Result<Entry> {
     })
 }
 
-fn draft_of(row: &sqlx::postgres::PgRow) -> anyhow::Result<Draft> {
+pub(super) fn draft_of(row: &sqlx::postgres::PgRow) -> anyhow::Result<Draft> {
     let source: String = row.get("source");
     Ok(Draft {
         version: row.get("version"),
@@ -387,23 +387,6 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
         rows.iter().map(draft_of).collect()
-    }
-
-    /// **One version of an entry's draft**, or none: what a diff reads.
-    pub async fn state_draft_version(
-        &self,
-        entry_id: &str,
-        version: i64,
-    ) -> anyhow::Result<Option<Draft>> {
-        let row = sqlx::query(
-            "SELECT version, value, sha256, bytes, source, turn_id, person_id, saved_at \
-             FROM state_draft WHERE entry_id = $1 AND version = $2",
-        )
-        .bind(entry_id)
-        .bind(version)
-        .fetch_optional(&self.pool)
-        .await?;
-        row.as_ref().map(draft_of).transpose()
     }
 
     /// **The agent's held changes not acted on, on its live entries**,

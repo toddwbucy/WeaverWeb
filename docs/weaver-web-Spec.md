@@ -3860,7 +3860,10 @@ file resumes from it by range. A blob's check or a partial's hash already under 
 finishes first, and the file then stops before its blob takes its name, its link is
 written or it is recorded. A cancel whose answer was lost still stops the running file,
 since it may have landed, and where it had not, the puller takes the pull again from its
-partial. A queued pull is cancelled the same way and never runs. **An ask is queued and
+partial. Where it then lands, the puller reads its pull's row before each file and each
+retry and stops once the row no longer waits or runs; a file's record and its progress are
+written only under a pull that does, and a progress write the row refuses stops a body that
+is still flowing (#132). A queued pull is cancelled the same way and never runs. **An ask is queued and
 never waits for the work that runs** (migration `0035`; the operator's words of
 2026-11-29: a pick made while work runs is "an acknowledgement and that task is put in a
 queue for the background process to take care of while the operator continues"): every

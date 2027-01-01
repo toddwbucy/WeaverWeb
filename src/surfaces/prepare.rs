@@ -1497,9 +1497,9 @@ pub async fn revise(
         written_or_refused(&store, &first, wrote, |wrote| match wrote {
             Wrote::Done(_) if retire => Some((
                 StatusCode::OK,
-                format!(
-                    "Retired {key}: it leaves the page and the seed, and its key is free for a new entry."
-                ),
+                // It stands on the page until the entries are read again, so it
+                // says nothing of the key, which a new entry may hold by then.
+                format!("Retired {key}: this entry has left the page and the seed."),
                 false,
             )),
             Wrote::Done(version) => Some((

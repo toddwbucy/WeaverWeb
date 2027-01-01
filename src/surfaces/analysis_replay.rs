@@ -196,8 +196,12 @@ pub async fn begin(admission: Admission, begin: Begin) -> Result<Report, String>
             sent: sent_seen,
         }),
     };
-    let place = match begin.seams.replays.take(&report) {
+    // **Looked at once more as the place is given**, since another press may
+    // have been refused meanwhile (#775).
+    let withheld = |last: Option<&Report>| further(&begin.asker, last, &begin.agent);
+    let place = match begin.seams.replays.take(&report, withheld) {
         Ok(place) => place,
+        Err(Taken::Withheld(why)) => return Err(why.to_owned()),
         Err(Taken::Loads) => return Err(LOADS.to_owned()),
         Err(Taken::By(has)) if begin.is_of(&has) => return Ok(*has),
         Err(Taken::By(has)) => {

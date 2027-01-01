@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::admin_tests::{form, send_as, signed_in};
 use crate::analysis_plan_tests::THIRD;
+use crate::analysis_press_tests::{answered, form_of};
 use crate::analysis_tab_tests::{holds, lacks, page, turn};
 use crate::host;
 use crate::link::frames::{FromClient, Position, ToClient};
@@ -703,4 +704,102 @@ async fn an_agent_with_a_further_model_is_offered_no_replay() {
     crate::verbs_tests::says(&mut o, rests()).await;
     let page = shown(&o).await;
     assert!(offers(&page), "{page}");
+}
+
+/// A second marked turn beside the first.
+async fn marks_the_other(o: &Operated) {
+    let mark = form_of(THIRD, "t-1", &[("press", "replay")]);
+    let (status, _, page) = answered(o, &o.bea_session, mark).await;
+    assert!(status.is_success(), "{page}");
+}
+
+/// bea's press for the turn before the marked one.
+fn presses_the_other(
+    o: &Operated,
+    more: &[(&str, &str)],
+) -> tokio::task::JoinHandle<(StatusCode, String)> {
+    let mut fields = vec![("run", THIRD), ("turn", "t-1"), ("act", "replay")];
+    fields.extend(more);
+    let (app, to, body) = (o.rig.app.clone(), uri(o, ""), form(&fields));
+    let bea = o.bea_session.clone();
+    tokio::spawn(async move {
+        let (status, _, page) = send_as(&app, "POST", &to, Some(body), &bea).await;
+        (status, page)
+    })
+}
+
+/// The root program's refusal of an agent with a further model.
+async fn refuses_its_further_model(o: &mut Operated, ask: u64) {
+    let refusal = json!({"kind": "config_invalid", "field": "spu-instruction.consults"});
+    says(o, ask, Ok(answer("replay", refusal, 1))).await;
+}
+
+/// **A press that looked before the refusal of another one asks for nothing**
+/// (#775): it is held after its first look, the agent refuses the other for its
+/// further model, and it meets the same sentence as its place is given.
+///
+/// Perturbation: look for the further model only as the press begins.
+#[tokio::test]
+async fn a_press_under_way_as_another_is_refused_asks_for_no_replay() {
+    let Some(mut o) = marked_over("a_press_under_way_as_another", &LINES).await else {
+        return;
+    };
+    marks_the_other(&o).await;
+    let (status, said) = press(&o, &o.bea_session, &[("act", "replay")]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+    let (ask, ..) = ask_of(&mut o).await;
+
+    // The second press has looked once it asks the agent how it stands.
+    let second = presses_the_other(&o, &[("unloads", "yes")]);
+    let ToClient::Verb { id, verb, .. } = next(&mut o).await else {
+        panic!("a show is due");
+    };
+    assert_eq!(verb, "show");
+    refuses_its_further_model(&mut o, ask).await;
+    until(&o, "This agent uses a further model").await;
+    let rests = json!({"kind": "state", "state": "unloaded", "replay": null});
+    says(&mut o, id, Ok(answer("show", rests, 0))).await;
+
+    asks_nothing(&mut o).await;
+    let (status, said) = second.await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    holds(&said, &["This agent uses a further model"]);
+    holds(&shown(&o).await, &["This agent uses a further model"]);
+}
+
+/// **The agent has no next replay before the refusal can be read** (#775):
+/// while the server still asks the agent how it stands after one, another press
+/// is told that a replay is made ready, and begins none. After it the press
+/// meets the refusal.
+///
+/// Perturbation: give the agent's place as the answer is there.
+#[tokio::test]
+async fn no_place_is_given_before_the_refusal_is_told() {
+    let Some(mut o) = marked_over("no_place_before_the_refusal", &LINES).await else {
+        return;
+    };
+    marks_the_other(&o).await;
+    let bea = o.bea_session.clone();
+    let (status, said) = begins(&mut o, &bea, Value::Null).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+    answers(&mut o, "unload", json!({"kind": "left"}), 0).await;
+    let (ask, ..) = ask_of(&mut o).await;
+    refuses_its_further_model(&mut o, ask).await;
+    let ToClient::Verb { id, verb, .. } = next(&mut o).await else {
+        panic!("a show is due");
+    };
+    assert_eq!(verb, "show");
+
+    let (status, said) = presses_the_other(&o, &[]).await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    holds(&said, &["has a replay made ready on this server now"]);
+    asks_nothing(&mut o).await;
+
+    let rests = json!({"kind": "state", "state": "unloaded", "replay": null});
+    says(&mut o, id, Ok(answer("show", rests, 0))).await;
+    until(&o, "This agent uses a further model").await;
+    let (status, said) = presses_the_other(&o, &[]).await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    holds(&said, &["This agent uses a further model"]);
+    asks_nothing(&mut o).await;
 }

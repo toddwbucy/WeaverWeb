@@ -109,6 +109,13 @@ impl Report {
         }
     }
 
+    /// Whether what it came to will be told shortly. One whose task is gone is
+    /// told no more.
+    fn is_not_told(&self) -> bool {
+        !matches!(*self.step.borrow(), Step::Came(..) | Step::Lost)
+            && self.step.has_changed().is_ok()
+    }
+
     /// **What its person wrote and nobody received**, for them alone.
     pub fn unsent(&self, person: &str) -> Option<&Words> {
         let on = self.on.as_ref().filter(|_| self.person_id == person)?;
@@ -198,6 +205,8 @@ pub enum Taken {
     By(Box<Report>),
     /// The agent is being loaded after its last one.
     Loads,
+    /// None may be begun on the agent now, and why.
+    Withheld(&'static str),
 }
 
 /// **The server's one place for a replay**, the last one of each agent, and
@@ -223,14 +232,29 @@ impl Drop for Place {
 }
 
 impl Replays {
-    /// **The place for the replay `report`**, or the one that has it.
-    pub fn take(&self, report: &Report) -> Result<Place, Taken> {
+    /// **The place for the replay `report`**, or the one that has it. What the
+    /// agent's last one came to is looked at as the place is given, since a
+    /// press may have looked before that could be read (#775): one whose answer
+    /// is there and not told yet has its agent still, and `withheld` judges one
+    /// that is told. One whose answer was lost has it no more.
+    pub fn take(
+        &self,
+        report: &Report,
+        withheld: impl FnOnce(Option<&Report>) -> Option<&'static str>,
+    ) -> Result<Place, Taken> {
         let mut held = self.0.lock().unwrap();
         if let Some(now) = held.now.as_ref().and_then(|agent| held.last.get(agent)) {
             return Err(Taken::By(Box::new(now.clone())));
         }
         if held.again.get(&report.agent).is_some_and(runs) {
             return Err(Taken::Loads);
+        }
+        let last = held.last.get(&report.agent);
+        if let Some(last) = last.filter(|last| last.is_not_told()) {
+            return Err(Taken::By(Box::new(last.clone())));
+        }
+        if let Some(why) = withheld(last) {
+            return Err(Taken::Withheld(why));
         }
         held.now = Some(report.agent.clone());
         held.last.insert(report.agent.clone(), report.clone());
@@ -520,25 +544,60 @@ mod tests {
     fn one_replay_has_the_place() {
         let replays = Replays::default();
         let (first, second) = ("ag-0000000000000001", "ag-0000000000000002");
-        let place = replays.take(&report(first)).ok().unwrap();
+        let takes = |agent: &str| replays.take(&report(agent), |_| None);
+        let place = takes(first).ok().unwrap();
         for agent in [first, second] {
-            match replays.take(&report(agent)).err().unwrap() {
+            match takes(agent).err().unwrap() {
                 Taken::By(has) => assert_eq!(has.agent.as_str(), first),
-                Taken::Loads => panic!("no load runs"),
+                other => panic!("{other:?}"),
             }
         }
         assert!(replays.last(&second.parse().unwrap()).is_none());
         let agent: AgentId = first.parse().unwrap();
         assert!(replays.load_again(&agent, true, (None, None)).is_none());
         drop(place);
-        assert!(replays.take(&report(second)).is_ok());
+        assert!(takes(second).is_ok());
         assert!(replays.last(&agent).is_some());
         // An agent that is being loaded is not taken for a replay.
         let load = replays.load_again(&agent, true, (None, None)).unwrap();
         assert!(replays.load_again(&agent, true, (None, None)).is_none());
-        assert!(matches!(replays.take(&report(first)), Err(Taken::Loads)));
+        assert!(matches!(takes(first), Err(Taken::Loads)));
         load.send_replace((Again::Loaded, Instant::now()));
-        assert!(replays.take(&report(first)).is_ok());
+        assert!(takes(first).is_ok());
+    }
+
+    /// **An agent is given no new replay before its last one is told** (#775),
+    /// though the place is free for another agent's. What was told is judged as
+    /// the place is given. A lost answer holds nothing, and neither does a
+    /// replay whose task is gone.
+    ///
+    /// Perturbations: give the agent's place whatever its last one says; hold it
+    /// while a lost answer is looked for; or judge what was told only as a press
+    /// begins.
+    #[test]
+    fn an_agents_last_replay_is_looked_at_as_the_place_is_given() {
+        let replays = Replays::default();
+        let (agent, other) = ("ag-0000000000000001", "ag-0000000000000002");
+        let takes = |agent: &str| replays.take(&report(agent), |_| None).map(drop);
+        let (step, seen) = watch::channel(Step::Asked);
+        let mut last = report(agent);
+        last.step = seen;
+        drop(replays.take(&last, |_| None).ok().unwrap());
+        // The answer is there, and nobody can read it yet.
+        assert!(matches!(takes(agent), Err(Taken::By(_))));
+        assert!(takes(other).is_ok());
+
+        let came = Came::Refused("no".to_owned());
+        step.send_replace(Step::Came(Stage::Load, came));
+        let withheld = |last: Option<&Report>| last.map(|_| "not now");
+        let refused = replays.take(&report(agent), withheld);
+        assert!(matches!(refused, Err(Taken::Withheld("not now"))));
+        assert!(!replays.makes(&agent.parse().unwrap()));
+
+        step.send_replace(Step::Lost);
+        assert!(takes(agent).is_ok());
+        // That one's task is gone.
+        assert!(takes(agent).is_ok());
     }
 
     /// **A replay's lines are counted, as the agent counts the turns fed**: a

@@ -343,7 +343,7 @@ impl Seen {
         let replay = match replay {
             Named::Stands(stands) => {
                 // What its lines said stays with the same replay.
-                let heard = match before.map(|before| &before.replay) {
+                let mut heard = match before.map(|before| &before.replay) {
                     Some(Named::Stands(was))
                         if was.session == stands.session && was.heard.run == run =>
                     {
@@ -351,9 +351,10 @@ impl Seen {
                     }
                     _ => Box::new(Heard {
                         run: run.clone(),
-                        closed: BTreeSet::new(),
+                        ..Heard::default()
                     }),
                 };
+                heard.word = stands.done;
                 Named::Stands(Stands { heard, ..stands })
             }
             other => other,
@@ -422,8 +423,11 @@ pub struct Stands {
 pub struct Heard {
     /// The run that the agent named beside it.
     pub run: Option<String>,
-    /// The turns that its lines have said closed, by their numbers.
+    /// The turns that its lines have said closed, by their numbers, but for the
+    /// one at which it ended.
     pub closed: BTreeSet<u64>,
+    /// The turns fed, as the agent itself last counted them.
+    pub word: u64,
 }
 
 impl Stands {
@@ -441,9 +445,27 @@ impl Stands {
         self.plays_on() && certified == Some(true)
     }
 
+    /// **How many turns are known to be fed**, once `turn` closed, itself among
+    /// them where it was fed `whole`. Counted, and not read off the turn's
+    /// number: `turns` and `done` are counts, and a turn that never reached the
+    /// model holds a number that neither counts. It is the greatest of three: the
+    /// agent's own word, the turns whose lines were heard, and **what the turn's
+    /// place before the cut leaves**. The turns are fed in their order, and those
+    /// still to come are at most the numbers after this one, up to the cut, so
+    /// the rest were fed. A line that lands late, of a turn that the agent had
+    /// counted, adds nothing to any of them (#769). Where turns without a model's
+    /// call stand after this one, fewer may be said than were fed.
+    fn fed(&self, turn: u64, whole: bool) -> u64 {
+        let after = self.source.through.saturating_sub(turn);
+        let open = after.saturating_add((!whole).into());
+        let by_place = self.turns.saturating_sub(open);
+        let heard = (self.heard.closed.len() as u64).min(self.turns);
+        self.heard.word.max(heard).max(by_place)
+    }
+
     /// **What a line of its own trace says of it**: a turn that closed was fed
-    /// whole, and `replay.closed` holds the outcome (`weaver-diagnostic-Spec`
-    /// section 3). None where the line changes nothing, or is another's.
+    /// whole unless it was stopped or the replay ended there, and `replay.closed`
+    /// holds the outcome (`weaver-diagnostic-Spec` section 3). None where the line changes nothing, or is another's.
     /// **A line of a talk that plays on is known by its run alone**, since two
     /// that go on from one conversation have its session both: where the agent
     /// named no run, only the agent itself says how that one comes out.
@@ -457,40 +479,33 @@ impl Stands {
         }
         let mut told = self.clone();
         match kind? {
-            // **Counted, and not read off the turn's number**: `turns` and `done`
-            // are counts, and a turn that never reached the model holds a number
-            // that neither counts. What is known to be fed stands, the greatest of
-            // three counts: the agent's own word, the turns whose lines were heard,
-            // and **what the turn's place before the cut leaves**. The turns are fed
-            // in their order, and those still to come are at most the numbers after
-            // this one, up to the cut, so the rest were fed. A line that lands late,
-            // of a turn that the agent had counted, adds nothing to any of them
-            // (#769). Where turns without a model's call stand after this one, fewer may
-            // be said than were fed. The turn at which a replay ends otherwise than
-            // certified closes too, and stands here until the agent's next word.
             "turn.closed" => {
                 let turn = raw.get("turn")?.as_str()?.strip_prefix("t-")?;
                 let turn = turn.parse().ok()?;
-                if !told.heard.closed.insert(turn) {
+                let close = raw.pointer("/payload/close").and_then(Value::as_str);
+                let whole = close != Some("stopped");
+                if whole && !told.heard.closed.insert(turn) {
                     return None;
                 }
-                let after = told.source.through.saturating_sub(turn);
-                let by_place = told.turns.saturating_sub(after);
-                let heard = (told.heard.closed.len() as u64).min(told.turns);
-                told.done = told.done.max(heard).max(by_place);
+                told.done = told.done.max(told.fed(turn, whole));
             }
             "replay.closed" => {
                 let outcome = raw.pointer("/payload/outcome")?;
                 let outcome = Outcome::deserialize(outcome).ok()?;
                 // Every turn up to the cut came out again, so each was fed.
+                // Otherwise the last one that closed is where it ended (#777),
+                // which the agent does not count. An end between two turns reads
+                // the same here, and says one fewer until the agent's next word.
                 if outcome.kind == "certified" {
                     told.done = told.turns;
+                } else if let Some(last) = told.heard.closed.pop_last() {
+                    told.done = told.fed(last, false);
                 }
                 told.outcome = Some(outcome);
             }
             _ => return None,
         }
-        Some(told)
+        (told != *self).then_some(told)
     }
 }
 
@@ -704,6 +719,71 @@ mod tests {
                     panic!("{ended:?}");
                 };
                 assert_eq!(told.done, told.turns, "{fed:?} {known} {landed}");
+            }
+        }
+    }
+
+    /// **The turn at which a replay ends is not counted** (#777), unless it is
+    /// certified: the agent closes it and counts the turns before it alone. So it
+    /// is with a turn that is stopped, whose replay has no end. That holds
+    /// whichever turns never reached the model and whatever the agent had counted
+    /// as it was first heard of. A lost line makes the count smaller and never
+    /// greater, and never smaller than the agent's own word.
+    ///
+    /// Perturbations: leave the count at such an end; leave out its turn and not
+    /// its place; forget the agent's own word there; or count a stopped turn.
+    #[test]
+    fn the_turn_at_which_a_replay_ends_is_not_counted() {
+        const THROUGH: u64 = 4;
+        let line = |turn: u64, close: &str| {
+            json!({"session": "s", "run": "r-replay", "turn": format!("t-{turn}"),
+                "payload": {"close": close}})
+        };
+        let done = |seen: &Seen| match &seen.replay {
+            Named::Stands(stands) => stands.done,
+            other => panic!("{other:?}"),
+        };
+        for reached in 1..1u64 << THROUGH {
+            let turns: Vec<u64> = (1..=THROUGH)
+                .filter(|n| reached & (1 << (n - 1)) != 0)
+                .collect();
+            for (at, known) in (0..turns.len()).flat_map(|at| (0..=at).map(move |k| (at, k))) {
+                let source = json!({"session": "s-a1", "run": "r", "through": THROUGH});
+                let stands = json!({"session": "s", "turns": turns.len(), "done": known,
+                    "outcome": null, "source": source});
+                let stands = Named::Stands(serde_json::from_value(stands).unwrap());
+                let first = Seen::after(None, stands, Some("r-replay".to_owned()));
+                let told =
+                    |seen: Seen, kind, raw: &Value| seen.told(Some(kind), raw).unwrap_or(seen);
+                // Each of the lines after the agent's word is heard, or lost.
+                let after = &turns[known..=at];
+                for heard in 0..1u64 << after.len() {
+                    let said = format!("{turns:?} {at} {known} {heard}");
+                    let mut seen = first.clone();
+                    for (n, turn) in after.iter().enumerate() {
+                        if heard & (1 << n) != 0 && *turn != turns[at] {
+                            seen = told(seen, "turn.closed", &line(*turn, "clean"));
+                        }
+                    }
+                    // Exact where every line was heard from the start, or every
+                    // later turn reached the model.
+                    let later = turns.len() - at - 1 == (THROUGH - turns[at]) as usize;
+                    let exact = heard + 1 == 1 << after.len() && (known == 0 || later);
+                    let (mut ended, mut stopped) = (seen.clone(), seen);
+                    if heard & (1 << (after.len() - 1)) != 0 {
+                        ended = told(ended, "turn.closed", &line(turns[at], "clean"));
+                        stopped = told(stopped, "turn.closed", &line(turns[at], "stopped"));
+                    }
+                    for kind in ["diverged", "abandoned"] {
+                        let end = json!({"session": "s", "run": "r-replay",
+                            "payload": {"outcome": {"kind": kind}}});
+                        let ended = told(ended.clone(), "replay.closed", &end);
+                        assert!((known..=at).contains(&(done(&ended) as usize)), "{said}");
+                        assert!(!exact || done(&ended) as usize == at, "{said}");
+                    }
+                    assert!((known..=at).contains(&(done(&stopped) as usize)), "{said}");
+                    assert!(!exact || done(&stopped) as usize == at, "{said}");
+                }
             }
         }
     }

@@ -87,6 +87,10 @@ pub(super) const NOT_YOURS: &str = "Your roles on this agent do not carry a repl
 pub(super) const NO_UNLOAD: &str =
     "The agent runs, and your roles on it do not carry the unload that a replay needs.";
 
+/// What a person is told of an agent that was refused for its further model
+/// (#686).
+pub(super) const FURTHER_MODEL: &str = "This agent uses a further model, and an agent that has one cannot be replayed yet. Nothing was loaded.";
+
 const LOADS: &str =
     "The agent is being loaded now, so no replay was begun. Ask again when that has ended.";
 
@@ -163,6 +167,7 @@ pub async fn begin(admission: Admission, begin: Begin) -> Result<Report, String>
         session: session.clone(),
         unloads: begin.unloads,
         step: seen,
+        came: Arc::default(),
         on: begin.on.clone().map(|words| PlaysOn {
             words,
             sent: sent_seen,
@@ -191,6 +196,7 @@ pub async fn begin(admission: Admission, begin: Begin) -> Result<Report, String>
             let _ = begin.asker.verb(&begin.agent, "show").await;
         }
         let stands = matches!(came, Came::Stands { .. });
+        let _ = ours.came.set(tokio::time::Instant::now());
         step.send_replace(Step::Came(stage, came));
         if stands {
             begin.plays_on(&ours, &sent).await;
@@ -685,6 +691,9 @@ fn read(answer: Result<VerbOutcome, VerbError>) -> Read {
     if text("kind") == Some("no_save_point") {
         return said(analysis_play_on::REFUSED_FOR_IT);
     }
+    if text("kind") == Some("config_invalid") && text("field") == Some("spu-instruction.consults") {
+        return said(FURTHER_MODEL);
+    }
     if text("kind") != Some("replay_refused") {
         let words = in_its_words(&outcome);
         return Read::Came(Came::Refused(format!(
@@ -771,6 +780,17 @@ mod tests {
             (
                 outcome(1, json!({"kind": "no_save_point"})),
                 "no longer has the save point",
+            ),
+            (
+                outcome(
+                    1,
+                    json!({"kind": "config_invalid", "field": "spu-instruction.consults"}),
+                ),
+                "uses a further model",
+            ),
+            (
+                outcome(1, json!({"kind": "config_invalid", "field": "model"})),
+                "config_invalid (field model)",
             ),
             (cause("go_on"), "It names: go_on"),
             (

@@ -15277,6 +15277,10 @@ stand the run, the turn, the new session, the bytes and the digest (`replay_ask`
   the connection and is a lost answer.
 - **A refusal** is shown in a sentence: the agent runs, another command holds it, the model or the
   size of its context is not the recorded one, or a word that admin names.
+- **A refusal `config_invalid` that names `spu-instruction.consults`** says that the agent uses a
+  further model and cannot be replayed yet (#686). From then on the page offers no replay for that
+  agent, for any turn, until the agent ran again or this server started again, since its
+  declaration may have changed by then. The agent's word that it is unloaded ends nothing.
 - **`not_started`** goes once more, the same stream under a new ask, since nothing read it.
 - **A refusal by cause `frame`, `digest` or `stream`** goes once more too, with the stream made anew
   under another name: a name that the root program has read is not used again. A second time ends

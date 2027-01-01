@@ -25,7 +25,8 @@ use super::analysis::Seams;
 use super::analysis_plan;
 use super::analysis_play_on::{self, Kept, NO_TURN};
 use super::analysis_replay::{
-    Begin, NO_UNLOAD, NOT_YOURS, begin, carried, hear, load_again, not_offered, unread,
+    Begin, FURTHER_MODEL, NO_UNLOAD, NOT_YOURS, begin, carried, hear, load_again, not_offered,
+    unread,
 };
 use super::reading::{fault, live_ceiling, readable, readable_in_background};
 use super::setup::workbench::{Go, PartState};
@@ -642,6 +643,17 @@ impl Page {
         {
             view.steps = steps(Some(report), &Named::None);
         }
+        let refused_for = |report: Option<&Report>, of: &str| {
+            report.is_some_and(|report| {
+                matches!(&*report.step.borrow(), Step::Came(_, Came::Refused(why)) if why == of)
+            })
+        };
+        // **An agent refused for its further model is offered none** (#686),
+        // for any turn, until it ran again, since it may then have none. What
+        // it says at rest is no load.
+        let ran = self.asker.stood(id).ran;
+        let since = |report: &&Report| ran.is_none_or(|ran| Some(&ran) < report.came.get());
+        let further = refused_for(report.filter(since), FURTHER_MODEL).then_some(FURTHER_MODEL);
         let conversation = conversations::called(store, id, std::slice::from_ref(run)).await?;
         let mut held = match conversation.first() {
             _ if !granted.contains("replay") => Some(NOT_YOURS.to_owned()),
@@ -653,7 +665,7 @@ impl Page {
                     .on
                     .as_ref()
                     .and_then(|_| analysis_play_on::not_offered(&self.asker, id));
-                match not_offered(&self.asker, id).or(on) {
+                match not_offered(&self.asker, id).or(on).or(further) {
                     Some(why) => Some(why.to_owned()),
                     None => {
                         let of = (id, conversation, turn.as_str());
@@ -674,10 +686,7 @@ impl Page {
                 }
             };
             // The agent itself may have refused the last press for it.
-            let refused = report.filter(of_ask).is_some_and(|report| {
-                matches!(&*report.step.borrow(), Step::Came(_, Came::Refused(why))
-                    if why == analysis_play_on::REFUSED_FOR_IT)
-            });
+            let refused = refused_for(report.filter(of_ask), analysis_play_on::REFUSED_FOR_IT);
             match kept {
                 Kept::Stands => {}
                 Kept::NotKnown if refused => held = Some(analysis_play_on::GONE.to_owned()),
@@ -1269,6 +1278,7 @@ mod tests {
                 session: "s".to_owned(),
                 unloads: false,
                 step: tokio::sync::watch::channel(Step::Came(Stage::Load, came)).1,
+                came: Default::default(),
                 on: Some(crate::replay_ask::PlaysOn {
                     words: Words("w".to_owned()),
                     sent: tokio::sync::watch::channel(sent).1,

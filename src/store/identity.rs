@@ -528,7 +528,7 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         sqlx::query(
-            "UPDATE enrollment_token SET ended_at = now(), ended = 'redeemed' \
+            "UPDATE enrollment_token SET ended_at = clock_timestamp(), ended = 'redeemed' \
              WHERE token_digest = $1 AND ended_at IS NULL",
         )
         .bind(token_digest)
@@ -824,7 +824,7 @@ pub async fn issue_token(
         Supersedes::Reset => "reset",
     };
     sqlx::query(
-        "UPDATE enrollment_token SET ended_at = now(), ended = $2 \
+        "UPDATE enrollment_token SET ended_at = clock_timestamp(), ended = $2 \
          WHERE person_id = $1 AND ended_at IS NULL",
     )
     .bind(person)
@@ -833,8 +833,9 @@ pub async fn issue_token(
     .await?;
     let value = hex(&bearer());
     let expires_at: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
-        "INSERT INTO enrollment_token (token_digest, person_id, expires_at) \
-         VALUES ($1, $2, now() + make_interval(hours => $3)) RETURNING expires_at",
+        "WITH t AS MATERIALIZED (SELECT clock_timestamp() AS at) \
+         INSERT INTO enrollment_token (token_digest, person_id, issued_at, expires_at) \
+         SELECT $1, $2, t.at, t.at + make_interval(hours => $3) FROM t RETURNING expires_at",
     )
     .bind(digest(&value))
     .bind(person)
@@ -1004,7 +1005,7 @@ pub async fn revoke_grant(
     version: i64,
 ) -> anyhow::Result<bool> {
     Ok(sqlx::query(
-        "UPDATE role_grant SET revoked_at = now(), author = $2, version = version + 1 \
+        "UPDATE role_grant SET revoked_at = clock_timestamp(), author = $2, version = version + 1 \
          WHERE grant_id = $1 AND revoked_at IS NULL AND version = $3",
     )
     .bind(grant)

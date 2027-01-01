@@ -228,7 +228,7 @@ pub async fn sign_in_token(
         // one an admin issued before cannot enroll their authenticator onto
         // a person who now signs in by token.
         sqlx::query(
-            "UPDATE enrollment_token SET ended_at = now(), ended = 'revoked' \
+            "UPDATE enrollment_token SET ended_at = clock_timestamp(), ended = 'revoked' \
              WHERE person_id = $1 AND ended_at IS NULL",
         )
         .bind(&person.person_id)

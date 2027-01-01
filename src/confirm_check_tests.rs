@@ -1405,3 +1405,285 @@ async fn a_check_whose_row_fails_to_write_is_kept_on_a_later_try() {
     .unwrap();
     assert_eq!((rows, tries), (1, 3), "one row, on the third try");
 }
+
+/// **A check that fails cannot be kept between a load's read of the check
+/// and its frame** (#408): its write waits until the frame is placed. Were it
+/// kept first, the load would be refused.
+///
+/// Perturbation: drop the held ask's `hold_checks_on`, or the lock in
+/// `keep_model_check`, and the failing check lands and the frame still leaves.
+#[cfg(feature = "enrollment")]
+#[tokio::test]
+async fn a_check_failing_before_the_frame_holds_the_load() {
+    use crate::enrollment_tests::Enrolling;
+    use crate::link::listener::AskPoint;
+    use crate::store::tuple::FileType;
+    let reported = Arc::new(Reported::default());
+    *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
+    let (fake, base) = crate::setup_models_tests::fake().await;
+    let _fake = fake;
+    let cache = crate::test_dir::tempdir().unwrap();
+    let Some(rig) = crate::setup_tests::rig_full_with(
+        None,
+        Some(cache.path().to_path_buf()),
+        &base,
+        reported.clone(),
+    )
+    .await
+    else {
+        return;
+    };
+    let s = rig.store();
+    let listener = rig.listener().clone();
+    let _identities = crate::hugging_face::base_identity::BaseIdentities::start(
+        s.clone(),
+        rig.puller.cache().clone(),
+        rig.puller.verified(),
+    );
+    let (ada, setup) = crate::setup_models_tests::setup_unpaired_of(&rig, "karl").await;
+    let on_box = crate::test_dir::tempdir().unwrap();
+    let answer =
+        crate::enrollment_tests::enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None)
+            .await;
+    let agent: AgentId = answer.agent_id.parse().unwrap();
+    let version = crate::enrollment_tests::version_of(s, &setup).await;
+    crate::setup_place_tests::decoder_picked(&rig, &ada, &setup, &version).await;
+    let version = crate::enrollment_tests::version_of(s, &setup).await;
+    let (status, body, _) = post(
+        &rig,
+        &ada,
+        &setup,
+        "placement",
+        &[
+            ("version", &version),
+            ("context_length", "4096"),
+            ("turn_context", "independent"),
+            ("device", "0"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    crate::setup_place_tests::identity_kept(s).await;
+    let version = crate::enrollment_tests::version_of(s, &setup).await;
+    let (status, body, _) = post(&rig, &ada, &setup, "confirm", &[("version", &version)]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    crate::confirm_transfer_tests::tuple_written(s, &setup).await;
+    let tuple = tuple_of(s, &setup).await;
+
+    let config = std::fs::read_to_string(on_box.path().join("admin-con.toml")).unwrap();
+    let mut table: toml::Table = config.parse().unwrap();
+    let key = std::fs::read_to_string(table["key_file"].as_str().unwrap()).unwrap();
+    table.insert("key".into(), toml::Value::String(key));
+    let config = toml::to_string(&table).unwrap();
+    let stated = vec![
+        crate::link::frames::capability::CLOSE_SHOW.to_owned(),
+        crate::link::frames::capability::CHECK.to_owned(),
+    ];
+    let mut admin_con = crate::agents_tests::Connector::dial_saying(
+        &config,
+        &["show", "load", "check-model"],
+        Some(stated),
+        None,
+    )
+    .await;
+    assert!(matches!(
+        admin_con.recv().await,
+        Some(ToClient::HelloAnswer { .. })
+    ));
+    let show = match admin_con.recv().await {
+        Some(ToClient::Verb { id, verb, .. }) if verb == "show" => id,
+        other => panic!("expected the admission's show, got {other:?}"),
+    };
+    admin_con
+        .send(FromClient::Verb {
+            id: show,
+            outcome: Some(crate::verbs_tests::answer(
+                "show",
+                json!({"kind": "state", "state": "idle"}),
+                0,
+            )),
+            error: None,
+        })
+        .await;
+    let mut admin_con = admin_con.heartbeating();
+    let ada_id: String = sqlx::query_scalar("SELECT person_id FROM person WHERE name = 'ada'")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    let session_id: i64 = sqlx::query_scalar(
+        "SELECT session_id FROM session WHERE person_id = $1 ORDER BY session_id DESC LIMIT 1",
+    )
+    .bind(&ada_id)
+    .fetch_one(&s.pool)
+    .await
+    .unwrap();
+    for _ in 0..100 {
+        if listener.takes_checks(&agent) == Some(true) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    s.keep_model_check(
+        "au-00000000000000a1",
+        &tuple,
+        agent.as_str(),
+        &ada_id,
+        chrono::Utc::now(),
+        Some(0),
+        &CheckOutcome::Checked {
+            file_type: FileType::Bf16,
+            files: 2,
+            artifact: "m".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(s.load_held(agent.as_str()).await.unwrap(), None);
+
+    let (reached, release) = listener.pause_ask_at(AskPoint::UnderHold);
+    let asking = {
+        let (listener, agent) = (listener.clone(), agent.clone());
+        let asker = Asker::session(session_id, ada_id.clone());
+        tokio::spawn(async move { listener.verb_for_person(&asker, &agent, "load").await })
+    };
+    tokio::time::timeout(Duration::from_secs(10), reached.notified())
+        .await
+        .expect("the load reaches the point before its frame");
+    // A failing check, written as its own task: it waits for the admitted
+    // load, and so does not land before the frame.
+    let mut failing = {
+        let (s, tuple, agent, ada_id) = (s.clone(), tuple.clone(), agent.clone(), ada_id.clone());
+        tokio::spawn(async move {
+            s.keep_model_check(
+                "au-00000000000000a2",
+                &tuple,
+                agent.as_str(),
+                &ada_id,
+                chrono::Utc::now(),
+                None,
+                &CheckOutcome::Fault("a later fault".into()),
+            )
+            .await
+            .unwrap();
+        })
+    };
+    let landed = match tokio::time::timeout(Duration::from_secs(2), &mut failing).await {
+        Ok(written) => {
+            written.unwrap();
+            true
+        }
+        Err(_) => false,
+    };
+    release.notify_one();
+    let sent = asked_within(&mut admin_con, "load", Duration::from_secs(3)).await;
+    if !landed {
+        assert!(sent, "the load, admitted while the check passed, goes out");
+        failing.await.unwrap();
+        return;
+    }
+    assert!(
+        !sent,
+        "the load's frame left after the tuple's latest check had failed"
+    );
+    let asked = tokio::time::timeout(Duration::from_secs(10), asking)
+        .await
+        .expect("refused at once")
+        .unwrap();
+    assert!(
+        matches!(asked, Err(VerbError::CheckOwed { .. })),
+        "{asked:?}"
+    );
+}
+
+/// **An answered check whose row is never kept does not leave the older pass
+/// drawn** as the model's check (#409).
+///
+/// Perturbation: drop the task's `check_not_kept` after its last try, and
+/// the older pass is drawn as done.
+#[tokio::test]
+async fn an_answer_not_kept_does_not_leave_the_older_pass_drawn() {
+    let reported = Arc::new(Reported::default());
+    *reported.pairing.lock().unwrap() = Some(laid_pairing_report());
+    let Some((rig, _fake, _, _cache)) =
+        crate::setup_models_tests::rig_boxed(true, reported.clone()).await
+    else {
+        return;
+    };
+    let s = rig.store();
+    let _identities = crate::hugging_face::base_identity::BaseIdentities::start(
+        s.clone(),
+        rig.puller.cache().clone(),
+        rig.puller.verified(),
+    );
+    let (_, ada) = crate::admin_tests::admin(
+        &rig.app,
+        s,
+        &mut crate::passkeys_tests::authenticator(),
+        "ada",
+    )
+    .await;
+    let setup = confirmed(&rig, &reported, &ada, "karl", false).await;
+    let tuple = tuple_of(s, &setup).await;
+    let (status, body, _) = post(&rig, &ada, &setup, "confirm/check", &[]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert!(kept_after(s, &tuple, &[]).await.passed());
+    let page = step_page(&rig.app, &setup, "build", &ada).await;
+    assert_eq!(parts(&page)[3], "done", "the pass is drawn: {page}");
+
+    // Every later write of a check's row is refused, and counted.
+    for sql in [
+        "CREATE SEQUENCE model_check_refusals",
+        "CREATE FUNCTION model_check_refused() RETURNS trigger AS $$ \
+         BEGIN PERFORM nextval('model_check_refusals'); \
+         RAISE EXCEPTION 'the test refuses this write'; END \
+         $$ LANGUAGE plpgsql",
+        "CREATE TRIGGER model_check_refused BEFORE INSERT ON model_check \
+         FOR EACH ROW EXECUTE FUNCTION model_check_refused()",
+    ] {
+        sqlx::query(sql).execute(&s.pool).await.unwrap();
+    }
+    rig.checks.answer(Answering::Outcome(
+        1,
+        json!({"kind": "model_unread", "path": "m-00001-of-00002.gguf",
+               "reason": "header-bound"}),
+    ));
+    // The first check gives its place up once its row is written.
+    let mut asked = post(&rig, &ada, &setup, "confirm/check", &[]).await;
+    for _ in 0..100 {
+        if asked.0 != StatusCode::CONFLICT {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        asked = post(&rig, &ada, &setup, "confirm/check", &[]).await;
+    }
+    let (status, body, _) = asked;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    // The server's five tries take 15 seconds.
+    let mut tries = 0i64;
+    for _ in 0..800 {
+        tries = sqlx::query_scalar(
+            "SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM model_check_refusals",
+        )
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+        if tries >= 5 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(tries, 5, "every try was refused");
+    let mut page = String::new();
+    for _ in 0..100 {
+        page = step_page(&rig.app, &setup, "build", &ada).await;
+        if parts(&page)[3] != "done" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_ne!(
+        parts(&page)[3],
+        "done",
+        "the older pass is drawn, though a later answer was not kept: {page}"
+    );
+}

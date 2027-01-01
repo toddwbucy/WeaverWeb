@@ -54,7 +54,11 @@
     {%- if chrome.open_alerts > 0 %}
     <a href="/agents" class="status fail">{{ chrome.open_alerts }} open alert{% if chrome.open_alerts != 1 %}s{% endif %}</a>
     {%- endif %}
+    {%- if let Some(standing) = crate::surfaces::sign_in_off() %}
+    <span class="status warn">sign-in is off: all served as {{ standing }}</span>
+    {%- else %}
     <form method="post" action="/sign-out" class="sign-out"><button type="submit">Sign out</button></form>
+    {%- endif %}
     {% include "build_status_switch.html" %}
     {% include "theme_select.html" %}
     {%- endif %}

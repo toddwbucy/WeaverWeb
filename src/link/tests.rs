@@ -4322,3 +4322,63 @@ async fn the_loop_that_rans_date_moves_with_a_load_event_or_a_change() {
     }
     loop_ran_reads(&lab, &karl.id, (Some(&two), true)).await;
 }
+
+/// **One deferred teardown's locked row does not hold back the next** (#163):
+/// karl's stands first in the list and its row is held, and lena's lands.
+///
+/// Perturbation: try a teardown again with no bound of the store's on its wait
+/// for the row.
+#[tokio::test]
+async fn a_locked_rows_teardown_does_not_hold_back_the_next() {
+    let Some(lab) = Lab::open().await else { return };
+    let karl = lab.register("karl").await;
+    let lena = lab.register("lena").await;
+    let karl_gate = lab.admit(&karl, Plane::Gate).await;
+    let lena_gate = lab.admit(&lena, Plane::Gate).await;
+    let row = "SELECT 1 FROM agent WHERE agent_id = $1 FOR UPDATE";
+    let lock = async |held: &mut sqlx::PgConnection| {
+        let locked = sqlx::query(row).bind(karl.id.as_str()).execute(held);
+        locked.await.unwrap();
+    };
+    // Karl's teardown is deferred first, so it stands first in the list. **The
+    // row goes from the teardown's own hold of it straight to this test's**,
+    // which waits behind it in the store, so no retry comes between them.
+    let mut ahead = lab.store.pool.begin().await.unwrap();
+    lock(&mut ahead).await;
+    let mut held = lab.store.pool.begin().await.unwrap();
+    for (count, gate) in [(1, karl_gate), (2, lena_gate)] {
+        lab.listener.fail_next_teardown();
+        drop(gate);
+        if count == 1 {
+            crate::store::read::tests::wait_behind(&lab.store, &mut ahead, 1).await;
+            let (store, ahead) = (&lab.store, &mut ahead);
+            tokio::join!(lock(&mut held), async {
+                crate::store::read::tests::wait_behind(store, ahead, 2).await;
+                sqlx::query("ROLLBACK").execute(&mut **ahead).await.unwrap();
+            });
+        }
+        let until = tokio::time::Instant::now() + SOON;
+        while lab.listener.failed_teardowns() < count {
+            assert!(
+                tokio::time::Instant::now() < until,
+                "teardown {count} was never deferred"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    assert!(
+        lab.agent(&karl.id).await.gate.connected,
+        "karl's is not yet written"
+    );
+    let until = tokio::time::Instant::now() + 3 * SOON;
+    let mut row = lab.agent(&lena.id).await;
+    while row.gate.connected && tokio::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        row = lab.agent(&lena.id).await;
+    }
+    assert!(
+        !row.gate.connected,
+        "lena's teardown waits behind karl's locked row: {row:?}"
+    );
+    held.rollback().await.unwrap();
+}

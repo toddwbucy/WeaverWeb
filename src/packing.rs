@@ -28,7 +28,7 @@ use crate::alerting::{Alerts, Failure};
 use crate::link::catch::{pack_file, remove_dropped};
 use crate::pack::{self, About, Before, Break, Dropped, Feed, Head, Missing, Pack, RunName, Seal};
 use crate::pack::{Manifest, Source};
-use crate::run_bytes::{RunBytes, loose_digest, remove_loose};
+use crate::run_bytes::{RunBytes, loose_digest, removable, remove_loose};
 use crate::store::alerts::{AlertKind, Raise};
 use crate::store::catch::{BreakRow, Looked, RunRow};
 use crate::store::pack::{Deleting, FILE_KEPT, PackRow, PackState, PackedAs, ToPack};
@@ -840,51 +840,74 @@ pub async fn look(
     Ok(Found::Missing)
 }
 
+/// **What step 7 came to.**
+#[derive(Debug)]
+pub enum Freed {
+    /// The loose files are gone.
+    Gone,
+    /// Nothing was removed: the pack is not the one that was sealed, or
+    /// another is at this agent's packs.
+    NotSealed,
+    /// A loose file can not be removed, which was known before the pack was
+    /// read, or was not, and the pack was then read whole and is the one that
+    /// was sealed (`read`). What was removed before stays so, the rest stands.
+    NotRemoved { read: bool, why: io::Error },
+}
+
 /// **Step 7** (Spec 7.13): the pack's whole SHA-256 is checked, then the loose
 /// files of its runs are removed, each only where it is as long as the packed
-/// copy. Answers false where nothing was removed, since the pack is not the
-/// one that was sealed, or another is at this agent's packs.
+/// copy.
 pub async fn free(
     store: &Store,
     dir: &Path,
     row: &crate::store::pack::PackRow,
     pace: Pace,
     stopping: &watch::Receiver<bool>,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<Freed> {
     let Some((bytes, sha256)) = row.file.clone() else {
-        return Ok(false);
+        return Ok(Freed::NotSealed);
     };
     let files = Files::of(dir, &row.agent_id, &row.pack_id);
     let Ok(lock) = lock_there(&files)? else {
-        return Ok(false);
+        return Ok(Freed::NotSealed);
     };
     let runs = store.packed_as(&row.pack_id).await?;
     let (place, held) = (files.place, lock.clone());
     let (dir, agent, stopping) = (dir.to_owned(), row.agent_id.clone(), stopping.clone());
-    let done = tokio::task::spawn_blocking(move || -> io::Result<bool> {
+    let done = tokio::task::spawn_blocking(move || -> io::Result<Freed> {
         let _held = held;
         let mut step = step(pace, stopping);
+        for run in &runs {
+            if let Err(why) = removable(&dir, &agent, (&run.feed_id, run.run_n), run.length) {
+                return Ok(Freed::NotRemoved { read: false, why });
+            }
+        }
         if !is_sealed(&place, &(sha256, bytes), &mut step)? {
-            return Ok(false);
+            return Ok(Freed::NotSealed);
         }
         for run in &runs {
-            remove_loose(&dir, &agent, (&run.feed_id, run.run_n), run.length)?;
+            let of = (run.feed_id.as_str(), run.run_n);
+            if let Err(why) = remove_loose(&dir, &agent, of, run.length) {
+                return Ok(Freed::NotRemoved { read: true, why });
+            }
         }
-        Ok(true)
+        Ok(Freed::Gone)
     });
     let done = done
         .await
         .map_err(|_| anyhow::anyhow!("a removal did not finish"))?;
     match done {
-        Err(e) if is_stop(&e) => Ok(false),
+        Err(e) if is_stop(&e) => Ok(Freed::NotSealed),
         Err(e) => Err(e.into()),
-        Ok(false) => {
-            store.pack_is_there(&row.pack_id, false).await?;
-            Ok(false)
-        }
-        Ok(true) => {
-            store.loose_files_gone(&row.pack_id).await?;
-            Ok(true)
+        Ok(freed) => {
+            match freed {
+                Freed::NotSealed => {
+                    store.pack_is_there(&row.pack_id, false).await?;
+                }
+                Freed::Gone => store.loose_files_gone(&row.pack_id).await?,
+                Freed::NotRemoved { .. } => {}
+            }
+            Ok(freed)
         }
     }
 }

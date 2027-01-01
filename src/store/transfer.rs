@@ -248,6 +248,8 @@ impl Store {
         };
         let mut tx = self.pool.begin().await?;
         let ended = end_row(&mut tx, transfer_id, &refused).await?;
+        // The listener's landing bound ends here (`deadline::until_commit`).
+        crate::deadline::commit_sent();
         tx.commit().await?;
         Ok(ended.then_some(refused))
     }
@@ -288,6 +290,7 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         }
+        crate::deadline::commit_sent();
         tx.commit().await?;
         Ok(true)
     }

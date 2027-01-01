@@ -929,12 +929,13 @@ async fn draw(
                 });
                 let ran = conversation.ran(&seams.trace_store, id, &turn.turn).await;
                 beside.taken_anew(Some(&exchange));
+                let operates = store.operates(&person.person_id, id).await?;
                 opened = Some(Open {
                     heading: match wall(turn.started_wall_ms) {
                         Some(at) => at.format("%-d %B %Y, %H:%M UTC").to_string(),
                         None => "A turn with no time".to_owned(),
                     },
-                    turn: exchange.view(ran),
+                    turn: exchange.view(ran, operates),
                     standing,
                 });
             }
@@ -1111,6 +1112,7 @@ fn no_turn(between: &[Between], run: Option<&str>) -> String {
             Some("load_refused") => "the agent's load had failed".to_owned(),
             Some("no_model") => "the agent had no model".to_owned(),
             Some("no_loop") => "the agent had no loop to answer it".to_owned(),
+            Some("other_run") => "it was written for another run of the agent".to_owned(),
             Some("prompt_hole") => {
                 "a part of the agent's standing instructions was missing".to_owned()
             }

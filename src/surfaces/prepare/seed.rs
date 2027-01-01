@@ -47,6 +47,8 @@ pub mod why {
         IN_TRANSITION, LAID, NOT_CONNECTED, NOT_READ, NOT_UNLOADED, SEED_NOT_CEILING,
         SEED_NOT_GRANTED,
     };
+    /// The agent takes Install state, and none with no schema laid.
+    pub const LAY_FIRST: &str = "Lay a schema, then Install state.";
     /// admin-con's service speaks no version 6.
     pub const BEFORE_SIX: &str = "The appliance's admin is older.";
     /// No version of the system prompt is saved.
@@ -68,12 +70,18 @@ pub mod why {
 
 /// **Whether the agent's connection carries Seed, or why not** (Spec 7.5):
 /// the grant carrying `seed`, admin-con connected and having stated `seed`
-/// (`None` where it is not connected), its ceiling carrying `seed`, and the
-/// agent unloaded and not in transition. Presentation alone: the ask checks
-/// everything again, and the agent judges last.
+/// (`takes`, `None` where it is not connected) and no `move` (`moves`), its
+/// ceiling carrying `seed`, and the agent unloaded and not in transition.
+/// Presentation alone: the ask checks everything again, and the agent judges
+/// last.
+///
+/// **An agent that takes Install state is sent no seed** (Spec 6.4): from
+/// version 8 it refuses one while no schema is laid, and with one laid
+/// Install state sends the prompt and every entry.
 pub fn carried(
     granted: &BTreeSet<String>,
     takes: Option<bool>,
+    moves: Option<bool>,
     ceiling: &[String],
     load_state: Option<&str>,
     in_transition: bool,
@@ -82,6 +90,8 @@ pub fn carried(
         Some(why::SEED_NOT_GRANTED)
     } else if takes.is_none() {
         Some(why::NOT_CONNECTED)
+    } else if moves == Some(true) {
+        Some(why::LAY_FIRST)
     } else if takes == Some(false) {
         Some(why::BEFORE_SIX)
     } else if !ceiling.iter().any(|c| c == "seed") {
@@ -191,6 +201,7 @@ pub(super) async fn seed_view(
         Some(row) => carried(
             &granted,
             listener.takes_seeds(id),
+            listener.takes_moves(id),
             &live_ceiling(row),
             row.load_state.as_deref(),
             row.in_transition_at.is_some(),
@@ -199,6 +210,8 @@ pub(super) async fn seed_view(
     };
     let seed = prepared(store, id, install_on).await?;
     let (total, prompt_version, frame) = match &seed {
+        // Nothing is sent to an agent that takes none.
+        Ok(_) if carried_why == Some(why::LAY_FIRST) => (None, 0, String::new()),
         Ok(seed) => (
             Some(format!(
                 "The seed: the system prompt's version {} and {} {}, {} of {} bytes.",
@@ -217,7 +230,11 @@ pub(super) async fn seed_view(
         ),
         Err(_) => (None, 0, String::new()),
     };
-    let why = carried_why.or(seed.as_ref().err().copied());
+    let why = match (carried_why, seed.as_ref().err().copied()) {
+        // With a schema laid, that is said, and not that one is wanted.
+        (Some(why::LAY_FIRST), Some(laid @ (why::LAID | why::LAID_SWITCHED_OFF))) => Some(laid),
+        (carried, refused) => carried.or(refused),
+    };
     let grants_again = crate::surfaces::grants_again::form_beside(
         id.as_str(),
         &crate::surfaces::prepare::database_href(id.as_str()),
@@ -270,7 +287,8 @@ pub fn parse_seed(body: &[u8]) -> Result<(i64, String), &'static str> {
 /// the admission and any grant on the agent (none answered as an unknown
 /// agent, one refusal record naming [`SEED_ACTION`]); then the seed the
 /// store holds now, refused before any record where a schema is laid (409,
-/// or 403 where Install state is switched off too), where it cannot be
+/// or 403 where Install state is switched off too), where the agent takes
+/// Install state in a seed's place (409), where it cannot be
 /// made (422, its sentence: no prompt, an entry with no value or not of
 /// its shape, a frame past its bound), where a change is held (409), or
 /// where it is not the seed the page showed (409); then the person's
@@ -358,14 +376,16 @@ async fn seed_asked(
         Ok(a) => a,
         Err(answer) => return answer,
     };
+    let takes_install = seams.asker.takes_moves(&id) == Some(true);
     let seed = match prepared(&store, &id, seams.cfg.install_state).await {
-        Ok(Ok(seed)) => seed,
         Ok(Err(why)) if why == why::HELD || why == why::LAID => {
             return (StatusCode::CONFLICT, why).into_response();
         }
         Ok(Err(why)) if why == why::LAID_SWITCHED_OFF => {
             return (StatusCode::FORBIDDEN, why).into_response();
         }
+        Ok(_) if takes_install => return (StatusCode::CONFLICT, why::LAY_FIRST).into_response(),
+        Ok(Ok(seed)) => seed,
         Ok(Err(why)) => return (StatusCode::UNPROCESSABLE_ENTITY, why).into_response(),
         Err(e) => return fault(e),
     };

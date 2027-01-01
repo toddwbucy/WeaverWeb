@@ -962,3 +962,79 @@ async fn an_addition_and_a_removal_whose_commits_answers_are_lost_read_back_thei
     assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
     assert_eq!(outcomes(s, &person, "passkey remove").await, (1, 0));
 }
+
+/// **A removal whose request is dropped after its first record**, while its write
+/// waits on the identity exclusion, still records an outcome (#159).
+/// Perturbation: await the removal's `step_four` block in the request's own future, and
+/// the first record stands with no outcome.
+#[tokio::test]
+async fn a_dropped_passkey_removal_records_its_outcome() {
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    let app = app(s, Some(passkeys()));
+    let mut key = authenticator();
+    let (person, _, session) = signed_in(&app, s, &mut key, "ada").await;
+    let earned = grant(&app, &mut key, &session).await;
+    let (status, answer) = add(&app, &mut authenticator(), &earned, &session, "phone").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let phone: String = sqlx::query_scalar("SELECT passkey_id FROM passkey WHERE label = 'phone'")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+
+    let mut holder = s.pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(crate::store::identity::IDENTITY_LOCK_KEY)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let request = tokio::spawn({
+        let (app, session) = (app.clone(), session.clone());
+        let body = format!("passkey={phone}");
+        async move { send_as(&app, "POST", "/passkeys/remove", None, Some(body), &session).await }
+    });
+    let held = async {
+        loop {
+            let (firsts, waiting): (i64, i64) = sqlx::query_as(
+                "SELECT (SELECT count(*) FROM audit WHERE person_id = $1 \
+                   AND action = 'passkey remove' AND answers IS NULL), \
+                 (SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
+                   AND database = (SELECT oid FROM pg_database \
+                                   WHERE datname = current_database()))",
+            )
+            .bind(&person)
+            .fetch_one(&s.pool)
+            .await
+            .unwrap();
+            if firsts == 1 && waiting >= 1 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), held)
+        .await
+        .expect("the first record stands and the removal waits on the exclusion");
+    request.abort();
+    let dropped = request
+        .await
+        .expect_err("the request was held, not answered");
+    assert!(dropped.is_cancelled(), "{dropped}");
+    holder.rollback().await.unwrap();
+
+    let mut found = (0, 0);
+    for _ in 0..500 {
+        found = outcomes(s, &person, "passkey remove").await;
+        if found != (0, 0) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_ne!(
+        found,
+        (0, 0),
+        "the removal's first record has no outcome (ok, failed)"
+    );
+}

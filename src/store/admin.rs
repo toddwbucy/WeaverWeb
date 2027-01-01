@@ -18,6 +18,7 @@ use sqlx::{Postgres, Transaction};
 use crate::store::Store;
 use crate::store::commit::commit_with_outcome;
 use crate::store::identity::{self, IssuedToken, Supersedes, session_stands};
+use crate::surfaces::gate::Session;
 
 /// **Why an admin's write was refused.** Nothing was written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +79,8 @@ pub enum Refusal {
     /// The plane asked for is not enrolled (Spec 2.12): neither revoked nor
     /// rotated until the loop's install enrolls it.
     NotEnrolled,
+    /// A paired agent takes no rotation (`link::register::Paired`).
+    Paired,
     /// No such declaration row.
     NoSuchDeclaration,
     /// The row saved from is not its lineage's head (Spec 2.4).
@@ -217,6 +220,7 @@ impl std::fmt::Display for Refusal {
             ),
             Refusal::Authority(why) => write!(f, "{why}"),
             Refusal::PlaneRevoked => write!(f, "that plane's credential is revoked already"),
+            Refusal::Paired => write!(f, "{}", crate::link::register::Paired),
             Refusal::NotEnrolled => write!(
                 f,
                 "not_enrolled: the gate plane is not enrolled; gate-con is created at the loop's install"
@@ -474,12 +478,12 @@ impl Store {
     /// earlier live token superseded: the token and the person's name.
     pub async fn admin_issue_token(
         &self,
-        admin: &str,
-        session_id: i64,
+        session: &Session,
         first: &str,
         person: &str,
         hours: u32,
     ) -> anyhow::Result<Result<(IssuedToken, String), Refusal>> {
+        let (session_id, admin) = (session.session_id, session.person_id.as_str());
         let mut tx = self.identity_transaction().await?;
         if let Err(refusal) = authorized(&mut tx, session_id, admin).await? {
             return Ok(Err(refusal));
@@ -503,6 +507,20 @@ impl Store {
         // their own authenticator onto them, so the host alone issues one.
         if identity::ever_issued_sign_in_token(&mut tx, person).await? {
             return Ok(Err(Refusal::SignsInByToken));
+        }
+        // **Never over a later one** (Spec 2.13, #161): a write that stalled
+        // does not supersede a token issued, or bring back one ended, since
+        // the admin asked.
+        let moved: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM enrollment_token WHERE person_id = $1 \
+             AND (issued_at > $2 OR ended_at > $2))",
+        )
+        .bind(person)
+        .bind(session.read_at)
+        .fetch_one(&mut *tx)
+        .await?;
+        if moved {
+            return Ok(Err(Refusal::Stale));
         }
         let token = identity::issue_token(&mut tx, person, hours, Supersedes::Issue).await?;
         commit_with_outcome(tx, "person token", self, first).await?;
@@ -657,7 +675,7 @@ async fn admins_besides(tx: &mut Transaction<'_, Postgres>, person: &str) -> any
 /// at an enable, so neither crosses from one state to the other.
 async fn revoke_tokens(tx: &mut Transaction<'_, Postgres>, person: &str) -> anyhow::Result<()> {
     sqlx::query(
-        "UPDATE enrollment_token SET ended_at = now(), ended = 'revoked' \
+        "UPDATE enrollment_token SET ended_at = clock_timestamp(), ended = 'revoked' \
          WHERE person_id = $1 AND ended_at IS NULL",
     )
     .bind(person)

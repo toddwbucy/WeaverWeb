@@ -560,6 +560,7 @@ async fn a_name_outside_the_rule_is_refused_opening_no_setup() {
         ("abcdefghijklmnopq", "16 characters at most"),
         ("gatecon", "a box's own accounts"),
         ("admincon", "a box's own accounts"),
+        ("pair", "a box's own accounts"),
         ("admin", "a name beginning with admin is refused"),
         ("adminx", "a name beginning with admin is refused"),
         (

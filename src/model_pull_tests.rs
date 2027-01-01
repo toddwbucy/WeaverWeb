@@ -2055,6 +2055,71 @@ async fn a_cancel_whose_answer_was_lost_still_reaches_the_puller() {
     puller.stop();
 }
 
+/// A cancel of unknown outcome that lands after the puller took the pull
+/// again stops it before its next retry (#132).
+///
+/// Perturbation: at a retry, check the signalled cancel alone and never the
+/// pull's row, and the cancelled pull asks the CDN a third time.
+#[tokio::test]
+async fn a_cancel_that_lands_late_stops_the_pull_before_its_retry() {
+    let Some(rig) = rig().await else { return };
+    {
+        let mut modes = rig.fakes.modes.lock().unwrap();
+        modes.push_back(Mode::Stall);
+        modes.push_back(Mode::Stall);
+    }
+    // The second fetch stalls for longer than the cancel takes to land.
+    let puller = rig.puller(Settings {
+        stall: Duration::from_secs(8),
+        ..quick()
+    });
+    let (pull_id, _) = rig.ask(&puller, &[model_file()]).await;
+    cdn_asked(&rig, 1).await;
+    let partial = rig
+        .blobs()
+        .join(format!("{}.incomplete", model_file().sha256.unwrap()));
+    for _ in 0..100 {
+        if std::fs::metadata(&partial).map_or(0, |m| m.len()) > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    slow_the_commit_of(rig.store(), "model pull cancel", 3.0).await;
+    lose_the_next_commit_of("model pull cancel");
+    let uri = format!("/admin/hugging-face/pulls/{pull_id}/cancel");
+    let (status, _, _) = send_as(
+        &rig.surface(&puller),
+        "POST",
+        &uri,
+        Some(String::new()),
+        &rig.cookie,
+    )
+    .await;
+    crate::store::commit::READ_BACK_BOUND_FOR_TEST.with(|b| b.set(None));
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    cdn_asked(&rig, 2).await;
+    assert_eq!(
+        rig.store().pull(&pull_id).await.unwrap().unwrap().state,
+        "running",
+        "the puller took the pull again before the cancel landed"
+    );
+    assert_eq!(rig.ended(&pull_id).await, ("cancelled".into(), None));
+    // Past the second fetch's stall, where a retry would be asked.
+    for _ in 0..240 {
+        if rig.fakes.fetched.load(Ordering::SeqCst) > 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let files = rig.store().pull_files(&pull_id).await.unwrap();
+    assert_eq!(
+        rig.fakes.fetched.load(Ordering::SeqCst),
+        2,
+        "a cancelled pull asked the CDN again: {files:?}"
+    );
+    puller.stop();
+}
+
 /// **A cancel takes the admin writes' order**: an identity out of its
 /// shape is the ask's fault, recorded nowhere; a person holding no admin
 /// grant is refused with one record; an unknown pull is not found and a
@@ -2491,6 +2556,81 @@ async fn a_panic_in_a_download_gives_its_pull_back() {
             .iter()
             .all(|root| *root != rig.root()),
         "the panic was taken"
+    );
+    puller.stop();
+}
+
+/// This process's descriptors that are open on `path`.
+fn descriptors_of(path: &Path) -> Vec<i32> {
+    std::fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let on_it = std::fs::read_link(entry.path()).ok()? == path;
+            on_it.then(|| entry.file_name().to_str()?.parse().ok())?
+        })
+        .collect()
+}
+
+/// **A download that has ended holds its partial's lock no longer**, though a
+/// copy of the open file still stands, as in a program that was just started
+/// (#646).
+///
+/// Perturbation: let the lock go by the close alone.
+#[tokio::test]
+async fn an_ended_download_lets_its_lock_go_past_a_copy() {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let Some(rig) = rig().await else { return };
+    rig.fakes.modes.lock().unwrap().push_back(Mode::Stall);
+    let puller = rig.puller(Settings {
+        stall: Duration::from_secs(60),
+        ..quick()
+    });
+    let (pull_id, _) = rig.ask(&puller, &[model_file()]).await;
+    cdn_asked(&rig, 1).await;
+    let partial = rig
+        .blobs()
+        .join(format!("{}.incomplete", model_file().sha256.unwrap()));
+    let mut held = 0;
+    for _ in 0..200 {
+        held = std::fs::metadata(&partial).map_or(0, |m| m.len());
+        if held > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(held > 0, "the partial holds nothing");
+    let partial = std::fs::canonicalize(&partial).unwrap();
+    let theirs = *descriptors_of(&partial)
+        .first()
+        .expect("the download holds its partial open");
+    // SAFETY: `theirs` is open on the partial, and the download waits on its fetch.
+    let copy = unsafe { libc::dup(theirs) };
+    assert!(copy >= 0, "the descriptor was not copied");
+    // SAFETY: `copy` is a new descriptor that nothing else owns.
+    let copy = unsafe { OwnedFd::from_raw_fd(copy) };
+
+    let web = rig.surface(&puller);
+    let uri = format!("/admin/hugging-face/pulls/{pull_id}/cancel");
+    let (status, _, body) = send_as(&web, "POST", &uri, Some(String::new()), &rig.cookie).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let mine = vec![copy.as_raw_fd()];
+    let mut open = descriptors_of(&partial);
+    for _ in 0..200 {
+        if open == mine {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        open = descriptors_of(&partial);
+    }
+    assert_eq!(open, mine, "the download closed its own descriptors");
+
+    let next = std::fs::File::open(&partial).unwrap();
+    // SAFETY: `flock` on a descriptor `next` owns, open for the call.
+    let taken = unsafe { libc::flock(next.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    assert_eq!(
+        taken, 0,
+        "the ended download's lock still stands on the copy, so the next is refused"
     );
     puller.stop();
 }

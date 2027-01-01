@@ -17,7 +17,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 use crate::link::frames::{TransferFile, TransferProgress};
 use crate::store::transfer::Plan;
@@ -80,6 +80,17 @@ pub enum TransferEnd {
     Lost(String),
 }
 
+/// **A transfer's pull in flight**, closed as it is let go: at its transfer's
+/// end, whatever ended it, since nobody waits for the rest of its bytes then
+/// (#287), and where a later pull takes its place (#284).
+struct Pull(watch::Sender<bool>);
+
+impl Drop for Pull {
+    fn drop(&mut self) {
+        let _ = self.0.send(true);
+    }
+}
+
 /// One transfer the listener holds.
 struct Running {
     transfer: String,
@@ -90,6 +101,7 @@ struct Running {
     plan: Plan,
     until: Instant,
     progress: Vec<TransferProgress>,
+    pull: Option<Pull>,
     end: oneshot::Sender<TransferEnd>,
 }
 
@@ -165,6 +177,7 @@ impl Transfers {
                 plan,
                 until: Instant::now() + bound,
                 progress: Vec::new(),
+                pull: None,
                 end,
             },
         );
@@ -173,20 +186,31 @@ impl Transfers {
 
     /// **A ticketed pull's check**: the ticket live, the agent's, and the
     /// blob of its plan. The setup it serves, where it passes.
-    pub fn admit(&self, agent: &str, ticket: &str, blob: &str) -> Result<String, TicketRefusal> {
+    ///
+    /// **A transfer has one pull at a time** (#284): the box takes its files
+    /// one after the other, so one that is admitted closes the one before it,
+    /// by the `close` that it was admitted with.
+    pub fn admit(
+        &self,
+        agent: &str,
+        ticket: &str,
+        blob: &str,
+        close: &watch::Sender<bool>,
+    ) -> Result<String, TicketRefusal> {
         if !is_ticket(ticket) {
             return Err(TicketRefusal::NoTicket);
         }
-        let running = self.running.lock().unwrap();
+        let mut running = self.running.lock().unwrap();
         // A ticket past its bound admits nothing, though the bound's own
         // task has not yet taken the transfer out.
         let held = running
-            .get(agent)
+            .get_mut(agent)
             .filter(|r| r.digest == digest(ticket) && r.until > Instant::now())
             .ok_or(TicketRefusal::NoTicket)?;
         if !held.blobs.contains(blob) {
             return Err(TicketRefusal::NotPicked);
         }
+        held.pull = Some(Pull(close.clone()));
         Ok(held.setup.clone())
     }
 
@@ -306,20 +330,30 @@ mod tests {
     #[test]
     fn a_ticket_admits_its_own_rows_blob_and_nothing_else() {
         let t = Transfers::default();
+        let close = watch::channel(false).0;
         let ticket = mint_ticket();
         assert!(is_ticket(&ticket));
         let _rx = begun(&t, &ticket, Duration::from_secs(60));
-        assert_eq!(t.admit("ag-1", &ticket, "b1"), Ok("st-1".to_owned()));
         assert_eq!(
-            t.admit("ag-1", &ticket, "b2"),
+            t.admit("ag-1", &ticket, "b1", &close),
+            Ok("st-1".to_owned())
+        );
+        assert_eq!(
+            t.admit("ag-1", &ticket, "b2", &close),
             Err(TicketRefusal::NotPicked)
         );
-        assert_eq!(t.admit("ag-2", &ticket, "b1"), Err(TicketRefusal::NoTicket));
         assert_eq!(
-            t.admit("ag-1", &mint_ticket(), "b1"),
+            t.admit("ag-2", &ticket, "b1", &close),
             Err(TicketRefusal::NoTicket)
         );
-        assert_eq!(t.admit("ag-1", "short", "b1"), Err(TicketRefusal::NoTicket));
+        assert_eq!(
+            t.admit("ag-1", &mint_ticket(), "b1", &close),
+            Err(TicketRefusal::NoTicket)
+        );
+        assert_eq!(
+            t.admit("ag-1", "short", "b1", &close),
+            Err(TicketRefusal::NoTicket)
+        );
     }
 
     /// **A transfer ends once**: by admin-con's end on its own connection,
@@ -329,6 +363,7 @@ mod tests {
     #[tokio::test]
     async fn a_transfer_ends_once_and_its_ticket_with_it() {
         let t = Transfers::default();
+        let close = watch::channel(false).0;
         let ticket = mint_ticket();
         let _rx = begun(&t, &ticket, Duration::from_secs(60));
         let (other, _) = oneshot::channel();
@@ -350,21 +385,61 @@ mod tests {
         assert!(t.take("ag-1", 7, "tr-9").is_none(), "another transfer");
         assert!(t.take("ag-1", 7, "tr-1").is_some());
         assert!(t.take("ag-1", 7, "tr-1").is_none(), "once");
-        assert_eq!(t.admit("ag-1", &ticket, "b1"), Err(TicketRefusal::NoTicket));
+        assert_eq!(
+            t.admit("ag-1", &ticket, "b1", &close),
+            Err(TicketRefusal::NoTicket)
+        );
 
         let _rx = begun(&t, &ticket, Duration::from_secs(60));
         assert!(t.lost("ag-1", 8).is_none(), "another connection's end");
-        assert_eq!(t.admit("ag-1", &ticket, "b1"), Ok("st-1".to_owned()));
+        assert_eq!(
+            t.admit("ag-1", &ticket, "b1", &close),
+            Ok("st-1".to_owned())
+        );
         assert_eq!(t.lost("ag-1", 7).map(|(id, _)| id).as_deref(), Some("tr-1"));
-        assert_eq!(t.admit("ag-1", &ticket, "b1"), Err(TicketRefusal::NoTicket));
+        assert_eq!(
+            t.admit("ag-1", &ticket, "b1", &close),
+            Err(TicketRefusal::NoTicket)
+        );
 
         let _rx = begun(&t, &ticket, Duration::ZERO);
         assert_eq!(
-            t.admit("ag-1", &ticket, "b1"),
+            t.admit("ag-1", &ticket, "b1", &close),
             Err(TicketRefusal::NoTicket),
             "past its bound"
         );
         assert!(t.end("ag-1", "tr-1").is_some());
         assert!(t.running("ag-1").is_none());
+    }
+
+    /// **A pull in flight is closed by the next one of its transfer, and by
+    /// its transfer's end**, whichever of the three ends it is (#284, #287).
+    /// One of another agent goes on.
+    ///
+    /// Perturbations: keep the pull before beside the new one; or close none
+    /// as a transfer ends.
+    #[test]
+    fn a_pull_is_closed_by_the_next_one_and_by_its_transfers_end() {
+        let ticket = mint_ticket();
+        for ends in ["end", "take", "lost"] {
+            let t = Transfers::default();
+            let _rx = begun(&t, &ticket, Duration::from_secs(60));
+            let pull = || {
+                let (close, closing) = watch::channel(false);
+                assert!(t.admit("ag-1", &ticket, "b1", &close).is_ok());
+                (close, closing)
+            };
+            let (first, second) = (pull(), pull());
+            assert!(*first.1.borrow(), "the first stands beside the second");
+            assert!(!*second.1.borrow(), "the second was closed at once");
+            assert!(t.end("ag-1", "tr-2").is_none());
+            assert!(!*second.1.borrow(), "another transfer's end closed it");
+            match ends {
+                "end" => assert!(t.end("ag-1", "tr-1").is_some()),
+                "take" => assert!(t.take("ag-1", 7, "tr-1").is_some()),
+                _ => assert!(t.lost("ag-1", 7).is_some()),
+            }
+            assert!(*second.1.borrow(), "{ends} left the pull in flight");
+        }
     }
 }

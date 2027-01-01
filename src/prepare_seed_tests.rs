@@ -20,6 +20,7 @@ use crate::admin_tests::send_as;
 use crate::agents_tests::Connector;
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::{FromClient, Principal, ToClient, VerbOutcome, capability};
+use crate::link::listener::{Act, VerbError};
 use crate::page_words::decoded;
 use crate::state_value::Shape;
 use crate::store::AgentId;
@@ -185,10 +186,11 @@ fn seeds_offer_is_its_first_failing_condition() {
     let all: BTreeSet<String> = ["show", "seed"].map(str::to_owned).into();
     let ceiling = ["show".to_owned(), "seed".to_owned()];
     let none = BTreeSet::new();
-    for (granted, takes, ceiling, state, moving, want) in [
+    for (granted, takes, moves, ceiling, state, moving, want) in [
         (
             &none,
             Some(true),
+            Some(false),
             &ceiling[..],
             Some("unloaded"),
             false,
@@ -197,6 +199,7 @@ fn seeds_offer_is_its_first_failing_condition() {
         (
             &all,
             None,
+            Some(false),
             &ceiling[..],
             Some("unloaded"),
             false,
@@ -204,6 +207,7 @@ fn seeds_offer_is_its_first_failing_condition() {
         ),
         (
             &all,
+            Some(false),
             Some(false),
             &ceiling[..],
             Some("unloaded"),
@@ -213,6 +217,7 @@ fn seeds_offer_is_its_first_failing_condition() {
         (
             &all,
             Some(true),
+            Some(false),
             &ceiling[..1],
             Some("unloaded"),
             false,
@@ -221,6 +226,7 @@ fn seeds_offer_is_its_first_failing_condition() {
         (
             &all,
             Some(true),
+            Some(false),
             &ceiling[..],
             None,
             false,
@@ -229,6 +235,7 @@ fn seeds_offer_is_its_first_failing_condition() {
         (
             &all,
             Some(true),
+            Some(false),
             &ceiling[..],
             Some("idle"),
             false,
@@ -237,6 +244,7 @@ fn seeds_offer_is_its_first_failing_condition() {
         (
             &all,
             Some(true),
+            Some(false),
             &ceiling[..],
             Some("unloaded"),
             true,
@@ -245,15 +253,36 @@ fn seeds_offer_is_its_first_failing_condition() {
         (
             &all,
             Some(true),
+            Some(false),
             &ceiling[..],
             Some("unloaded"),
             false,
             None,
         ),
+        (
+            &all,
+            Some(true),
+            Some(true),
+            &ceiling[..],
+            Some("unloaded"),
+            false,
+            Some(seed_why::LAY_FIRST),
+        ),
+        // One that carries a seed no more is no older one.
+        (
+            &all,
+            Some(false),
+            Some(true),
+            &ceiling[..1],
+            Some("unloaded"),
+            false,
+            Some(seed_why::LAY_FIRST),
+        ),
     ] {
-        assert_eq!(carried(granted, takes, ceiling, state, moving), want);
+        assert_eq!(carried(granted, takes, moves, ceiling, state, moving), want);
     }
     for why in [
+        seed_why::LAY_FIRST,
         seed_why::BEFORE_SIX,
         seed_why::NO_PROMPT,
         seed_why::NO_VALUE,
@@ -612,6 +641,65 @@ async fn a_seed_goes_only_to_a_connection_that_stated_seed() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{said}");
+    nothing_asked(&mut o.admin_con).await;
+}
+
+/// **An agent that takes Install state is sent no seed** (Spec 6.4): from
+/// version 8 it refuses one while no schema is laid. The page says what to do
+/// in its place and names no seed, a post is refused 409 with no record, and
+/// an ask past the page is refused under the hold.
+///
+/// Perturbations: leave the `move` capability out of Seed's offer; out of the
+/// post; or out of `connection_check`.
+#[tokio::test]
+async fn no_seed_goes_to_an_agent_that_takes_install_state() {
+    let lines = ["show", "seed", "lay-schema", "install-state"];
+    let states = [capability::PROMPT, capability::SEED, capability::MOVE];
+    let Some(mut o) = operated_saying(&lines, &states).await else {
+        return;
+    };
+    sqlx::query("UPDATE agent SET load_state = 'unloaded' WHERE agent_id = $1")
+        .bind(&o.karl)
+        .execute(&o.rig.store().pool)
+        .await
+        .unwrap();
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let bea = o.bea.clone();
+    crate::store::system_prompt_tests::save(&s, &bea, &karl, 0, "p").await;
+    let said = page(&o).await;
+    assert!(said.contains(&disabled(seed_why::LAY_FIRST)), "{said}");
+    assert!(!said.contains("The seed: the system prompt's"), "{said}");
+    let frame = sha256_hex(br#"{"prompt":"p","entries":[]}"#);
+    let (status, _, said) = send_as(
+        &o.rig.app,
+        "POST",
+        &format!("/agents/{}/prepare/seed", o.karl),
+        Some(format!("prompt=1&frame={frame}")),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(
+        (status, said.as_str()),
+        (StatusCode::CONFLICT, seed_why::LAY_FIRST)
+    );
+    assert!(seed_rows(&o).await.0.is_empty());
+
+    let asker = crate::verbs_tests::bea_asker(&o).await;
+    let admission = o.rig.listener.admit_ask(&bea).unwrap();
+    let Ok(seed) = crate::link::state_seed::StateSeed::new(1, "p", &[]) else {
+        panic!("the seed is refused when it is made");
+    };
+    let asked = o
+        .rig
+        .listener
+        .ask_under(admission, &asker, &karl, Act::SeedState(seed))
+        .await
+        .1;
+    assert!(
+        matches!(asked, Err(VerbError::OutsideCeiling { .. })),
+        "the ask was placed"
+    );
     nothing_asked(&mut o.admin_con).await;
 }
 

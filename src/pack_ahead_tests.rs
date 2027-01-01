@@ -112,7 +112,7 @@ impl Keeper for Admin {
             }
             let mut listed = json!({"kind": "save_points", "keep": 10, "lines": lines});
             if self.is(|it| it.cut) {
-                listed["cut"] = json!(true);
+                listed["cut"] = json!(1);
             }
             let said = Said::Listed(SavePoints::of(&listed).unwrap());
             self.0.points_said(agent, &said).await.unwrap();
@@ -182,6 +182,7 @@ async fn rig() -> Option<Rig> {
         stopping: watch::channel(false).1,
         silent: Default::default(),
         vain: Default::default(),
+        stuck: Default::default(),
     };
     Some(Rig {
         agent,

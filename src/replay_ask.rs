@@ -5,8 +5,8 @@
 //! since its stream stands in memory until it is answered. What an agent says
 //! of a replay that stands is read from its `show`, whoever asked it.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -32,6 +32,8 @@ pub struct Report {
     /// The agent ran, and the person was told that it is unloaded first.
     pub unloads: bool,
     pub step: watch::Receiver<Step>,
+    /// When the agent's answer came, set before the step tells it.
+    pub came: Arc<OnceLock<Instant>>,
     /// The talk goes on after it with a message of the person's.
     pub on: Option<PlaysOn>,
 }
@@ -315,10 +317,22 @@ impl Seen {
     /// What the agent says now, after what it said before.
     pub(crate) fn after(before: Option<&Seen>, replay: Named, run: Option<String>) -> Seen {
         let replay = match replay {
-            Named::Stands(stands) => Named::Stands(Stands {
-                run: run.as_deref().map(Box::from),
-                ..stands
-            }),
+            Named::Stands(stands) => {
+                // What its lines said stays with the same replay.
+                let heard = match before.map(|before| &before.replay) {
+                    Some(Named::Stands(was))
+                        if was.session == stands.session && was.heard.run == run =>
+                    {
+                        was.heard.clone()
+                    }
+                    _ => Box::new(Heard {
+                        run: run.clone(),
+                        closed: BTreeSet::new(),
+                        unheard: stands.done,
+                    }),
+                };
+                Named::Stands(Stands { heard, ..stands })
+            }
             other => other,
         };
         let ended = match (&replay, before) {
@@ -375,9 +389,21 @@ pub struct Stands {
     pub turns: u64,
     pub done: u64,
     pub outcome: Option<Outcome>,
-    /// The run that the agent named beside it, which is no part of the member.
+    /// What this server heard beside it, which is no part of the member.
     #[serde(skip)]
-    pub run: Option<Box<str>>,
+    pub heard: Box<Heard>,
+}
+
+/// **What this server heard of a replay beside the agent's own word of it.**
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Heard {
+    /// The run that the agent named beside it.
+    pub run: Option<String>,
+    /// The turns that its lines have said closed, by their numbers.
+    pub closed: BTreeSet<u64>,
+    /// The turns that the agent had counted as this server first heard of it,
+    /// whose lines it did not hear.
+    pub unheard: u64,
 }
 
 impl Stands {
@@ -406,20 +432,22 @@ impl Stands {
             return None;
         }
         let run = raw.get("run").and_then(Value::as_str);
-        if self.plays_on() && (run.is_none() || run != self.run.as_deref()) {
+        if self.plays_on() && (run.is_none() || run != self.heard.run.as_deref()) {
             return None;
         }
         let mut told = self.clone();
         match kind? {
-            // **By the turn's own number**, since a line that lands late may be
-            // of a turn that `show` has counted already.
+            // **Counted, and not read off the turn's number**: `turns` and `done`
+            // are counts, and a turn that never reached the model holds a number
+            // that neither counts. The greater of the two counts stands, since a
+            // line that lands late may be of a turn that `show` has counted.
             "turn.closed" => {
                 let turn = raw.get("turn")?.as_str()?.strip_prefix("t-")?;
-                let turn = turn.parse().ok().filter(|turn| *turn <= told.turns)?;
-                if turn <= told.done {
+                if !told.heard.closed.insert(turn.parse().ok()?) {
                     return None;
                 }
-                told.done = turn;
+                let lines = (told.heard.unheard).saturating_add(told.heard.closed.len() as u64);
+                told.done = told.done.max(lines.min(told.turns));
             }
             "replay.closed" => {
                 let outcome = raw.pointer("/payload/outcome")?;
@@ -477,6 +505,7 @@ mod tests {
             session: "replay-0000000000000001".to_owned(),
             unloads: false,
             step: watch::channel(Step::Making).1,
+            came: Arc::default(),
             on: None,
         }
     }
@@ -510,6 +539,47 @@ mod tests {
         assert!(matches!(replays.take(&report(first)), Err(Taken::Loads)));
         load.send_replace((Again::Loaded, Instant::now()));
         assert!(replays.take(&report(first)).is_ok());
+    }
+
+    /// **A replay's lines are counted, as the agent counts the turns fed**: a
+    /// turn that never reached the model holds a number and is not among
+    /// them, and a line of a turn that `show` has counted adds nothing.
+    ///
+    /// Perturbations: take the turn's number for the count, count each closed
+    /// turn as one more, keep no line over the agent's next `show`, or count
+    /// from nothing a replay that was under way when it was first heard of.
+    #[test]
+    fn a_replays_lines_are_counted_and_not_read_off_their_numbers() {
+        let stands = |done: u64| {
+            let stands = json!({"session": "s", "turns": 2, "done": done, "outcome": null,
+                "source": {"session": "s-a1", "run": "r", "through": 3}});
+            Named::Stands(serde_json::from_value(stands).unwrap())
+        };
+        let run = || Some("r-replay".to_owned());
+        let closed = |seen: &Seen, turn: &str| {
+            let line = json!({"session": "s", "run": "r-replay", "turn": turn});
+            seen.told(Some("turn.closed"), &line)
+        };
+        let done = |seen: &Seen| match &seen.replay {
+            Named::Stands(stands) => stands.done,
+            other => panic!("{other:?}"),
+        };
+
+        // The first turn of the run never reached the model.
+        let begun = Seen::after(None, stands(0), run());
+        let second = closed(&begun, "t-2").unwrap();
+        assert_eq!(done(&second), 1);
+        let shown = Seen::after(Some(&second), stands(1), run());
+        assert_eq!(closed(&shown, "t-2"), None);
+        assert_eq!(done(&closed(&shown, "t-3").unwrap()), 2);
+
+        // A line that lands after the agent's word of its turn.
+        let shown = Seen::after(Some(&begun), stands(1), run());
+        assert_eq!(done(&closed(&shown, "t-2").unwrap()), 1);
+
+        // One turn was fed before this server heard of the replay.
+        let shown = Seen::after(None, stands(1), run());
+        assert_eq!(done(&closed(&shown, "t-3").unwrap()), 2);
     }
 
     /// **An agent's answers say whether a replay stands**, by the contract's

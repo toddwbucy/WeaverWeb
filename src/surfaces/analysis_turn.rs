@@ -11,6 +11,7 @@
 //! Every string of a turn is a person's or the model's, so no type that
 //! holds one derives `Debug`, and each goes through [`plain`].
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use serde::Deserialize;
@@ -183,7 +184,9 @@ impl Exchange {
     }
 
     /// The turn as it is drawn.
-    pub fn view(self, ran: Ran) -> TurnView {
+    /// The turn as it is drawn, for a person who `operates` the agent or who may
+    /// only read it.
+    pub fn view(self, ran: Ran, operates: bool) -> TurnView {
         let ran = self.ran(ran);
         let took = self.took();
         // Without the words that were typed, those of the message that the
@@ -217,7 +220,8 @@ impl Exchange {
         let (before, after) = self.steps.split_at(answered_at(&self.steps, output));
         // A row stands before its ask, and the answer may stand between them.
         let rows = rows(&self.steps);
-        let (did, then) = (did(before, output, &rows), did(after, output, &rows));
+        let did = |steps| did(steps, output, &rows, operates);
+        let (did, then) = (did(before), did(after));
         let mut sure = sure(self.unsure, self.no_unsure, output, answer.as_deref());
         let whole = |text: String| {
             vec![Part {
@@ -372,7 +376,7 @@ pub(super) enum Act {
     Line(String),
     Search(Search),
     /// A sentence and the texts under it, each with its name.
-    Texts(String, Vec<(&'static str, String)>),
+    Texts(String, Vec<(Cow<'static, str>, String)>),
     Row(RowChange),
 }
 
@@ -416,7 +420,7 @@ fn message(step: &Value) -> Option<String> {
 /// **What the turn did, in its order.** `output` is the output that is the
 /// answer, which is drawn as the answer and not here.
 /// `rows` are the rows of the whole turn.
-fn did(steps: &[Value], output: Option<&str>, rows: &HashSet<u64>) -> Vec<Act> {
+fn did(steps: &[Value], output: Option<&str>, rows: &HashSet<u64>, operates: bool) -> Vec<Act> {
     let mut acts = Vec::new();
     // The answer's own output comes last of what the model wrote, so where
     // the record does not name it nothing here is called an earlier text.
@@ -452,17 +456,22 @@ fn did(steps: &[Value], output: Option<&str>, rows: &HashSet<u64>) -> Vec<Act> {
                     Some(_) => "The model wrote this too, apart from the answer.",
                     None => "The model wrote this.",
                 };
-                Act::Texts(said.to_owned(), vec![("What it wrote", words)])
+                Act::Texts(said.to_owned(), vec![("What it wrote".into(), words)])
             }),
             "flush" | "elision" => Some(Act::Line(cut_back(step))),
-            "fault" => Some(Act::Line(format!(
-                "A fault of the agent stands here: {}.",
-                name_of(text(step, "case"))
-            ))),
-            "refusal" => Some(Act::Line(format!(
-                "The agent refused something here: {}.",
-                name_of(text(step, "case").or_else(|| text(step, "seam")))
-            ))),
+            "fault" => Some(recorded(
+                format!(
+                    "A fault of the agent stands here: {}.",
+                    name_of(text(step, "case"))
+                ),
+                Recorded::of_fault(step),
+                operates,
+            )),
+            "refusal" => Some(recorded(
+                format!("The agent refused something here: {}.", turned_away(step)),
+                Recorded::of_refusal(step),
+                operates,
+            )),
             kind => {
                 let came = match text(step, "landing") {
                     Some("landed") => Came::Landed,
@@ -475,6 +484,109 @@ fn did(steps: &[Value], output: Option<&str>, rows: &HashSet<u64>) -> Vec<Act> {
         acts.extend(act);
     }
     acts
+}
+
+/// **What the record says of a fault or a refusal**, each member by its name and
+/// as it was recorded, one that this page does not know too (the analysis web
+/// contract's section 2.5).
+struct Recorded {
+    /// What every reader of the agent sees.
+    open: Vec<(Cow<'static, str>, String)>,
+    /// What may hold a path of the operator's machine.
+    held: Vec<(Cow<'static, str>, String)>,
+}
+
+impl Recorded {
+    /// The accounts of two cases can hold no path, by the contract.
+    fn of_fault(step: &Value) -> Recorded {
+        let account = members(step.get("account"), &[]);
+        match text(step, "case") {
+            Some("state_answer_past_bound" | "state_lost") => Recorded {
+                open: account,
+                held: Vec::new(),
+            },
+            _ => Recorded {
+                open: Vec::new(),
+                held: account,
+            },
+        }
+    }
+
+    /// Only the `name` and the `code` are words that hold no path for certain.
+    /// The word of `refusal` that the sentence says stands in it alone.
+    fn of_refusal(step: &Value) -> Recorded {
+        let named = |name: &'static str| Some((name.into(), as_recorded(step.get(name)?)));
+        let refusal = step.get("refusal");
+        let said = match text(step, "case") {
+            Some(_) => None,
+            None => refusal.and_then(why),
+        };
+        let mut held: Vec<_> = named("detail").into_iter().collect();
+        held.extend(members(refusal, said.map(|(name, _)| name).as_slice()));
+        Recorded {
+            open: [named("name"), named("code")]
+                .into_iter()
+                .flatten()
+                .collect(),
+            held,
+        }
+    }
+}
+
+/// The members of an object, or the one value that stands in its place.
+fn members(of: Option<&Value>, but: &[&str]) -> Vec<(Cow<'static, str>, String)> {
+    match of {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Object(members)) => members
+            .iter()
+            .filter(|(name, _)| !but.contains(&name.as_str()))
+            .map(|(name, value)| (plain(name).into(), as_recorded(value)))
+            .collect(),
+        Some(other) => vec![("recorded".into(), as_recorded(other))],
+    }
+}
+
+/// A text as it stands, and any other value as the record spells it.
+fn as_recorded(value: &Value) -> String {
+    match value {
+        Value::String(text) => plain(text),
+        other => plain(&other.to_string()),
+    }
+}
+
+/// The sentence with what is recorded under it. **A person who may only read the
+/// agent is told that there is more**, and not what it is.
+fn recorded(mut said: String, what: Recorded, operates: bool) -> Act {
+    let Recorded { mut open, held } = what;
+    match operates {
+        true => open.extend(held),
+        false if held.is_empty() => {}
+        false => said.push_str(MORE_IS_RECORDED),
+    }
+    Act::Texts(said, open)
+}
+
+const MORE_IS_RECORDED: &str =
+    " More is recorded of it, and a person who operates this agent can read it here.";
+
+/// The member of a `refusal` that says why, and its word.
+fn why(refusal: &Value) -> Option<(&'static str, &str)> {
+    let of = |name: &'static str| Some((name, text(refusal, name)?));
+    of("kind").or_else(|| of("case"))
+}
+
+/// **What was turned away at a seam, and why** where the record says it: its
+/// own `case`, or the seam with the `kind` or the `case` of its `refusal`.
+/// Each word stands as the record has it.
+fn turned_away(step: &Value) -> String {
+    if let Some(case) = text(step, "case") {
+        return plain(case);
+    }
+    let why = step.get("refusal").and_then(why).map(|(_, word)| word);
+    match (text(step, "seam"), why) {
+        (Some(seam), Some(why)) => format!("{}, {}", plain(seam), plain(why)),
+        (seam, why) => name_of(seam.or(why)),
+    }
 }
 
 /// The sequences of the changed rows among `steps`.
@@ -524,9 +636,12 @@ fn name_of(name: Option<&str>) -> String {
     name.map_or("one that the trace does not name".to_owned(), plain)
 }
 
-fn named(step: &Value, called: &'static str, member: &str) -> Vec<(&'static str, String)> {
+fn named(step: &Value, called: &'static str, member: &str) -> Vec<(Cow<'static, str>, String)> {
     let value = step.get(member).filter(|v| !v.is_null());
-    value.map(|v| (called, words(v))).into_iter().collect()
+    value
+        .map(|v| (called.into(), words(v)))
+        .into_iter()
+        .collect()
 }
 
 /// **One search**: its name and what it was asked with, what came back, and
@@ -744,7 +859,7 @@ mod tests {
     /// The turn as it is drawn, of an `exchange` with these members beside
     /// the least that one holds.
     fn view(more: Value) -> TurnView {
-        exchange(more).view(Ran::default())
+        exchange(more).view(Ran::default(), true)
     }
 
     fn exchange(more: Value) -> Exchange {
@@ -764,6 +879,94 @@ mod tests {
             }
         }
         said
+    }
+
+    /// **A refusal says why as well as where**: a decoder's, a lifecycle's
+    /// and a plan's `refusal` name the reason, a case stands by itself, and a
+    /// seam with neither is named alone.
+    ///
+    /// Perturbation: read the `case`, else the seam, and no more.
+    #[test]
+    fn a_refusal_says_why_as_the_record_has_it() {
+        let said = |step: Value| lines(&did(&[step], None, &HashSet::new(), true)).remove(0);
+        let of = |why: &str| format!("The agent refused something here: {why}.");
+        let decode = json!({"kind": "refusal", "seam": "decode", "asked": {"ask": "open"},
+            "refusal": {"kind": "overflow", "resident": 9, "requested": 9, "capacity": 9}});
+        assert_eq!(said(decode), of("decode, overflow"));
+        let lifecycle = json!({"kind": "refusal", "seam": "lifecycle",
+            "asked": {"ask": "unload"}, "refusal": {"kind": "activity_not_at_rest"}});
+        assert_eq!(said(lifecycle), of("lifecycle, activity_not_at_rest"));
+        let plan = json!({"kind": "refusal", "seam": "plan_operation",
+            "refusal": {"case": "a_later_case", "detail": "d"}});
+        assert_eq!(said(plan), of("plan_operation, a_later_case"));
+        let input = json!({"kind": "refusal", "seam": "input", "case": "non_ste100"});
+        assert_eq!(said(input), of("non_ste100"));
+        let placement = json!({"kind": "refusal", "seam": "placement"});
+        assert_eq!(said(placement), of("placement"));
+    }
+
+    /// **What the record says went wrong is shown as it was recorded**, each
+    /// member by its name and one that the page does not know too. What may hold
+    /// a path is an operator's to read, and any other reader is told that there
+    /// is more.
+    ///
+    /// Perturbations: show a reader what is held back; say nothing of it; hold
+    /// back the account of an answer that was too large; leave out a member that
+    /// is no text; show the word of the sentence a second time.
+    #[test]
+    fn what_went_wrong_is_shown_as_recorded_and_paths_to_operators() {
+        let drawn = |step: &Value, operates: bool| {
+            let acts = did(std::slice::from_ref(step), None, &HashSet::new(), operates);
+            let Some(Act::Texts(said, under)) = acts.into_iter().next() else {
+                panic!("no sentence with what is under it");
+            };
+            let under: Vec<String> = under.iter().map(|(n, t)| format!("{n}: {t}")).collect();
+            (said, under.join("; "))
+        };
+        let broke = json!({"kind": "fault", "case": "loop_broke", "account": {
+            "reason": "no file /a/b", "later": {"n": [1, null]}, "code": 3}});
+        let (said, under) = drawn(&broke, true);
+        assert_eq!(said, "A fault of the agent stands here: loop_broke.");
+        assert_eq!(
+            under,
+            r#"code: 3; later: {"n":[1,null]}; reason: no file /a/b"#
+        );
+        let (said, under) = drawn(&broke, false);
+        assert!(
+            said.ends_with(&format!("loop_broke.{MORE_IS_RECORDED}")),
+            "{said}"
+        );
+        assert_eq!(under, "");
+
+        let large = json!({"kind": "fault", "case": "state_answer_past_bound",
+            "account": {"ask": "recall", "bytes": 9, "bound": 8}});
+        assert_eq!(drawn(&large, false), drawn(&large, true));
+        assert_eq!(drawn(&large, false).1, "ask: recall; bound: 8; bytes: 9");
+
+        let consult = json!({"kind": "refusal", "seam": "consult", "name": "b",
+            "refusal": {"kind": "overflow", "capacity": 9}});
+        assert_eq!(drawn(&consult, true).1, "name: b; capacity: 9");
+        let (said, under) = drawn(&consult, false);
+        assert!(
+            said.ends_with(&format!("consult, overflow.{MORE_IS_RECORDED}")),
+            "{said}"
+        );
+        assert_eq!(under, "name: b");
+
+        let placement = json!({"kind": "refusal", "seam": "placement", "code": "no_card",
+            "detail": "no card at /dev/x"});
+        assert_eq!(
+            drawn(&placement, true).1,
+            "code: no_card; detail: no card at /dev/x"
+        );
+        assert_eq!(drawn(&placement, false).1, "code: no_card");
+        // An agent or a program from before says no more, and so does the page.
+        let bare = json!({"kind": "fault", "case": "loop_broke"});
+        let alone = (
+            "A fault of the agent stands here: loop_broke.".to_owned(),
+            String::new(),
+        );
+        assert_eq!(drawn(&bare, false), alone);
     }
 
     /// **The page says no more than the record does**: nobody chose to give
@@ -909,7 +1112,7 @@ mod tests {
             let members = more.as_object().unwrap().clone();
             exchange.as_object_mut().unwrap().extend(members);
             let exchange: Exchange = serde_json::from_value(exchange).unwrap();
-            exchange.view(Ran::default())
+            exchange.view(Ran::default(), true)
         };
         assert_eq!(view(json!({})).asked_by, "A person typed");
         assert_eq!(view(json!({"person": "Ann\u{202e}"})).asked_by, "Ann typed");

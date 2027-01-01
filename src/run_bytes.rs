@@ -19,6 +19,7 @@
 
 use std::fs::File;
 use std::io::{self, Read};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
@@ -169,6 +170,32 @@ pub(crate) fn loose_length(
             std::fs::metadata(dir.join(agent_id)).map(|_| None)
         }
         Err(e) => Err(e),
+    }
+}
+
+/// **Whether the own file of a run can be removed**, asked before the pack
+/// that holds the run is read whole for it: an error where the folder of it
+/// gives this server no right to change it. One that [`remove_loose`] keeps,
+/// of another length than `length`, needs none.
+pub(crate) fn removable(
+    dir: &Path,
+    agent_id: &str,
+    (feed_id, run_n): (&str, u64),
+    length: u64,
+) -> io::Result<()> {
+    let path = run_file(dir, agent_id, feed_id, run_n);
+    match std::fs::metadata(&path) {
+        Ok(file) if file.len() != length => return Ok(()),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    }
+    let folder = path.parent().unwrap_or(dir).as_os_str().as_bytes();
+    let folder = std::ffi::CString::new(folder)?;
+    // SAFETY: `folder` is a string that ends in a zero and outlives the call.
+    match unsafe { libc::access(folder.as_ptr(), libc::W_OK | libc::X_OK) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
     }
 }
 

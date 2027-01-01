@@ -57,8 +57,8 @@ enum Command {
         #[arg(long)]
         author: Option<String>,
     },
-    /// Rotate both credentials; both planes drop until the new configs
-    /// are installed.
+    /// Rotate both credentials of an agent registered by hand; both planes
+    /// drop until the new configs are installed. A paired agent is refused.
     Rotate {
         /// The agent as ag-<sixteen hex> or box/name.
         agent: String,
@@ -503,6 +503,7 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
         stopping: link.windows().stopping(),
         silent: Default::default(),
         vain: Default::default(),
+        stuck: Default::default(),
     };
     tokio::spawn(packs.run());
 
@@ -556,10 +557,10 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
     );
     let instrument = weaver_web::surfaces::routes(policy.clone())
         .merge(weaver_web::surfaces::script_policy(
-            weaver_web::surfaces::enroll::routes(passkeys.clone()),
+            weaver_web::surfaces::enroll::routes(policy.clone(), passkeys.clone()),
         ))
         .merge(weaver_web::surfaces::script_policy(
-            weaver_web::surfaces::sign_in::routes(passkeys.clone(), &cfg.sign_in),
+            weaver_web::surfaces::sign_in::routes(policy.clone(), passkeys.clone(), &cfg.sign_in),
         ))
         // **An admin's writes to persons** (Spec 2.13), each re-checking
         // its admin's grant in its own transaction.

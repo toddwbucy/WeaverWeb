@@ -764,8 +764,8 @@ async fn a_transfers_end_is_landed_first_and_done_only_where_every_path_is_right
 /// its permit is held, and the admin credential's revoke frees it within a
 /// second, far short of the writer's silence bound.
 ///
-/// Perturbation: register no ticketed pull for the close, and the permit is
-/// held past that second.
+/// Perturbation: close neither its connection, whose end is its transfer's,
+/// nor the pull, and the permit is held past that second.
 #[tokio::test]
 async fn a_revoke_ends_a_ticketed_pull_in_flight() {
     use crate::link::listener::TRANSFERS_IN_FLIGHT;
@@ -805,12 +805,12 @@ async fn a_revoke_ends_a_ticketed_pull_in_flight() {
 
 /// **A revoke whose notification was lost ends a ticketed pull at the
 /// sweep** (Spec 8.3): with a 32 MiB part's ticketed pull served to a box
-/// that reads nothing and its admin connection ended, the admin credential
-/// revoked at the store with no notification, the permit stays held until
-/// the sweep, which frees it within a second.
+/// that reads nothing, the admin credential revoked at the store with no
+/// notification, the permit stays held until the sweep, which frees it within
+/// a second.
 ///
-/// Perturbation: sweep no ticketed pull, and the permit is held past that
-/// second.
+/// Perturbation: sweep neither the connection, whose end is its transfer's,
+/// nor its pull, and the permit is held past that second.
 #[tokio::test]
 async fn a_lost_revoke_ends_a_ticketed_pull_at_the_sweep() {
     use crate::link::listener::TRANSFERS_IN_FLIGHT;
@@ -830,16 +830,6 @@ async fn a_lost_revoke_ends_a_ticketed_pull_at_the_sweep() {
     };
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(rig.listener().transfers_free(), TRANSFERS_IN_FLIGHT - 1);
-    // **The admin connection ends first**, so the sweep's close of its
-    // fingerprint is not what ends the pull: a ticketed pull outlives the
-    // connection its transfer ended with.
-    drop(con);
-    tokio::time::sleep(Duration::from_millis(1000)).await;
-    assert_eq!(
-        rig.listener().transfers_free(),
-        TRANSFERS_IN_FLIGHT - 1,
-        "the ticketed pull streams on past its admin connection's end"
-    );
     sqlx::query(
         "UPDATE agent SET admin_state = 'revoked', admin_state_at = now() WHERE agent_id = $1",
     )
@@ -863,4 +853,135 @@ async fn a_lost_revoke_ends_a_ticketed_pull_at_the_sweep() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     drop(serving);
+}
+
+/// **A transfer's end cuts its pull in flight** (#287): nobody waits for the
+/// rest of its bytes, so the place it held is free within two seconds, far
+/// short of the writer's silence bound.
+///
+/// Perturbation: close no pull as its transfer ends.
+#[tokio::test]
+async fn a_transfers_end_cuts_its_ticketed_pull() {
+    use crate::link::listener::TRANSFERS_IN_FLIGHT;
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let s = rig.store();
+    let size = 32u64 << 20;
+    let (_, blob) = replace_part(&rig, &setup, 0, size, zeros(size)).await;
+    let (agent, fingerprint, config) = the_box(s, on_box.path()).await;
+    let mut con = admin_con(&config, &[capability::TRANSFER], None).await;
+    rig.listener().shorten_transfer_bound(3000);
+    let (_transfer, end) = asked(&rig, &agent, &fingerprint, &setup).await;
+    let (_, ticket, _) = next_transfer(&mut con).await;
+    // The transfer keeps its short bound; a connection from here on has a
+    // long one, so the writer's silence does not free the permit.
+    rig.listener().set_transfer_bound(Duration::from_secs(300));
+    let Pulled::Serving(serving) = ticketed(on_box.path(), &ticket, &blob).await else {
+        panic!("the ticketed pull was not served");
+    };
+    assert_eq!(rig.listener().transfers_free(), TRANSFERS_IN_FLIGHT - 1);
+    let ended = tokio::time::timeout(Duration::from_secs(10), end).await;
+    assert!(matches!(ended, Ok(Ok(TransferEnd::Lost(_)))), "{ended:?}");
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while rig.listener().transfers_free() < TRANSFERS_IN_FLIGHT && std::time::Instant::now() < until
+    {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        rig.listener().transfers_free(),
+        TRANSFERS_IN_FLIGHT,
+        "the ticketed pull still holds its permit after its transfer ended"
+    );
+    drop(serving);
+    drop(con);
+}
+
+/// **One appliance holds one place** (#284): while a pull of a transfer is
+/// served to a box that reads nothing, the next pull of that transfer takes
+/// its place and not a further one.
+///
+/// Perturbation: keep the pull before beside the new one.
+#[tokio::test]
+async fn one_appliance_holds_one_place_of_the_transfers() {
+    use crate::link::listener::TRANSFERS_IN_FLIGHT;
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let s = rig.store();
+    let size = 32u64 << 20;
+    let (_, blob) = replace_part(&rig, &setup, 0, size, zeros(size)).await;
+    let (agent, fingerprint, config) = the_box(s, on_box.path()).await;
+    let mut con = admin_con(&config, &[capability::TRANSFER], None).await;
+    let (_transfer, _end) = asked(&rig, &agent, &fingerprint, &setup).await;
+    let (_, ticket, _) = next_transfer(&mut con).await;
+    let mut pulls = Vec::new();
+    for n in 0..TRANSFERS_IN_FLIGHT {
+        let Pulled::Serving(serving) = ticketed(on_box.path(), &ticket, &blob).await else {
+            panic!("pull {n} was not served");
+        };
+        pulls.push(serving);
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while rig.listener().transfers_free() != TRANSFERS_IN_FLIGHT - 1 {
+            assert!(
+                std::time::Instant::now() < until,
+                "after pull {n} one appliance holds {} places",
+                TRANSFERS_IN_FLIGHT - rig.listener().transfers_free()
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    drop(pulls);
+    drop(con);
+}
+
+/// A transfer's end whose landing stalls still answers its waiter within a
+/// bound, and the stalled landing never lands (#296).
+///
+/// Perturbation: await the landing with no bound, and the waiter hears nothing
+/// while the row is held.
+#[tokio::test]
+async fn a_stalled_landing_still_answers_the_waiter() {
+    let (_fake, base) = crate::setup_models_tests::fake().await;
+    let Some((rig, _ada, setup, on_box, _cache)) = ready(&base).await else {
+        return;
+    };
+    let s = rig.store();
+    let (agent, fingerprint, config) = the_box(s, on_box.path()).await;
+    let mut con = admin_con(&config, &[capability::TRANSFER], None).await;
+    rig.listener().shorten_transfer_bound(3000);
+    let (transfer, end) = asked(&rig, &agent, &fingerprint, &setup).await;
+    let (_, _, described) = next_transfer(&mut con).await;
+    let mut held = s.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM setup_transfer WHERE transfer_id = $1 FOR UPDATE")
+        .bind(&transfer)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    con.send(FromClient::TransferDone {
+        transfer: transfer.clone(),
+        outcome: "done".to_owned(),
+        reason: None,
+        files: reported(&described, "found"),
+    });
+    let heard = tokio::time::timeout(Duration::from_secs(40), end).await;
+    let row = s.transfer_of(&setup).await.unwrap().unwrap();
+    held.rollback().await.unwrap();
+    assert!(
+        matches!(heard, Ok(Ok(_))),
+        "the waiter heard nothing in 40 s, the row {}: {heard:?}",
+        row.state
+    );
+    // The row is free again, and the landing that was let go did not land.
+    for _ in 0..250 {
+        if s.transfer_of(&setup).await.unwrap().unwrap().state != "running" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let row = s.transfer_of(&setup).await.unwrap().unwrap();
+    assert_eq!(row.state, "ended");
+    drop(con);
 }

@@ -118,6 +118,9 @@ pub const SETUP_ANSWER_MARGIN_SECS: u64 = 10;
 /// 8.3): a pull past them is refused `busy`, and the box retries.
 pub const TRANSFERS_IN_FLIGHT: usize = 4;
 
+/// How many of the setting asks a person's change starts stand at once.
+const SETTING_ASKS: usize = 16;
+
 /// **The sweep's backoff on a row it could not read** (#258's review): the
 /// first read again after this, each next one after twice the last, to
 /// `SWEEP_RETRY_CAP`. A test's run reads again sooner.
@@ -870,9 +873,29 @@ struct Unsent {
     first: Option<String>,
     store: Store,
     silence: Duration,
+    writes: Writes,
     pending: Option<Pending>,
     asks: Option<Asks>,
     armed: bool,
+}
+
+/// **The records written by tasks of their own**: an ask's first, and the
+/// outcome of one whose frame never left. Kept, so the listener's stop waits
+/// for them (`Inner::writes_end`).
+type Writes = Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>;
+
+/// `write` as one of `writes`, those that have ended dropped. **It starts before
+/// the lock is taken**: a runtime that closes drops it where it starts, and a
+/// first record's task then drops an [`Unsent`], which comes here again.
+fn spawn_write(
+    writes: &Writes,
+    runtime: &tokio::runtime::Handle,
+    write: impl Future<Output = ()> + Send + 'static,
+) {
+    let write = runtime.spawn(write);
+    let mut writes = writes.lock().unwrap();
+    writes.retain(|write| !write.is_finished());
+    writes.push(write);
 }
 
 impl Unsent {
@@ -902,7 +925,7 @@ impl Drop for Unsent {
             tracing::error!("{agent}: no runtime to answer {first} failed, its frame never sent");
             return;
         };
-        runtime.spawn(async move {
+        spawn_write(&self.writes, &runtime, async move {
             // **Read before the write is polled** (Spec 7.2), so a `failed`
             // outcome still waiting when the bound passes is never sent.
             let until = tokio::time::Instant::now() + silence;
@@ -2614,8 +2637,11 @@ struct Inner {
     /// Every connection task, handshaking or admitted, so `halt` and
     /// `stop` abort and drain them all before the lock's session ends: a
     /// replacement listener must not take the lock while an old task can
-    /// still admit the same credential.
+    /// still admit the same credential. With them, every task
+    /// [`Inner::spawn_tied`] started.
     connections: Mutex<tokio::task::JoinSet<()>>,
+    /// The records that asks write in tasks of their own.
+    writes: Writes,
     /// Set under the set's lock when the listener quiesces, so an accept
     /// that completed a moment before refuses to spawn into a set that
     /// has been drained and would go untracked.
@@ -2767,6 +2793,9 @@ struct Inner {
     /// The server's wait for a `trace_full`'s answer: [`TRACE_FULL_WAIT`],
     /// shorter in a test, in milliseconds.
     trace_full_wait_ms: AtomicU64,
+    /// **The person's setting asks standing**, [`SETTING_ASKS`] permits, one
+    /// held by each until its task ends (#498).
+    setting_asks: Arc<tokio::sync::Semaphore>,
     /// The transfers in flight, `TRANSFERS_IN_FLIGHT` permits.
     transfers: Arc<tokio::sync::Semaphore>,
     /// **The cache opens in flight**, `TRANSFERS_IN_FLIGHT` permits, each
@@ -2892,9 +2921,19 @@ fn transfer_bound(inner: &Inner) -> Duration {
     Duration::from_secs(crate::link::frames::TRANSFER_BOUND_SECS)
 }
 
-/// **admin-con's end landed**, and what the waiting Confirm hears: the
-/// state the store landed, or the end lost where the store could not land
-/// it, the row then ended where it can be.
+/// **The longest the landing of a transfer's end is waited on** before its
+/// COMMIT is sent.
+const LANDING_BOUND: Duration = Duration::from_secs(30);
+
+/// **admin-con's end landed**, and the waiting Confirm told: the state the
+/// store landed, or the end lost where the store could not land it, the row
+/// then ended where it can be.
+///
+/// **The landing is bounded until its COMMIT is sent** (Spec 8.3, #296),
+/// since the transfer's registration is gone and its bound no longer reaches
+/// it. Past `bound` the landing is dropped, so it never commits: the waiter
+/// hears the end lost, and the row is ended after. Once a COMMIT is sent the
+/// landing runs on, so the waiter and the row never disagree.
 async fn land_transfer_end(
     store: &Store,
     transfer: &str,
@@ -2902,23 +2941,41 @@ async fn land_transfer_end(
     reason: Option<String>,
     files: Vec<crate::link::frames::TransferFile>,
     plan: &crate::store::transfer::Plan,
-) -> crate::link::transfers::TransferEnd {
+    (bound, waiter): (
+        Duration,
+        oneshot::Sender<crate::link::transfers::TransferEnd>,
+    ),
+) {
     use crate::link::transfers::TransferEnd;
-    match store
-        .land_transfer(transfer, outcome, reason, &files, plan)
-        .await
-    {
-        Ok(Some(landed)) => TransferEnd::Done {
-            outcome: landed.state,
-            reason: landed.reason,
-            files,
-        },
-        Ok(None) => TransferEnd::Lost("the transfer had already ended".to_owned()),
-        Err(e) => {
-            tracing::error!("transfer {transfer}: its end could not be landed: {e:#}");
-            let why = "the transfer's end could not be recorded";
+    let why = "the transfer's end could not be recorded";
+    let landing = async move {
+        match store
+            .land_transfer(transfer, outcome, reason, &files, plan)
+            .await
+        {
+            Ok(Some(landed)) => TransferEnd::Done {
+                outcome: landed.state,
+                reason: landed.reason,
+                files,
+            },
+            Ok(None) => TransferEnd::Lost("the transfer had already ended".to_owned()),
+            Err(e) => {
+                tracing::error!("transfer {transfer}: its end could not be landed: {e:#}");
+                end_transfer_row(store, transfer, why).await;
+                TransferEnd::Lost(why.to_owned())
+            }
+        }
+    };
+    let until = tokio::time::Instant::now() + bound;
+    match deadline::until_commit(landing, until).await {
+        Ok(end) => {
+            let _ = waiter.send(end);
+        }
+        Err(Passed) => {
+            tracing::error!("transfer {transfer}: its end was not landed within its bound");
+            // Told first: the row's own write may stall where the landing did.
+            let _ = waiter.send(TransferEnd::Lost(why.to_owned()));
             end_transfer_row(store, transfer, why).await;
-            TransferEnd::Lost(why.to_owned())
         }
     }
 }
@@ -3196,6 +3253,7 @@ impl Listener {
                 tasks: Mutex::new(Vec::new()),
                 alert_tasks: Mutex::new(Some(alert_tasks)),
                 connections: Mutex::new(tokio::task::JoinSet::new()),
+                writes: Writes::default(),
                 closed: std::sync::atomic::AtomicBool::new(false),
                 monitor: Mutex::new(None),
                 halting: watch::channel(false).0,
@@ -3271,6 +3329,7 @@ impl Listener {
                 #[cfg(test)]
                 trace_full_stall: Mutex::new(None),
                 trace_full_wait_ms: AtomicU64::new(TRACE_FULL_WAIT.as_millis() as u64),
+                setting_asks: Arc::new(tokio::sync::Semaphore::new(SETTING_ASKS)),
                 transfers: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
                 opens: Arc::new(tokio::sync::Semaphore::new(TRANSFERS_IN_FLIGHT)),
                 asked_transfers: crate::link::transfers::Transfers::default(),
@@ -3501,6 +3560,24 @@ impl Listener {
         }
     }
 
+    /// **[`Listener::ask_trace_full`] in a task the caller cannot cut**,
+    /// tied to the listener's stop (#498): its answer comes on the receiver,
+    /// which closes unanswered where the stop ends or refuses the task. `None`
+    /// where [`SETTING_ASKS`] of them already stand.
+    pub(crate) fn ask_trace_full_apart(
+        &self,
+        agent: &AgentId,
+    ) -> Option<oneshot::Receiver<Result<TraceFullLanded, VerbError>>> {
+        let permit = self.inner.setting_asks.clone().try_acquire_owned().ok()?;
+        let (tell, told) = oneshot::channel();
+        let (me, agent) = (self.clone(), agent.clone());
+        self.inner.spawn_tied(async move {
+            let _permit = permit;
+            let _ = tell.send(me.ask_trace_full(&agent).await);
+        });
+        Some(told)
+    }
+
     /// The monitor's own end, which is a halt's, seen without waiting on
     /// [`Listener::halted`].
     #[cfg(test)]
@@ -3552,6 +3629,9 @@ impl Listener {
             worker.abort();
         }
         self.inner.connections.lock().unwrap().abort_all();
+        for write in std::mem::take(&mut *self.inner.writes.lock().unwrap()) {
+            write.abort();
+        }
         if let Some(monitor) = self.inner.monitor.lock().unwrap().take() {
             monitor.abort();
         }
@@ -4021,8 +4101,14 @@ impl Listener {
         let weak = Arc::downgrade(&self.inner);
         let bound = transfer_bound(&self.inner);
         let (agent, transfer) = (agent.as_str().to_owned(), transfer.to_owned());
-        tokio::spawn(async move {
-            tokio::time::sleep(bound).await;
+        let mut halting = self.inner.halting.subscribe();
+        self.inner.spawn_tied(async move {
+            // The stop ends the wait: the connections' teardowns end their
+            // transfers, and the next start ends any left running.
+            tokio::select! {
+                () = tokio::time::sleep(bound) => {}
+                () = async { let _ = halting.wait_for(|halting| *halting).await; } => return,
+            }
             let Some(inner) = weak.upgrade() else {
                 return;
             };
@@ -5045,6 +5131,7 @@ impl Inner {
             first: Some(first.clone()),
             store: self.store.clone(),
             silence: self.silence,
+            writes: self.writes.clone(),
             pending: None,
             asks: None,
             armed: true,
@@ -5053,33 +5140,37 @@ impl Inner {
         #[cfg(test)]
         let stall = self.stall_next_first.swap(false, Ordering::Relaxed);
         let (hand_over, handed) = oneshot::channel();
-        tokio::spawn(async move {
-            let insert = async {
+        spawn_write(
+            &self.writes,
+            &tokio::runtime::Handle::current(),
+            async move {
+                let insert = async {
+                    #[cfg(test)]
+                    if stall {
+                        std::future::pending::<()>().await;
+                    }
+                    store.audit_first_as(&first, &record).await
+                };
+                // **Read before the insert is polled** (Spec 7.2): a first still
+                // waiting when the bound passes is never committed, so the guard
+                // this task drops finds no first to answer.
+                let until = tokio::time::Instant::now() + silence;
                 #[cfg(test)]
-                if stall {
-                    std::future::pending::<()>().await;
+                hold::bound(Point::FirstRecord, until);
+                match deadline::before(insert, until).await {
+                    // A receiver gone hands the guard back here, and it drops.
+                    Ok(Ok(())) => {
+                        let _ = hand_over.send(unsent);
+                    }
+                    Ok(Err(e)) => {
+                        tracing::error!("{owner}: the first record {first} was not written: {e:#}");
+                    }
+                    Err(Passed) => tracing::error!(
+                        "{owner}: the first record {first} was not written within {silence:?}"
+                    ),
                 }
-                store.audit_first_as(&first, &record).await
-            };
-            // **Read before the insert is polled** (Spec 7.2): a first still
-            // waiting when the bound passes is never committed, so the guard
-            // this task drops finds no first to answer.
-            let until = tokio::time::Instant::now() + silence;
-            #[cfg(test)]
-            hold::bound(Point::FirstRecord, until);
-            match deadline::before(insert, until).await {
-                // A receiver gone hands the guard back here, and it drops.
-                Ok(Ok(())) => {
-                    let _ = hand_over.send(unsent);
-                }
-                Ok(Err(e)) => {
-                    tracing::error!("{owner}: the first record {first} was not written: {e:#}");
-                }
-                Err(Passed) => tracing::error!(
-                    "{owner}: the first record {first} was not written within {silence:?}"
-                ),
-            }
-        });
+            },
+        );
         match tokio::time::timeout(self.silence, handed).await {
             Ok(Ok(unsent)) => Ok(unsent),
             Ok(Err(_)) => anyhow::bail!("not written"),
@@ -5758,6 +5849,7 @@ impl Inner {
                 let owed = async {
                     #[cfg(test)]
                     self.pause_at(AskPoint::AtGrants).await;
+                    Store::hold_checks_on(&mut hold, agent.as_str()).await?;
                     Store::load_held_on(&mut hold, agent.as_str()).await
                 };
                 match tokio::time::timeout_at(deadline, owed).await {
@@ -6348,6 +6440,17 @@ impl Inner {
                 "admin-con did not state the seed capability".into(),
             ));
         }
+        // **And never of one that stated `move`** (Spec 6.4): it takes
+        // Install state in the seed's place.
+        if needs == Some(Needs::Seed) && conn.moves {
+            return Err((
+                VerbError::OutsideCeiling {
+                    verb: verb.to_owned(),
+                    ceiling: ceiling.into_iter().collect(),
+                },
+                "admin-con takes Install state in the seed's place".into(),
+            ));
+        }
         // **The move's two only of a connection that stated `move`** (Spec
         // 7.9, 8), on the same ground: a service below version 8 has no
         // such lines.
@@ -6575,11 +6678,7 @@ impl Inner {
     async fn reconcile_teardowns(&self) {
         let pending: Vec<(AgentId, Plane, i64)> = self.failed_teardowns.lock().unwrap().clone();
         for (agent, plane, incarnation) in pending {
-            match self
-                .store
-                .teardown(&agent, plane, incarnation, |_| {})
-                .await
-            {
+            match self.store.teardown_again(&agent, plane, incarnation).await {
                 Ok(landed) => {
                     tracing::info!(
                         "{agent} ({plane}) incarnation {incarnation}: the deferred teardown {}",
@@ -6952,6 +7051,19 @@ impl Inner {
         }
     }
 
+    /// **A task of the listener's own, tied to its stop** (#498): kept with
+    /// the connections, so [`Inner::quiesce`] waits for it within its grace and
+    /// aborts it after, and `stop_now` aborts it. None starts once the stop has
+    /// taken the set: `task` is then dropped unrun.
+    fn spawn_tied(&self, task: impl Future<Output = ()> + Send + 'static) {
+        let mut set = self.connections.lock().unwrap();
+        if self.closed.load(Ordering::Acquire) {
+            return;
+        }
+        while set.try_join_next().is_some() {}
+        set.spawn(task);
+    }
+
     /// Stop everything: no more accepts, every live connection closed,
     /// and `halted` set with why, whoever waits for it yet: a plain `send`
     /// keeps nothing where nobody does, and the server's process waits only
@@ -7014,12 +7126,34 @@ impl Inner {
             set.abort_all();
             while set.join_next().await.is_some() {}
         }
+        self.writes_end().await;
         // **Then the alerts, in the order the work flows** (Spec 2.14): the
         // teardowns above have raised; the worker writes what was queued
         // and ends, then the drainer; the lock is released after this.
         let alert_tasks = self.alert_tasks.lock().unwrap().take();
         if let Some(alert_tasks) = alert_tasks {
             alert_tasks.stop(&self.alerts).await;
+        }
+    }
+
+    /// **The records that asks write in tasks of their own, ended**: waited
+    /// for within a grace, as the connections are, and aborted past it. A
+    /// first record's task whose ask is gone hands its outcome's write on, so
+    /// the list is taken until it is empty.
+    async fn writes_end(&self) {
+        let until = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let writes = std::mem::take(&mut *self.writes.lock().unwrap());
+            if writes.is_empty() {
+                return;
+            }
+            for mut write in writes {
+                if tokio::time::timeout_at(until, &mut write).await.is_err() {
+                    tracing::warn!("a record still being written after the grace is aborted");
+                    write.abort();
+                    let _ = write.await;
+                }
+            }
         }
     }
 
@@ -8397,28 +8531,49 @@ fn box_line_raised(line: &serde_json::Value) -> Option<(String, Raised)> {
 /// **The legs of a save point an unload can miss with the run left standing
 /// at rest, its gate lowered** (`weaver-admin-operator-contract` section 5,
 /// S9, at `toddwbucy/WeaverAgent` `55fbc66`), by allow-list: a miss naming
-/// any of these is the decision prompt's; `published` ends the run, and a
-/// leg on no list is a plain failure.
+/// any of these, or the agent's files ([`files_missed`]), is the decision
+/// prompt's; `published` ends the run, and a leg on no list is a plain
+/// failure.
 const LEGS_AT_REST: [&str; 3] = ["answer", "finished", "member_dead"];
 
 /// **The leg an `unload` stopped at its save point missed**, the run left
 /// standing at rest (S9): admin's refusal `save_point_not_taken` to an
-/// `unload`, naming a leg of [`LEGS_AT_REST`]. The door's prompt and the
-/// verb page read it alike.
-pub fn stopped_at_save_point<'a>(verb: &str, outcome: &'a VerbOutcome) -> Option<&'a str> {
+/// `unload`, naming a leg of [`LEGS_AT_REST`] or the agent's files. The
+/// door's prompt and the verb page read it alike.
+pub fn stopped_at_save_point(verb: &str, outcome: &VerbOutcome) -> Option<String> {
     if outcome.exit_code != Some(1) {
         return None;
     }
     missed_at_rest(verb, outcome.answer.as_ref()?)
 }
 
-/// The leg of an `unload`'s refusal object that left the run at rest.
-fn missed_at_rest<'a>(verb: &str, object: &'a serde_json::Value) -> Option<&'a str> {
-    let leg = object.get("missed").and_then(|m| m.as_str())?;
-    (verb == "unload"
-        && object.get("kind").and_then(|k| k.as_str()) == Some("save_point_not_taken")
-        && LEGS_AT_REST.contains(&leg))
-    .then_some(leg)
+/// The leg of an `unload`'s refusal object that left the run at rest, as the
+/// pages say it: the word itself, or what kept the agent's files from being
+/// saved.
+fn missed_at_rest(verb: &str, object: &serde_json::Value) -> Option<String> {
+    if verb != "unload"
+        || object.get("kind").and_then(|k| k.as_str()) != Some("save_point_not_taken")
+    {
+        return None;
+    }
+    let leg = object.get("missed").and_then(|m| m.as_str());
+    leg.filter(|leg| LEGS_AT_REST.contains(leg))
+        .map(str::to_owned)
+        .or_else(|| files_missed(object))
+}
+
+/// **Why a save point was not taken for the agent's files** (#683): admin
+/// names the leg `files` with a word, `{"files":{"word":...}}`. A word not
+/// known here is shown as it stands.
+fn files_missed(object: &serde_json::Value) -> Option<String> {
+    let word = object.pointer("/missed/files/word")?.as_str()?;
+    Some(match word {
+        "store_full" => "the agent's files, since their store is full".to_owned(),
+        "store_failed" => "the agent's files, since their store did not take them".to_owned(),
+        "time_out" => "the agent's files, since saving them took too long".to_owned(),
+        "shell_con_lost" => "the agent's files, since the program that held them ended".to_owned(),
+        other => format!("the agent's files: {}", cut(other, 64)),
+    })
 }
 
 /// **What admin's refusal of `verb` raises**, by allow-list (Spec 2.14):
@@ -8460,6 +8615,14 @@ fn refusal_raised(verb: &str, object: &serde_json::Value, stderr: &str) -> Raise
             AlertKind::DataAtRisk,
             format!(
                 "{verb} refused: a save point's boundary could not be verified; it is cleared on the box"
+            ),
+            Vec::new(),
+        ),
+        (None, "save_point_not_taken", None) if files_missed(object).is_some() => (
+            AlertKind::Failed,
+            format!(
+                "{verb} refused: no save point was taken (missed: {})",
+                files_missed(object).unwrap_or_default()
             ),
             Vec::new(),
         ),
@@ -8858,12 +9021,12 @@ async fn serve_setup(
         offset,
     } = &asked.ask
     {
+        let (close, closing) = watch::channel(false);
         match inner
             .asked_transfers
-            .admit(agent.agent_id.as_str(), ticket, blob)
+            .admit(agent.agent_id.as_str(), ticket, blob, &close)
         {
             Ok(_setup) => {
-                let (close, closing) = watch::channel(false);
                 let id = inner.next_ticketed.fetch_add(1, Ordering::Relaxed);
                 inner.ticketed.lock().unwrap().insert(
                     id,
@@ -9338,12 +9501,12 @@ async fn serve_pull(
     let ended = if *halting.borrow_and_update() {
         Some("the listener's halt")
     } else if *closing.borrow_and_update() {
-        Some("its credential's close")
+        Some("the close of its credential or its transfer")
     } else {
         tokio::select! {
             _ = &mut writer.0 => None,
             _ = halting.changed() => Some("the listener's halt"),
-            _ = closing.changed() => Some("its credential's close"),
+            _ = closing.changed() => Some("the close of its credential or its transfer"),
         }
     };
     if let Some(by) = ended {
@@ -10068,7 +10231,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         && let Some(declared) = &ceiling
     {
         if declared.is_empty() && (loops || gates || prompts || checks || seeds || moves) {
-            tokio::spawn(read_grants_again_later(
+            inner.spawn_tied(read_grants_again_later(
                 inner.clone(),
                 agent.agent_id.clone(),
                 incarnation,
@@ -10367,12 +10530,18 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         // a task of its own so the connection reads on.
                         Some((waiter, plan)) => {
                             let store = inner.store.clone();
-                            tokio::spawn(async move {
-                                let end = land_transfer_end(
-                                    &store, &transfer, &outcome, reason, files, &plan,
+                            let bound = self::transfer_bound(&inner).min(LANDING_BOUND);
+                            inner.spawn_tied(async move {
+                                land_transfer_end(
+                                    &store,
+                                    &transfer,
+                                    &outcome,
+                                    reason,
+                                    files,
+                                    &plan,
+                                    (bound, waiter),
                                 )
                                 .await;
-                                let _ = waiter.send(end);
                             });
                         }
                         None => tracing::warn!(
@@ -10528,9 +10697,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     // `trace_full`** (Spec 7.11), in a task of its own so the
                     // read loop, which lands the answer, never waits on it.
                     if let FromClient::FeedInstance { .. } = &frame {
-                        let (inner, id) = (inner.clone(), agent.agent_id.clone());
-                        tokio::spawn(async move {
-                            if let Err(e) = inner.ask_trace_full(&id).await {
+                        let (asking, id) = (inner.clone(), agent.agent_id.clone());
+                        inner.spawn_tied(async move {
+                            if let Err(e) = asking.ask_trace_full(&id).await {
                                 tracing::warn!(
                                     "{id}: trace_full at the feed's opening was not asked: {e:?}"
                                 );
@@ -13020,5 +13189,36 @@ mod transfer_tests {
                 ended: Ended::Complete
             }
         );
+    }
+}
+
+#[cfg(test)]
+mod writes_tests {
+    use super::*;
+
+    /// **A write that a closed runtime refuses may hand on another as it is
+    /// dropped**, as a first record's task does.
+    ///
+    /// Perturbation: start the write with the list's lock held, and it waits for
+    /// itself.
+    #[test]
+    fn a_write_dropped_at_a_closed_runtime_waits_for_no_lock() {
+        struct HandsOn(Writes, tokio::runtime::Handle);
+        impl Drop for HandsOn {
+            fn drop(&mut self) {
+                spawn_write(&self.0, &self.1, async {});
+            }
+        }
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let handle = runtime.handle().clone();
+        runtime.shutdown_background();
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let writes = Writes::default();
+            let hands_on = HandsOn(writes.clone(), handle.clone());
+            spawn_write(&writes, &handle, async move { drop(hands_on) });
+            done.send(()).unwrap();
+        });
+        assert!(ended.recv_timeout(Duration::from_secs(10)).is_ok());
     }
 }

@@ -139,6 +139,9 @@ pub enum Out {
     Ended,
 }
 
+/// What a person is told where an instance comes back (#702).
+pub const CAME_BACK: &str = "the agent's service came back with an instance from before, as it does where its machine was set back to an earlier state: its trace is not caught, and the service holds the lines. Restart the agent's service: it then begins a new instance, which is caught";
+
 /// **The catch's standing for one agent**, as the agent's page says it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Standing {
@@ -148,6 +151,9 @@ pub struct Standing {
     pub full: bool,
     /// The trace store refuses the agent's writes.
     pub failing: bool,
+    /// The agent's service came back with an instance from before, whose
+    /// lines are not caught.
+    pub came_back: bool,
 }
 
 /// The catch, shared by the listener and the writers.
@@ -193,6 +199,8 @@ struct State {
     held_bytes: u64,
     hole: Option<Hole>,
     failing: bool,
+    /// The earlier instance the service names now ([`Standing::came_back`]).
+    came_back: Option<String>,
     /// **A `feed_stored` whose send failed**, sent again at the writer's
     /// next pass: a held agent writes nothing new, so no later commit
     /// would send it.
@@ -231,6 +239,13 @@ struct Feed {
     /// happened under, and the service writes a count still pending as its
     /// gap after an `on_full` naming `hold` (contract section 8.5.4).
     mark_stood: bool,
+    /// **Whether the setting in force is known**, and whether it was at the
+    /// last kept worker line. After a start neither is: the catalog keeps the
+    /// setting of a run's start, and an `on_full` line after it may have
+    /// changed it. Nor is either past lines that are not held
+    /// ([`Feed::setting_lost`]). A `run` line that names one, or an `on_full` line, says it.
+    setting_known: bool,
+    span_known: bool,
     run: Option<RunRow>,
     /// The highest held when the trace connection opened: an event at or
     /// below it is replayed.
@@ -533,10 +548,30 @@ pub(crate) fn is_shown_live(event: &TraceEvent) -> bool {
         || matches!(event.kind.as_deref(), Some("load" | "unload"))
 }
 
+impl Feed {
+    /// Lines that are not held may have changed the setting, and may have ended
+    /// the span that a later gap is said by.
+    fn setting_lost(&mut self) {
+        self.on_full = None;
+        self.mark_stood = false;
+        self.setting_known = false;
+        self.span_known = false;
+    }
+}
+
 /// The sentence of a `gap`, by the setting its drop happened under:
 /// `mark_gap` wherever it stood since the last kept worker line, `hold`
-/// otherwise.
-fn gap_said(on_full: Option<&str>, lines: u64, bytes: u64) -> String {
+/// otherwise, and neither where the catch cannot tell.
+fn gap_said(f: &Feed, lines: u64, bytes: u64) -> String {
+    let on_full = match f.on_full.as_deref() {
+        _ if f.mark_stood => Some("mark_gap"),
+        _ if !f.span_known => {
+            return format!(
+                "the agent's service did not keep {lines} lines ({bytes} bytes); the cause is not known, since Weaver Web cannot tell which setting they were lost under"
+            );
+        }
+        on_full => on_full,
+    };
     match on_full {
         Some("mark_gap") => {
             format!("the agent dropped {lines} lines ({bytes} bytes) while its buffer was full")
@@ -841,6 +876,7 @@ impl Catch {
             linked: state.link.as_ref().is_some_and(|l| !l.is_closed()),
             full: state.is_full(),
             failing: state.failing,
+            came_back: state.came_back.is_some(),
         }
     }
 
@@ -902,10 +938,10 @@ impl Catch {
                     stored_hash: row.last_hash.clone(),
                     last_hash: Some(row.last_hash.unwrap_or_else(|| ZEROS.to_owned())),
                     stored: row.last_n,
-                    on_full: open.as_ref().and_then(|r| r.on_full.clone()),
-                    mark_stood: open
-                        .as_ref()
-                        .is_some_and(|r| r.on_full.as_deref() == Some("mark_gap")),
+                    on_full: None,
+                    mark_stood: false,
+                    setting_known: false,
+                    span_known: false,
                     run: open,
                     opened_at: row.last_n,
                     segments,
@@ -951,6 +987,12 @@ impl Catch {
     /// begins a new feed in the next place, the one before closed and
     /// joined to it. `link` is the connection's sender, for what the catch
     /// acknowledges and asks again.
+    ///
+    /// **An instance that had a feed before the current one begins none**
+    /// (#702): the agent's machine was set back to an earlier state, and its
+    /// lines differ from the ones caught under the same numbers. The feed the
+    /// catch carries stands as it is, the alert and the page say that nothing
+    /// is caught, and the next instance that is new goes on behind it.
     pub async fn instance(
         &self,
         id: &AgentId,
@@ -973,6 +1015,7 @@ impl Catch {
                     // The connection's `from` is the next line named, so a
                     // hole is asked again by it.
                     state.hole = None;
+                    state.came_back = None;
                     Some(stored)
                 }
                 _ => None,
@@ -982,8 +1025,27 @@ impl Catch {
             return Ok(stored.into_iter().map(Out::Send).collect());
         }
         self.read_fault()?;
+        if self.inner.store.named_before(id, instance).await? {
+            let back = Some(instance.to_owned());
+            let mut state = agent.state.lock().expect("state");
+            let said = state.came_back == back;
+            state.came_back = back;
+            drop(state);
+            if !said {
+                let summary = format!("{CAME_BACK}. The instance is {instance}.");
+                tracing::error!("{id}: {summary}");
+                self.raise(
+                    id,
+                    "trace of an earlier state not caught",
+                    summary,
+                    String::new(),
+                );
+            }
+            return Ok(Vec::new());
+        }
         let feed_id = self.inner.store.mint_key("tf").await?;
         let mut state = agent.state.lock().expect("state");
+        state.came_back = None;
         state.hole = None;
         state.feed = Some(Feed {
             feed_id: feed_id.clone(),
@@ -994,6 +1056,8 @@ impl Catch {
             stored_hash: None,
             on_full: None,
             mark_stood: false,
+            setting_known: true,
+            span_known: true,
             run: None,
             opened_at: 0,
             segments: Vec::new(),
@@ -1341,6 +1405,7 @@ impl Catch {
                     });
                 }
                 f.on_full = text(run, "on_full").map(str::to_owned).or(f.on_full.take());
+                f.setting_known |= text(run, "on_full").is_some();
                 f.run = Some(RunRow {
                     feed_id: f.feed_id.clone(),
                     run_n: n,
@@ -1393,15 +1458,7 @@ impl Catch {
                 breaks.push(BreakRow {
                     n,
                     kind: "gap",
-                    said: gap_said(
-                        if f.mark_stood {
-                            Some("mark_gap")
-                        } else {
-                            f.on_full.as_deref()
-                        },
-                        lines,
-                        bytes,
-                    ),
+                    said: gap_said(f, lines, bytes),
                     bytes: fits(Some(bytes)),
                     sha256: None,
                 });
@@ -1428,6 +1485,7 @@ impl Catch {
             ("on_full", Some(setting)) => {
                 f.on_full = setting.as_str().map(str::to_owned);
                 f.mark_stood |= f.on_full.as_deref() == Some("mark_gap");
+                f.setting_known = true;
             }
             _ => {}
         }
@@ -1435,6 +1493,7 @@ impl Catch {
         // the setting in force at it, and every `on_full` after it.
         if matches!(body.as_str(), "run" | "event") {
             f.mark_stood = f.on_full.as_deref() == Some("mark_gap");
+            f.span_known = f.setting_known;
         }
         let run = match &mut f.run {
             Some(run) if file == File::Run(run.run_n) => {
@@ -1516,6 +1575,7 @@ impl Catch {
         };
         f.highest = oldest - 1;
         f.last_hash = None;
+        f.setting_lost();
         let feed_id = f.feed_id.clone();
         if state.hole.as_ref().is_some_and(|h| h.at < oldest) {
             state.hole = None;
@@ -1581,6 +1641,7 @@ impl Catch {
             };
             f.highest = stop - 1;
             f.last_hash = None;
+            f.setting_lost();
             let feed_id = f.feed_id.clone();
             let instance = f.instance.clone();
             state.hole = h.past.map(|p| Hole {

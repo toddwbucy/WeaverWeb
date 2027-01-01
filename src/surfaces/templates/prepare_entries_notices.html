@@ -1,0 +1,9 @@
+{#- **The entries pane's shared notices** (Spec 6.4): the count, what became
+    of Claude Code's state file, and the note where none is declared. -#}
+<p class="note read">{{ e.count_said }}</p>
+{%- if let Some((refused, said)) = e.claude_said %}
+<p class="note">{% if *refused %}<span class="status hold">Claude Code</span>{% else %}<span class="status ok">Claude Code</span>{% endif %} {{ said }}</p>
+{%- endif %}
+{%- if e.none_stands %}
+<p class="note">{{ e.none_declared }}</p>
+{%- endif %}

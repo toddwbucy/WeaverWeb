@@ -1322,7 +1322,8 @@ fn a_key_names_a_table_or_a_part_of_one() {
 /// **Once a schema is laid, neither Seed nor Install prompt is sent**
 /// (Spec 6.3, 7.9): each replaces all of state, so the routes and every
 /// row would go with it, and Install state sends the prompt and every
-/// entry with them. Before the lay both are offered; after it both are
+/// entry with them. Before the lay the prompt is offered, and Seed is not,
+/// since this agent takes Install state; after it both are
 /// disabled with their reason, and a post of either is refused with no
 /// record and nothing sent: 409, and Seed 403 while Install state is
 /// switched off, which its reason says.
@@ -1352,11 +1353,11 @@ async fn once_laid_neither_seed_nor_the_prompt_alone_is_sent() {
     let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
     crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
 
-    // **Before the lay both stand**, the switch on or off: nothing is
-    // replaced but a prompt and entries.
+    // **Before the lay the prompt stands**, the switch on or off: nothing is
+    // replaced but a prompt. No seed goes to an agent that takes Install state.
     for app in [&off, &on] {
         let said = read_as(&o, app, &prepare).await;
-        assert!(said.contains(&button("Seed")), "{said}");
+        assert!(said.contains(&seed_disabled(seed_why::LAY_FIRST)), "{said}");
         let said = read_as(&o, app, &prompt).await;
         assert!(said.contains(&button("Install prompt")), "{said}");
     }

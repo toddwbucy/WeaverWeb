@@ -81,7 +81,7 @@ impl Kept {
         ) {
             (true, _) => Kept::Stands,
             (false, Some(_)) => Kept::Gone(NOT_LOADABLE),
-            (false, None) if listed.cut => Kept::NotKnown,
+            (false, None) if listed.cut.is_some() => Kept::NotKnown,
             (false, None) => Kept::Gone(GONE),
         }
     }
@@ -282,6 +282,12 @@ pub(super) fn why_not(failed: Failed) -> NotReady {
         }
         Some("turn_not_held") => "The trace does not hold the turn before this one.",
         Some("not_ended") => "The turn before this one has no end in the trace.",
+        Some("further_model") => {
+            "The agent had asked a further model by the turn before this one, and it is not yet possible to go back in such a conversation."
+        }
+        Some("record_open") => {
+            "A trace that this needs has no end. It gets one when the agent is unloaded, and never where the agent broke off before that."
+        }
         Some("record_past_bound") => {
             "The trace is larger than the analysis program can read at once."
         }
@@ -514,7 +520,9 @@ mod tests {
             ("run_not_held", "earlier conversation"),
             ("not_asked", "not asked anything"),
             ("turn_not_held", "does not hold the turn"),
-            ("not_ended", "has no end"),
+            ("not_ended", "turn before this one has no end"),
+            ("further_model", "asked a further model"),
+            ("record_open", "trace that this needs has no end"),
             ("record_past_bound", "larger than"),
         ] {
             let said = of(word);

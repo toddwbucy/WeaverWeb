@@ -780,9 +780,7 @@ async fn check(inner: &Inner, pull: &Pull) -> Result<bool, Ended> {
     let mut every = true;
     for done in files.iter().filter(|f| f.source.is_none()) {
         let file = &done.file;
-        if is_cancelled(&cancel, pull) {
-            return Err(Ended::Cancelled);
-        }
+        still_live(inner, &cancel, pull).await?;
         if !is_repo_path(&file.path) {
             return Err(failed(format!(
                 "{:?} is not a file's path in a repository",
@@ -864,9 +862,7 @@ async fn run(inner: &Inner, pull: &Pull) -> Result<(), Ended> {
     let pending: Vec<&PullFile> = files.iter().filter(|f| f.source.is_none()).collect();
     for (at, done) in pending.iter().enumerate() {
         let file = &done.file;
-        if is_cancelled(&cancel, pull) {
-            return Err(Ended::Cancelled);
-        }
+        still_live(inner, &cancel, pull).await?;
         // The account read again before each file.
         let token = token(inner, pull).await?;
         // Step 1: every name checked before any write.
@@ -955,6 +951,26 @@ fn remaining(cache: &Cache, repo: &RepoId, rest: &[&PullFile]) -> u64 {
 /// Whether an admin's cancel has ended `pull`.
 fn is_cancelled(cancel: &watch::Receiver<HashSet<String>>, pull: &Pull) -> bool {
     cancel.borrow().contains(&pull.pull_id)
+}
+
+/// **Whether `pull` may go on**: no cancel signalled and its row still queued or
+/// running. **The row is read before each file and each retry**, as the account
+/// is, since a cancel whose answer was lost may land after the puller took the
+/// pull again, with no further signal (#132).
+async fn still_live(
+    inner: &Inner,
+    cancel: &watch::Receiver<HashSet<String>>,
+    pull: &Pull,
+) -> Result<(), Ended> {
+    if is_cancelled(cancel, pull) {
+        return Err(Ended::Cancelled);
+    }
+    let live = inner
+        .store
+        .pull(&pull.pull_id)
+        .await?
+        .is_some_and(|p| matches!(p.state.as_str(), "queued" | "running"));
+    if live { Ok(()) } else { Err(Ended::Cancelled) }
 }
 
 /// **Answers once an admin's cancel ends `pull`**, and never where the
@@ -1146,7 +1162,7 @@ async fn download(
     repo: &RepoId,
     pull: &Pull,
     file: &RepoFile,
-    mut token: Option<Token>,
+    token: Option<Token>,
     cancel: &mut watch::Receiver<HashSet<String>>,
 ) -> Result<String, Ended> {
     // A cancel that landed during step 2's blob check, or since the loop's
@@ -1155,10 +1171,8 @@ async fn download(
     if is_cancelled(cancel, pull) {
         return Err(Ended::Cancelled);
     }
-    let id = file.blob().to_owned();
     let named = |e: &dyn std::fmt::Display| failed(format!("{}: {e}", file.path));
-    let partial = cache.incomplete(repo, &id).map_err(|e| named(&e))?;
-    let blob = cache.blob(repo, &id).map_err(|e| named(&e))?;
+    let partial = cache.incomplete(repo, file.blob()).map_err(|e| named(&e))?;
     let out = open_partial(&partial).map_err(|e| named(&e))?;
     // **One writer per partial** (the fix round of 2026-11-29): an
     // exclusive lock, never waited for, held to the rename by a descriptor
@@ -1170,7 +1184,40 @@ async fn download(
             file.path
         )));
     }
-    let _locked = out.try_clone().map_err(|e| named(&e))?;
+    let locked = out.try_clone().map_err(|e| named(&e))?;
+    let done = filled(
+        inner,
+        cache,
+        (repo, pull, file),
+        token,
+        cancel,
+        (partial, out),
+    )
+    .await;
+    // **Freed by its own word and not by the close alone** (#646): a program
+    // begun at this moment holds a copy of the open file until it runs, and
+    // the lock with it. Every read and write of this download has ended here.
+    // One that is dropped on its way closes alone, since a write of it may
+    // still be under way.
+    if let Err(e) = locked.unlock() {
+        tracing::error!("{}: its partial could not be unlocked: {e}", file.path);
+    }
+    done
+}
+
+/// **The partial `out` of `file`, filled and renamed**, by the one that holds
+/// its lock. Nothing of it is under way once this answers.
+async fn filled(
+    inner: &Inner,
+    cache: &Cache,
+    (repo, pull, file): (&RepoId, &Pull, &RepoFile),
+    mut token: Option<Token>,
+    cancel: &mut watch::Receiver<HashSet<String>>,
+    (partial, out): (PathBuf, std::fs::File),
+) -> Result<String, Ended> {
+    let id = file.blob().to_owned();
+    let named = |e: &dyn std::fmt::Display| failed(format!("{}: {e}", file.path));
+    let blob = cache.blob(repo, &id).map_err(|e| named(&e))?;
     let (size, in_git) = (file.size, file.in_git());
     let mut reading = out.try_clone().map_err(|e| named(&e))?;
     #[cfg(test)]
@@ -1199,10 +1246,8 @@ async fn download(
     let mut first = true;
     while have < size {
         if !first {
-            // A retry: the cancel and the account read again first.
-            if is_cancelled(cancel, pull) {
-                return Err(Ended::Cancelled);
-            }
+            // A retry: the cancel, the row and the account read again first.
+            still_live(inner, cancel, pull).await?;
             token = self::token(inner, pull).await?;
         }
         first = false;
@@ -1250,10 +1295,16 @@ async fn download(
                     hasher.update(&chunk);
                     have += chunk.len() as u64;
                     if have - written_at >= PROGRESS_EVERY {
-                        inner
+                        out.flush().await.map_err(|e| named(&e))?;
+                        // A row that no longer runs takes no progress, and a
+                        // body that keeps flowing never reaches a retry.
+                        if !inner
                             .store
                             .pull_progress(&pull.pull_id, &file.path, have)
-                            .await?;
+                            .await?
+                        {
+                            return Err(Ended::Cancelled);
+                        }
                         written_at = have;
                     }
                 }

@@ -277,10 +277,10 @@ fn stopped_said(step: Step) -> &'static str {
             "gate-con: not enrolled by this install. The agent's row changed in the register while the install ran, so this install wrote nothing for gate-con. Ask an admin to read the agent on the Register page, and install again where its admin reads live and its gate reads not enrolled."
         }
         Step::WriteUnknown => {
-            "gate-con: not confirmed enrolled. The loop is installed, but the store did not say whether gate-con's row was written. Ask an admin to read the agent on the Register page. Where its gate reads not enrolled, install again. Where it reads live, gate-con's config was not laid, and only the register's acts move it."
+            "gate-con: not confirmed enrolled. The loop is installed, but the store did not say whether gate-con's row was written. Ask an admin to read the agent on the Register page. Where its gate reads not enrolled, install again. Where it reads live and the agent reads connected, a later install has enrolled it, and nothing is left to do. Where the agent reads not connected, see first that its appliance runs. Where it reads live and the agent goes on reading gate-con down, gate-con's config was not laid, and no later install lays it: retire the agent, make its machine again from the appliance file, and pair that as a new agent."
         }
         Step::Adopt => {
-            "gate-con: its credential is live, and its config is not confirmed laid. The loop is installed and gate-con's row is written, but Weaver Web does not know that the appliance laid the config. A later install asks nothing of gate-con, so ask an admin: only the register's acts move it now."
+            "gate-con: its credential is live, and its config is not confirmed laid. The loop is installed and gate-con's row is written, but Weaver Web does not know that the appliance laid the config. A later install asks nothing of gate-con, so where the agent takes no message, ask an admin to retire it, then make its machine again from the appliance file, and pair that as a new agent."
         }
     }
 }
@@ -1598,9 +1598,28 @@ mod tests {
                 | Step::Sign => assert!(words.contains("still reads none"), "{words}"),
             }
         }
+        // A machine that is paired does not pair a second time.
+        for step in [Step::WriteUnknown, Step::Adopt] {
+            let words = said(step);
+            assert!(
+                words.contains("make its machine again from the appliance file"),
+                "{words}"
+            );
+        }
         for step in [Step::Row, Step::WriteUnknown] {
             assert!(said(step).contains("not confirmed"), "{}", said(step));
         }
+        // A credential that is live may be a later install's, whose gate-con
+        // stands: the agent is retired only where none connects.
+        let words = said(Step::WriteUnknown);
+        let (stands, not) = (
+            words.find("live and the agent reads connected"),
+            words.find("live and the agent goes on reading gate-con down"),
+        );
+        assert!(
+            stands.is_some() && not > stands && words.find("retire") > not,
+            "{words}"
+        );
     }
 
     /// **Every step has a sentence of its own, and none holds why** (Spec

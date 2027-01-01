@@ -46,7 +46,7 @@ use crate::passkeys::{self, Ceremony, Counted, Full, Passkeys};
 use crate::store::Store;
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::identity;
-use crate::surfaces::gate;
+use crate::surfaces::gate::{self, Policy};
 
 /// The one answer to a name that cannot sign in, whether no person has it,
 /// the person is disabled, or they hold no passkey. Name-first sign-in
@@ -81,12 +81,16 @@ struct Shown {
     token: bool,
 }
 
-/// The sign-in surface, taking the passkeys' seam and the config's
-/// `sign_in` as its own arguments; without the seam, the page says passkeys
+/// The sign-in surface, taking the session's policy, the passkeys' seam and the
+/// config's `sign_in` as its own arguments; without the seam, the page says passkeys
 /// are not configured. **The token's route stands only where `sign_in`
 /// names `token`**, and the passkey's ceremonies only where it names
 /// `passkey`.
-pub fn routes(passkeys: Option<Passkeys>, sign_in: &[SignInMethod]) -> Router<Store> {
+pub fn routes(
+    policy: Policy,
+    passkeys: Option<Passkeys>,
+    sign_in: &[SignInMethod],
+) -> Router<Store> {
     let shown = Shown {
         passkey: sign_in.contains(&SignInMethod::Passkey),
         configured: passkeys.is_some(),
@@ -95,11 +99,13 @@ pub fn routes(passkeys: Option<Passkeys>, sign_in: &[SignInMethod]) -> Router<St
     let mut router =
         Router::new().route("/sign-in", get(move || page(shown, None, StatusCode::OK)));
     if shown.token {
+        let policy = policy.clone();
         router = router.route(
             "/sign-in/token",
             post(
-                move |State(store): State<Store>, Form(ask): Form<TokenAsk>| async move {
-                    token_sign_in(store, shown, ask).await
+                move |State(store): State<Store>, Form(ask): Form<TokenAsk>| {
+                    let policy = policy.clone();
+                    async move { token_sign_in(store, &policy, shown, ask).await }
                 },
             )
             .layer(DefaultBodyLimit::max(NAME_FORM_MOST)),
@@ -124,8 +130,8 @@ pub fn routes(passkeys: Option<Passkeys>, sign_in: &[SignInMethod]) -> Router<St
             "/sign-in/finish",
             post(
                 move |State(store): State<Store>, Json(ask): Json<FinishAsk>| {
-                    let passkeys = finishing.clone();
-                    async move { finish(store, &passkeys, ask).await }
+                    let (policy, passkeys) = (policy.clone(), finishing.clone());
+                    async move { finish(store, &policy, &passkeys, ask).await }
                 },
             ),
         )
@@ -174,7 +180,7 @@ pub struct TokenAsk {
 /// the opening, which ends the token and inserts the session in one
 /// transaction. The browser is sent with the cookie where `GET /` sends the
 /// session (`surfaces::first_page`), read before anything is written.
-async fn token_sign_in(store: Store, shown: Shown, ask: TokenAsk) -> Response {
+async fn token_sign_in(store: Store, policy: &Policy, shown: Shown, ask: TokenAsk) -> Response {
     let token = ask.token.trim();
     // **A token is 64 hex digits as the host prints it**; any other value
     // names none and gets the one answer, unlooked-up.
@@ -191,39 +197,43 @@ async fn token_sign_in(store: Store, shown: Shown, ask: TokenAsk) -> Response {
         Err(e) => return Fault::from(e).into_response(),
     };
     let next = super::FIRST_PAGE;
-    let principal = Principal::Person {
-        person_id: &person_id,
-        method: PersonMethod::SignInToken,
-    };
-    let first = match store
-        .audit_first(principal, Target::Person(&person_id), "session open")
-        .await
-    {
-        Ok(first) => first,
-        Err(e) => return Fault::from(e).into_response(),
-    };
-    let opened =
-        gate::open_by_sign_in_token(&store, &token_digest, &name_key, &person_id, &first).await;
-    // An opening that landed wrote its `ok` outcome in its own transaction
-    // (`store::commit`); one that did not is recorded here.
-    if !matches!(opened, Ok(Some(_)))
-        && !crate::store::commit::outcome_unknown(&opened)
-        && let Err(e) = store.audit_outcome(&first, false).await
-    {
-        tracing::error!("the session's opening outcome record {first} was not written: {e:#}");
-    }
-    match opened {
-        Ok(Some(bearer)) => (
-            StatusCode::SEE_OTHER,
-            [
-                (header::SET_COOKIE, gate::set_cookie(&bearer)),
-                (header::LOCATION, axum::http::HeaderValue::from_static(next)),
-            ],
-        )
-            .into_response(),
-        Ok(None) => page(shown, Some(NO_TOKEN_SIGN_IN), StatusCode::FORBIDDEN).await,
-        Err(e) => Fault::from(e).into_response(),
-    }
+    // **First record to outcome in a task a dropped request cannot cut** (Spec 2.13).
+    crate::surfaces::admin::step_four(policy, async move {
+        let principal = Principal::Person {
+            person_id: &person_id,
+            method: PersonMethod::SignInToken,
+        };
+        let first = match store
+            .audit_first(principal, Target::Person(&person_id), "session open")
+            .await
+        {
+            Ok(first) => first,
+            Err(e) => return Fault::from(e).into_response(),
+        };
+        let opened =
+            gate::open_by_sign_in_token(&store, &token_digest, &name_key, &person_id, &first).await;
+        // An opening that landed wrote its `ok` outcome in its own transaction
+        // (`store::commit`); one that did not is recorded here.
+        if !matches!(opened, Ok(Some(_)))
+            && !crate::store::commit::outcome_unknown(&opened)
+            && let Err(e) = store.audit_outcome(&first, false).await
+        {
+            tracing::error!("the session's opening outcome record {first} was not written: {e:#}");
+        }
+        match opened {
+            Ok(Some(bearer)) => (
+                StatusCode::SEE_OTHER,
+                [
+                    (header::SET_COOKIE, gate::set_cookie(&bearer)),
+                    (header::LOCATION, axum::http::HeaderValue::from_static(next)),
+                ],
+            )
+                .into_response(),
+            Ok(None) => page(shown, Some(NO_TOKEN_SIGN_IN), StatusCode::FORBIDDEN).await,
+            Err(e) => Fault::from(e).into_response(),
+        }
+    })
+    .await
 }
 
 fn refused(status: StatusCode, why: &'static str) -> Response {
@@ -343,7 +353,7 @@ async fn clone_refused(store: &Store, person_id: &str, passkey_id: &str) -> Resp
 /// verified by the library; the counter rule, committed in its own
 /// transaction; then the session's opening, audited, in its own. The
 /// answer names where the browser goes on, where `GET /` sends the session.
-async fn finish(store: Store, passkeys: &Passkeys, ask: FinishAsk) -> Response {
+async fn finish(store: Store, policy: &Policy, passkeys: &Passkeys, ask: FinishAsk) -> Response {
     let Some(Ceremony::SignIn {
         state,
         person_id,
@@ -401,33 +411,37 @@ async fn finish(store: Store, passkeys: &Passkeys, ask: FinishAsk) -> Response {
         Ok(Counted::Gone) => return refused(StatusCode::FORBIDDEN, PASSKEY_REMOVED),
         Err(e) => return Fault::from(e).into_response(),
     };
-    let principal = Principal::Person {
-        person_id: &person_id,
-        method: PersonMethod::PasskeyAssertion,
-    };
-    let first = match store
-        .audit_first(principal, Target::Passkey(&passkey_id), "session open")
-        .await
-    {
-        Ok(first) => first,
-        Err(e) => return Fault::from(e).into_response(),
-    };
-    let opened = gate::open(&store, &person_id, &passkey_id, &first).await;
-    // An opening that landed wrote its `ok` outcome in its own
-    // transaction (`store::commit`); one that did not is recorded here.
-    if !matches!(opened, Ok(Some(_)))
-        && !crate::store::commit::outcome_unknown(&opened)
-        && let Err(e) = store.audit_outcome(&first, false).await
-    {
-        tracing::error!("the session's opening outcome record {first} was not written: {e:#}");
-    }
-    match opened {
-        Ok(Some(bearer)) => (
-            [(header::SET_COOKIE, gate::set_cookie(&bearer))],
-            Json(json!({ "signed_in": true, "next": next })),
-        )
-            .into_response(),
-        Ok(None) => refused(StatusCode::FORBIDDEN, NO_SIGN_IN),
-        Err(e) => Fault::from(e).into_response(),
-    }
+    // **First record to outcome in a task a dropped request cannot cut** (Spec 2.13).
+    crate::surfaces::admin::step_four(policy, async move {
+        let principal = Principal::Person {
+            person_id: &person_id,
+            method: PersonMethod::PasskeyAssertion,
+        };
+        let first = match store
+            .audit_first(principal, Target::Passkey(&passkey_id), "session open")
+            .await
+        {
+            Ok(first) => first,
+            Err(e) => return Fault::from(e).into_response(),
+        };
+        let opened = gate::open(&store, &person_id, &passkey_id, &first).await;
+        // An opening that landed wrote its `ok` outcome in its own
+        // transaction (`store::commit`); one that did not is recorded here.
+        if !matches!(opened, Ok(Some(_)))
+            && !crate::store::commit::outcome_unknown(&opened)
+            && let Err(e) = store.audit_outcome(&first, false).await
+        {
+            tracing::error!("the session's opening outcome record {first} was not written: {e:#}");
+        }
+        match opened {
+            Ok(Some(bearer)) => (
+                [(header::SET_COOKIE, gate::set_cookie(&bearer))],
+                Json(json!({ "signed_in": true, "next": next })),
+            )
+                .into_response(),
+            Ok(None) => refused(StatusCode::FORBIDDEN, NO_SIGN_IN),
+            Err(e) => Fault::from(e).into_response(),
+        }
+    })
+    .await
 }

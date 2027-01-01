@@ -135,6 +135,43 @@ pub(crate) const ADMIN_CON_AWAY: &str = "admin-con is not connected";
 /// The same, as a sentence of its own.
 pub(crate) const ADMIN_CON_AWAY_SAID: &str = "admin-con is not connected, so nothing can be asked.";
 
+/// **Who every request is served as while sign-in is off** (the config's
+/// `no_sign_in_as`), as the config names them; `None` while sign-in is on.
+/// The bar and the sign-in page say it. [`gate::guard`] marks it, once for a
+/// server's process: a page may be drawn in a task of its own, and every
+/// page of the process is served under the one policy.
+#[cfg(not(test))]
+pub(crate) fn sign_in_off() -> Option<String> {
+    SIGN_IN_OFF.get().cloned()
+}
+
+#[cfg(not(test))]
+static SIGN_IN_OFF: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+#[cfg(not(test))]
+fn mark_sign_in_off(name: Option<&str>) {
+    if let Some(name) = name {
+        let _ = SIGN_IN_OFF.set(name.to_owned());
+    }
+}
+
+// A test's mark, its own thread's alone, so no other test's pages change.
+#[cfg(test)]
+thread_local! {
+    static SIGN_IN_OFF: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn sign_in_off() -> Option<String> {
+    SIGN_IN_OFF.with(|off| off.borrow().clone())
+}
+
+#[cfg(test)]
+fn mark_sign_in_off(name: Option<&str>) {
+    SIGN_IN_OFF.with(|off| *off.borrow_mut() = name.map(str::to_owned));
+}
+
 /// **The tab a page belongs to** (Spec 2.8; the operator's words of
 /// 2026-11-13 and 2026-11-27, and their approval of 2026-12-30 for Analysis),
 /// by the `here` the page declares: `agents` for the Agents list and the pages
@@ -1723,6 +1760,50 @@ mod tests {
                 assert_eq!(lines[i - 1], "input.value = \"\";", "{name}: {}", lines[i]);
             }
         }
+    }
+
+    /// **A role's boxes go on in the next line** and do not run past their pane
+    /// (#670).
+    ///
+    /// Perturbations: leave the wrap out of the rule, or let another rule that
+    /// reaches a form keep its parts on one line.
+    #[test]
+    fn the_role_forms_checkboxes_wrap() {
+        let css = css();
+        let page = include_str!("templates/admin_grants.html");
+        let at = page
+            .find(r#"action="/admin/roles/set""#)
+            .expect("the role form");
+        let open = page[..at].rfind("<form").unwrap();
+        let tag = &page[open..at + page[at..].find('>').unwrap()];
+        let classes: Vec<&str> = tag.split_once("class=\"").map_or(Vec::new(), |(_, rest)| {
+            rest.split('"').next().unwrap().split_whitespace().collect()
+        });
+        // Every rule whose last part names a form, whatever it stands in, at
+        // any width of the page.
+        let reaches = |selector: &str| {
+            let last = selector.rsplit([' ', '>', '+', '~']).next().unwrap();
+            let last = last.split([':', '[']).next().unwrap();
+            let mut parts = last.split('.');
+            ["form", "*", ""].contains(&parts.next().unwrap())
+                && !last.is_empty()
+                && parts.all(|class| classes.contains(&class))
+        };
+        let mut wraps = 0;
+        for (at_rule, selectors, body) in rules(&css) {
+            let selectors: Vec<&str> = selectors.split(',').map(str::trim).collect();
+            for (property, value) in declarations(&body) {
+                if !["flex-wrap", "flex-flow"].contains(&property.as_str())
+                    || !selectors.iter().any(|one| reaches(one))
+                {
+                    continue;
+                }
+                let whole = value.split_whitespace().any(|word| word == "wrap");
+                assert!(whole, "{at_rule} {selectors:?} {{ {property}: {value} }}");
+                wraps += usize::from(at_rule.is_empty() && selectors.contains(&"td > form"));
+            }
+        }
+        assert!(wraps > 0, "no rule of the role form wraps it");
     }
 }
 

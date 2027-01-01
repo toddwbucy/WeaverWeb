@@ -2,9 +2,11 @@
     sentence, its shape, its version and who saved it, and its value's head;
     a head not of the entry's shape marked. For a person whose grant
     carries seed, each box revises and retires its entry and a form under
-    them declares another, each a plain form that also posts through htmx
-    into this box and answers here; a refused form keeps what was typed
-    with the version it was read at. An observer reads, and no form is
+    them declares another, each a plain form that also posts through htmx;
+    a refused form keeps what was typed with the version it was read at.
+    **An htmx write redraws its own part alone** (#428): the entry's box,
+    or the new box and the declare form, with the notices and whether Declare
+    is offered out of band, so what is typed in the other forms stands. An observer reads, and no form is
     offered.
     **An entry's value** (child 3): the head indented and the versions, and
     the value form, typed or pasted, or read from a file by `prepare.js`
@@ -17,18 +19,16 @@
     **Claude Code's tie** (the Prepare console, 2026-12-11): where the
     panel writes, each box links the page with its entry selected, the
     panel's chip. -#}
+{%- if e.whole %}
 <div>
+{%- endif %}
+{%- if e.whole || !e.declaring %}
 {%- if let Some(outcome) = e.outcome %}
 <p class="note" role="status">{{ outcome }}</p>
 {%- endif %}
+{%- endif %}
 {%- if e.whole %}
-<p class="note read">{{ e.count_said }}</p>
-{%- if let Some((refused, said)) = e.claude_said %}
-<p class="note">{% if *refused %}<span class="status hold">Claude Code</span>{% else %}<span class="status ok">Claude Code</span>{% endif %} {{ said }}</p>
-{%- endif %}
-{%- if e.rows.is_empty() %}
-<p class="note">{{ e.none_declared }}</p>
-{%- endif %}
+<div id="entries-notices">{% include "prepare_entries_notices.html" %}</div>
 {%- endif %}
 {%- for r in e.rows %}
 <details class="loop-box" open id="entry-{{ r.entry_id }}">
@@ -70,12 +70,12 @@
       <p class="note read">{{ cut }}</p>
       {%- endif %}
       {%- if e.may_write %}
-      <form method="post" action="/agents/{{ e.agent_id }}/prepare/held/{{ h.held_id }}" hx-post="/agents/{{ e.agent_id }}/prepare/held/{{ h.held_id }}" hx-target="{{ e.target }}" hx-swap="innerHTML">
+      <form method="post" action="/agents/{{ e.agent_id }}/prepare/held/{{ h.held_id }}" hx-post="/agents/{{ e.agent_id }}/prepare/held/{{ h.held_id }}" hx-target="#entry-{{ r.entry_id }}" hx-swap="outerHTML">
         <input type="hidden" name="act" value="confirm">
         <input type="hidden" name="read" value="{{ h.head }}">
         <button type="submit" class="verb primary">Confirm Claude Code's change</button>
       </form>
-      <form method="post" action="/agents/{{ e.agent_id }}/prepare/held/{{ h.held_id }}" hx-post="/agents/{{ e.agent_id }}/prepare/held/{{ h.held_id }}" hx-target="{{ e.target }}" hx-swap="innerHTML">
+      <form method="post" action="/agents/{{ e.agent_id }}/prepare/held/{{ h.held_id }}" hx-post="/agents/{{ e.agent_id }}/prepare/held/{{ h.held_id }}" hx-target="#entry-{{ r.entry_id }}" hx-swap="outerHTML">
         <input type="hidden" name="act" value="discard">
         <button type="submit" class="verb">Discard it</button>
       </form>
@@ -92,7 +92,7 @@
       {%- if let Some(cut) = d.cut %}
       <p class="note read">{{ cut }}</p>
       {%- endif %}
-      <form method="post" action="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}/drafts" hx-post="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}/drafts" hx-target="{{ e.target }}" hx-swap="innerHTML">
+      <form method="post" action="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}/drafts" hx-post="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}/drafts" hx-target="#entry-{{ r.entry_id }}" hx-swap="outerHTML">
         <input type="hidden" name="value" value="{{ d.value }}">
         <input type="hidden" name="source" value="{{ d.source }}">
         <input type="hidden" name="read" value="{{ d.head }}">
@@ -100,14 +100,14 @@
       </form>
     </div>
     {%- endif %}
-    <form method="post" action="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}/drafts" hx-post="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}/drafts" hx-target="{{ e.target }}" hx-swap="innerHTML" class="state-draft">
+    <form method="post" action="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}/drafts" hx-post="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}/drafts" hx-target="#entry-{{ r.entry_id }}" hx-swap="outerHTML" class="state-draft">
       <input type="hidden" name="source" value="{{ r.form_source }}">
       <input type="hidden" name="read" value="{{ r.form_read }}">
       <label>Its value, as JSON <textarea name="value" class="mono" rows="8" spellcheck="false" required>{{ r.form_value }}</textarea></label>
       <label class="state-file" hidden>Or read it from a file <input type="file" data-state-file accept=".json,application/json,text/plain"></label>
       <button type="submit" class="verb">Save the value</button>
     </form>
-    <form method="post" action="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}" hx-post="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}" hx-target="{{ e.target }}" hx-swap="innerHTML">
+    <form method="post" action="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}" hx-post="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}" hx-target="#entry-{{ r.entry_id }}" hx-swap="outerHTML">
       <input type="hidden" name="act" value="revise">
       <input type="hidden" name="version" value="{{ r.form_version }}">
       <label>Its sentence <input type="text" name="sentence" value="{{ r.form_sentence }}" maxlength="500" required></label>
@@ -116,7 +116,7 @@
       </select></label>
       <button type="submit" class="verb">Revise</button>
     </form>
-    <form method="post" action="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}" hx-post="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}" hx-target="{{ e.target }}" hx-swap="innerHTML">
+    <form method="post" action="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}" hx-post="/agents/{{ e.agent_id }}/prepare/entries/{{ r.entry_id }}" hx-target="#entry-{{ r.entry_id }}" hx-swap="outerHTML">
       <input type="hidden" name="act" value="retire">
       <input type="hidden" name="version" value="{{ r.version }}">
       <button type="submit" class="verb">Retire</button>
@@ -126,20 +126,25 @@
 </details>
 {%- endfor %}
 {%- if e.may_write && e.declaring %}
+<div id="entry-declare">
+{%- if !e.whole %}
+{%- if let Some(outcome) = e.outcome %}
+<p class="note" role="status">{{ outcome }}</p>
+{%- endif %}
+{%- endif %}
 <h3>Declare an entry</h3>
-<form method="post" action="/agents/{{ e.agent_id }}/prepare/entries" hx-post="/agents/{{ e.agent_id }}/prepare/entries" hx-target="{{ e.target }}" hx-swap="innerHTML">
+<form method="post" action="/agents/{{ e.agent_id }}/prepare/entries" hx-post="/agents/{{ e.agent_id }}/prepare/entries" hx-target="#entry-declare" hx-swap="outerHTML">
   <label>Its key <input type="text" name="key" class="mono" value="{{ e.typed.key }}" maxlength="255" spellcheck="false" autocomplete="off" required></label>
   <label>What it holds, in a sentence <input type="text" name="sentence" value="{{ e.typed.sentence }}" maxlength="500" required></label>
   <label>Its shape <select name="shape">
     {%- for word in e.shapes %}<option value="{{ word }}"{% if *word == e.typed.shape %} selected{% endif %}>{{ word }}</option>{% endfor %}
   </select></label>
-  {%- if e.declare_offered %}
-  <button type="submit" class="verb">Declare</button>
-  {%- else %}
-  <button type="submit" class="verb" disabled aria-describedby="declare-why">Declare</button><span class="why" id="declare-why">{{ e.declare_why }}</span>
-  {%- endif %}
+  <button type="submit" class="verb" id="declare-go"{% if !e.declare_offered %} disabled aria-describedby="declare-why"{% endif %}>Declare</button><span class="why" id="declare-why">{% if !e.declare_offered %}{{ e.declare_why }}{% endif %}</span>
 </form>
-{%- else if !e.may_write %}
+</div>
+{%- else if !e.may_write && e.whole %}
 <p class="note">{{ e.observer_said }}</p>
 {%- endif %}
+{%- if e.whole %}
 </div>
+{%- endif %}

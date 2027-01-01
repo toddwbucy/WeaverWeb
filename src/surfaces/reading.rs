@@ -2116,7 +2116,7 @@ fn outcome_shown(
             .unwrap_or_default(),
         exit: outcome.exit_code,
         took: outcome.took.map(took_said),
-        missed: crate::link::listener::stopped_at_save_point(verb, outcome).map(str::to_owned),
+        missed: crate::link::listener::stopped_at_save_point(verb, outcome),
         stderr: Said::of(outcome.stderr.as_deref()),
         outcome: Some(outcome.clone()),
         close: None,
@@ -2711,7 +2711,7 @@ mod stop_view_tests {
             recheck: tokio::time::interval_at(tokio::time::Instant::now() + recheck, recheck),
             stopping: windows.stopping(),
             cut,
-            store: Store { pool },
+            store: Store::of(pool),
             policy: crate::surfaces::gate_tests::policy(),
             // A session's cookie, so the re-check reads the store.
             headers: HeaderMap::from_iter([(

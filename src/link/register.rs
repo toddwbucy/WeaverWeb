@@ -191,6 +191,9 @@ pub struct AdminWrite<'a> {
     pub first: &'a str,
     /// The store, for the read-back of a lost commit answer.
     pub store: &'a Store,
+    /// When the admin asked ([`crate::surfaces::gate::Session`]'s read): what
+    /// was written after it is not undone by the act.
+    pub asked: DateTime<Utc>,
 }
 
 impl AdminWrite<'_> {
@@ -220,6 +223,22 @@ impl std::fmt::Display for AuthorityGone {
 }
 
 impl std::error::Error for AuthorityGone {}
+
+/// **A credential of the row was issued or revoked since the admin asked**
+/// (Spec 2.13, #161): the write stalled, and landing
+/// now it would undo the later one. Nothing was written. **Each time that is
+/// compared is `clock_timestamp()` at its write**, its locks held: `now()` is
+/// its transaction's start, which a wait for those locks leaves behind.
+#[derive(Debug)]
+pub struct ChangedSince;
+
+impl std::fmt::Display for ChangedSince {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the agent's row changed since this was asked")
+    }
+}
+
+impl std::error::Error for ChangedSince {}
 
 /// **The agent's row holds no live credential**, read inside an admin's
 /// rotation under the row's lock: it was retired since the request
@@ -267,6 +286,34 @@ impl std::fmt::Display for NotEnrolled {
 }
 
 impl std::error::Error for NotEnrolled {}
+
+/// **A paired agent is not rotated** (the operator's ruling of 2027-01-01): its
+/// appliance made its own keys and cannot take the new ones, so a rotation would
+/// cut it off.
+#[derive(Debug)]
+pub struct Paired;
+
+impl std::fmt::Display for Paired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "a paired agent is not rotated: its appliance cannot take new credentials and would \
+             be cut off; to replace them, retire the agent, make its machine again from the \
+             appliance file, and pair that as a new agent",
+        )
+    }
+}
+
+impl std::error::Error for Paired {}
+
+async fn paired(conn: &mut sqlx::PgConnection, agent: &AgentId) -> anyhow::Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM agent_setup \
+         WHERE agent_id = $1 AND paired_as IS NOT NULL)",
+    )
+    .bind(agent.as_str())
+    .fetch_one(conn)
+    .await?)
+}
 
 impl AdminWrite<'_> {
     /// The identity exclusion taken shared for the rest of the
@@ -479,6 +526,44 @@ fn audited(sql: String) -> sqlx::AssertSqlSafe<String> {
     sqlx::AssertSqlSafe(sql)
 }
 
+/// How long a teardown that is tried again waits for its agent's row.
+const RETRY_WAITS: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The teardown in `tx`, whose caller has set how long it waits for the row.
+async fn torn_down(
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    agent_id: &AgentId,
+    plane: Plane,
+    incarnation: i64,
+    uninstall: impl FnOnce(bool),
+) -> anyhow::Result<bool> {
+    let p = plane_columns(plane);
+    let (live, at_rest): (Option<i64>, bool) = sqlx::query_as(audited(format!(
+        "SELECT {p}_incarnation, \
+         coalesce(load_state = 'unloaded' AND in_transition_at IS NULL, false) \
+         FROM agent WHERE agent_id = $1 FOR UPDATE"
+    )))
+    .bind(agent_id.as_str())
+    .fetch_one(&mut *tx)
+    .await?;
+    // The uninstall runs under the lock whatever the row says, so the
+    // live map never holds an entry the row no longer names.
+    uninstall(at_rest);
+    if live != Some(incarnation) {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    sqlx::query(audited(format!(
+        "UPDATE agent SET {p}_connected = false, {p}_link_at = now(), {p}_incarnation = NULL \
+         WHERE agent_id = $1"
+    )))
+    .bind(agent_id.as_str())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
 impl Store {
     /// One registered agent by identity.
     pub async fn agent(&self, id: &AgentId) -> anyhow::Result<Option<Agent>> {
@@ -645,7 +730,6 @@ impl Store {
         if let Some(first) = retiring {
             crate::store::loop_request::retiring_in(&mut tx, first).await?;
         }
-        let (gate_fingerprint, admin_fingerprint) = fingerprints()?;
         // **The retire is ordered on the previous row's version** like every
         // register verb (Spec 8): the live row is read under the lock and
         // the update names the version it read.
@@ -658,6 +742,25 @@ impl Store {
         .bind(name)
         .fetch_optional(&mut *tx)
         .await?;
+        if let Some(admin) = admin {
+            // **Never over a later register or retirement** of the same box
+            // and name, live or retired since. Looked for once the live row
+            // is held, or is known to be none: the wait for it may have been
+            // for the very write that ended it.
+            let moved: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM agent WHERE box = $1 AND name = $2 \
+                 AND (gate_state_at > $3 OR admin_state_at > $3))",
+            )
+            .bind(r#box)
+            .bind(name)
+            .bind(admin.asked)
+            .fetch_one(&mut *tx)
+            .await?;
+            if moved {
+                return Err(ChangedSince.into());
+            }
+        }
+        let (gate_fingerprint, admin_fingerprint) = fingerprints()?;
         let mut retired_fingerprints = Vec::new();
         if let Some(row) = previous {
             let id: String = row.try_get("agent_id")?;
@@ -666,8 +769,8 @@ impl Store {
                 // A gate plane not enrolled stays `none` (Spec 2.12).
                 "UPDATE agent SET \
                    gate_state = CASE gate_state WHEN 'none' THEN 'none' ELSE 'revoked' END, \
-                   gate_state_at = CASE gate_state WHEN 'none' THEN gate_state_at ELSE now() END, \
-                   admin_state = 'revoked', admin_state_at = now(), \
+                   gate_state_at = CASE gate_state WHEN 'none' THEN gate_state_at ELSE clock_timestamp() END, \
+                   admin_state = 'revoked', admin_state_at = clock_timestamp(), \
                    gate_link_at = CASE WHEN gate_connected THEN now() ELSE gate_link_at END, \
                    admin_link_at = CASE WHEN admin_connected THEN now() ELSE admin_link_at END, \
                    gate_connected = false, admin_connected = false, \
@@ -777,7 +880,7 @@ impl Store {
             .map(|plane| {
                 let p = plane_columns(*plane);
                 format!(
-                    "{p}_state = 'revoked', {p}_state_at = now(), \
+                    "{p}_state = 'revoked', {p}_state_at = clock_timestamp(), \
                      {p}_link_at = CASE WHEN {p}_connected THEN now() ELSE {p}_link_at END, \
                      {p}_connected = false, {p}_incarnation = NULL"
                 )
@@ -839,7 +942,7 @@ impl Store {
         }
         let affected = sqlx::query(audited(format!(
             "UPDATE agent SET \
-               {p}_state = 'revoked', {p}_state_at = now(), \
+               {p}_state = 'revoked', {p}_state_at = clock_timestamp(), \
                {p}_link_at = CASE WHEN {p}_connected THEN now() ELSE {p}_link_at END, \
                {p}_connected = false, {p}_incarnation = NULL, \
                author = $3, version = version + 1 \
@@ -911,6 +1014,22 @@ impl Store {
         .await
     }
 
+    /// **Whether an appliance holds the agent's credentials by its pairing**, made
+    /// as a new agent or in another's place, and so cannot take a rotation's.
+    pub async fn is_paired(&self, agent: &AgentId) -> anyhow::Result<bool> {
+        paired(&mut *self.pool.acquire().await?, agent).await
+    }
+
+    /// The agents that [`Store::is_paired`] holds of.
+    pub async fn paired_agents(&self) -> anyhow::Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT DISTINCT agent_id FROM agent_setup \
+             WHERE agent_id IS NOT NULL AND paired_as IS NOT NULL",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     async fn rotate_credentials_in(
         conn: &mut sqlx::PgConnection,
         admin: Option<AdminWrite<'_>>,
@@ -941,10 +1060,28 @@ impl Store {
         if !live("gate_state")? && !live("admin_state")? {
             return Err(Retired.into());
         }
+        if paired(&mut tx, &agent.agent_id).await? {
+            return Err(Paired.into());
+        }
         // **A rotation never enrolls a plane** (Spec 2.12): a row whose gate
         // is not enrolled gains gate-con at the loop's install alone.
         if row.try_get::<String, _>("gate_state")? == "none" {
             return Err(NotEnrolled.into());
+        }
+        // **An admin's rotation never lands over a later one**, nor over a
+        // revocation made since it was asked.
+        if let Some(admin) = admin {
+            let moved: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM agent WHERE agent_id = $1 \
+                 AND (gate_state_at > $2 OR admin_state_at > $2))",
+            )
+            .bind(agent.agent_id.as_str())
+            .bind(admin.asked)
+            .fetch_one(&mut *tx)
+            .await?;
+            if moved {
+                return Err(ChangedSince.into());
+            }
         }
         // The admin's rotation names the version and fingerprints read
         // here; the host's names the version it read before the lock, a
@@ -970,8 +1107,8 @@ impl Store {
         let (gate_fingerprint, admin_fingerprint) = fingerprints()?;
         let affected = sqlx::query(
             "UPDATE agent SET \
-               gate_fingerprint = $3, gate_state = 'live', gate_state_at = now(), \
-               admin_fingerprint = $4, admin_state = 'live', admin_state_at = now(), \
+               gate_fingerprint = $3, gate_state = 'live', gate_state_at = clock_timestamp(), \
+               admin_fingerprint = $4, admin_state = 'live', admin_state_at = clock_timestamp(), \
                gate_authority = $6, admin_authority = $6, \
                gate_link_at = CASE WHEN gate_connected THEN now() ELSE gate_link_at END, \
                admin_link_at = CASE WHEN admin_connected THEN now() ELSE admin_link_at END, \
@@ -1022,8 +1159,8 @@ impl Store {
             // A gate plane not enrolled stays `none` (Spec 2.12).
             "UPDATE agent SET \
                gate_state = CASE gate_state WHEN 'none' THEN 'none' ELSE 'revoked' END, \
-               gate_state_at = CASE gate_state WHEN 'none' THEN gate_state_at ELSE now() END, \
-               admin_state = 'revoked', admin_state_at = now(), \
+               gate_state_at = CASE gate_state WHEN 'none' THEN gate_state_at ELSE clock_timestamp() END, \
+               admin_state = 'revoked', admin_state_at = clock_timestamp(), \
                gate_link_at = CASE WHEN gate_connected THEN now() ELSE gate_link_at END, \
                admin_link_at = CASE WHEN admin_connected THEN now() ELSE admin_link_at END, \
                gate_connected = false, admin_connected = false, \
@@ -1067,7 +1204,7 @@ impl Store {
         for plane in ["gate", "admin"] {
             let rows = sqlx::query(audited(format!(
                 "UPDATE agent SET \
-                   {plane}_state = 'revoked', {plane}_state_at = now(), \
+                   {plane}_state = 'revoked', {plane}_state_at = clock_timestamp(), \
                    {plane}_link_at = CASE WHEN {plane}_connected THEN now() ELSE {plane}_link_at END, \
                    {plane}_connected = false, {plane}_incarnation = NULL, \
                    author = $2, version = version + 1 \
@@ -1295,32 +1432,27 @@ impl Store {
         incarnation: i64,
         uninstall: impl FnOnce(bool),
     ) -> anyhow::Result<bool> {
-        let p = plane_columns(plane);
+        let tx = self.pool.begin().await?;
+        torn_down(tx, agent_id, plane, incarnation, uninstall).await
+    }
+
+    /// **A teardown tried again** (#163): as [`Self::teardown`], but a row
+    /// that another holds is not waited for past [`RETRY_WAITS`], an error
+    /// then, so that one such row holds no other's teardown back. The wait is
+    /// the store's own to end: one that was only dropped here would go on at
+    /// its connection, and each try would take one more of the pool.
+    pub async fn teardown_again(
+        &self,
+        agent_id: &AgentId,
+        plane: Plane,
+        incarnation: i64,
+    ) -> anyhow::Result<bool> {
         let mut tx = self.pool.begin().await?;
-        let (live, at_rest): (Option<i64>, bool) = sqlx::query_as(audited(format!(
-            "SELECT {p}_incarnation, \
-             coalesce(load_state = 'unloaded' AND in_transition_at IS NULL, false) \
-             FROM agent WHERE agent_id = $1 FOR UPDATE"
-        )))
-        .bind(agent_id.as_str())
-        .fetch_one(&mut *tx)
-        .await?;
-        // The uninstall runs under the lock whatever the row says, so the
-        // live map never holds an entry the row no longer names.
-        uninstall(at_rest);
-        if live != Some(incarnation) {
-            tx.rollback().await?;
-            return Ok(false);
-        }
-        sqlx::query(audited(format!(
-            "UPDATE agent SET {p}_connected = false, {p}_link_at = now(), {p}_incarnation = NULL \
-             WHERE agent_id = $1"
-        )))
-        .bind(agent_id.as_str())
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(true)
+        sqlx::query("SELECT set_config('lock_timeout', $1, true)")
+            .bind(format!("{}ms", RETRY_WAITS.as_millis()))
+            .execute(&mut *tx)
+            .await?;
+        torn_down(tx, agent_id, plane, incarnation, |_| {}).await
     }
 
     /// **The authority lock** (Spec 8): a session-level advisory lock on
@@ -1532,7 +1664,7 @@ impl Store {
         }
         let affected = sqlx::query(
             "UPDATE agent SET \
-               gate_fingerprint = $2, gate_state = 'live', gate_state_at = now(), \
+               gate_fingerprint = $2, gate_state = 'live', gate_state_at = clock_timestamp(), \
                gate_authority = $3, author = $4, version = version + 1 \
              WHERE agent_id = $1 AND gate_state = 'none'",
         )
@@ -1598,9 +1730,10 @@ async fn insert_row(
 ) -> anyhow::Result<String> {
     Ok(sqlx::query_scalar(
         "INSERT INTO agent (agent_id, name, box, author, gate_fingerprint, admin_fingerprint, \
-         gate_authority, admin_authority, setup_running, gate_state) \
+         gate_authority, admin_authority, setup_running, gate_state, gate_state_at, admin_state_at) \
          VALUES ($7, $1, $2, $3, $4, $5, CASE WHEN $4::text IS NULL THEN NULL ELSE $6 END, $6, $8, \
-           CASE WHEN $4::text IS NULL THEN 'none' ELSE 'live' END) RETURNING agent_id",
+           CASE WHEN $4::text IS NULL THEN 'none' ELSE 'live' END, clock_timestamp(), clock_timestamp()) \
+         RETURNING agent_id",
     )
     .bind(row.name)
     .bind(row.r#box)
@@ -1888,8 +2021,8 @@ impl Store {
                     .await?;
                 let affected = sqlx::query(
                     "UPDATE agent SET box = $3, \
-                       gate_fingerprint = NULL, gate_state = 'none', gate_state_at = now(), \
-                       admin_fingerprint = $4, admin_state = 'live', admin_state_at = now(), \
+                       gate_fingerprint = NULL, gate_state = 'none', gate_state_at = clock_timestamp(), \
+                       admin_fingerprint = $4, admin_state = 'live', admin_state_at = clock_timestamp(), \
                        gate_authority = NULL, admin_authority = $5, \
                        gate_link_at = CASE WHEN gate_connected THEN now() ELSE gate_link_at END, \
                        admin_link_at = CASE WHEN admin_connected THEN now() ELSE admin_link_at END, \

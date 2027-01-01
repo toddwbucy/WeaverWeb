@@ -85,7 +85,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/hugging_face/mod.rs", "header", Reads),  // a header's range read
     ("src/hugging_face/mod.rs", "access", Reads),  // a `HEAD` of one file
     ("src/hugging_face/pull.rs", "work", Reads),   // the idle puller's wait for its wake
-    ("src/hugging_face/pull.rs", "download", Reads), // a read of a file's body
+    ("src/hugging_face/pull.rs", "filled", Reads), // a read of a file's body
     ("src/hugging_face/pull.rs", "fetch", Reads),  // a fetch's answer, its body not read
     ("src/last_words.rs", "of_load", Reads),       // the window's next event, after a load refused
     ("src/link/catch.rs", "send", Channel), // the catch's frames, owed and sent again where one waits past it
@@ -114,6 +114,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/listener.rs", "credential_stands", Reads), // the sweep's read of the register
     ("src/link/listener.rs", "prove_lock", Channel),
     ("src/link/listener.rs", "quiesce", Join), // the connections, aborted after the grace
+    ("src/link/listener.rs", "writes_end", Join), // the asks' own writes, aborted after the grace
     ("src/link/listener.rs", "send", Channel),
     ("src/link/listener.rs", "enqueue", Channel),
     ("src/link/listener.rs", "drain_writer", Join),
@@ -165,7 +166,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/surfaces/loop_page.rs", "reload", Join),    // the reload, 202 pending
     ("src/surfaces/reading.rs", "verb_shown", Join),  // a verb's answer, 202
     ("src/surfaces/reading.rs", "turn_shown", Join),  // a turn's answer, 202
-    ("src/surfaces/trace_settings.rs", "landed_within", Join), // the trace setting's answer
+    ("src/surfaces/trace_settings.rs", "landed_within", Channel), // the trace setting's answer
     ("src/surfaces/trace_settings.rs", "drop_run", Join), // the catch's writer, which takes the drop past the page's wait
     ("src/pack_job.rs", "run", Channel), // the server's stop, seen between two turns
     ("src/trace_reader.rs", "stopped_within", Channel), // the server's stop, seen in the reader's rest

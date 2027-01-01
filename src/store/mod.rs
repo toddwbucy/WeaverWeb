@@ -111,6 +111,9 @@ use sqlx::postgres::PgPoolOptions;
 #[derive(Clone)]
 pub struct Store {
     pub pool: PgPool,
+    /// The tuples whose latest answered check has no row, shared by every
+    /// clone (Spec 6.2, step 3).
+    unkept_checks: model_check::Unkept,
 }
 
 impl Store {
@@ -127,7 +130,15 @@ impl Store {
         may_make_the_trace_schema(&mut *pool.acquire().await?).await?;
         sqlx::migrate!("./migrations").run(&pool).await?;
 
-        Ok(Self { pool })
+        Ok(Self::of(pool))
+    }
+
+    /// A store over a pool whose schema already stands.
+    pub(crate) fn of(pool: PgPool) -> Self {
+        Self {
+            pool,
+            unkept_checks: Default::default(),
+        }
     }
 }
 

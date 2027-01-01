@@ -114,9 +114,27 @@ pub(crate) async fn next(o: &mut Operated) -> ToClient {
     }
 }
 
+/// **The next frame that is no `show` of the server's own**, each of those
+/// answered in transition, which says nothing: a page that is opened whole asks
+/// one where the agent's last word is more than ten seconds old, so a slow run
+/// of a test meets it.
+pub(crate) async fn due(o: &mut Operated) -> ToClient {
+    loop {
+        match next(o).await {
+            ToClient::Verb { id, verb, .. } if verb == "show" => in_transition(o, id).await,
+            frame => return frame,
+        }
+    }
+}
+
+pub(crate) async fn in_transition(o: &mut Operated, id: u64) {
+    let state = json!({"kind": "in_transition", "constituents": [4100]});
+    says(o, id, Ok(answer("show", state, 0))).await;
+}
+
 /// The next frame is a replay's ask: its id, its session and its digest.
 pub(crate) async fn ask_of(o: &mut Operated) -> (u64, String, String) {
-    match next(o).await {
+    match due(o).await {
         ToClient::Replay {
             id,
             session,
@@ -129,7 +147,7 @@ pub(crate) async fn ask_of(o: &mut Operated) -> (u64, String, String) {
 }
 
 async fn part_of(o: &mut Operated, ask: u64, n: u64) -> Vec<u8> {
-    match next(o).await {
+    match due(o).await {
         ToClient::ReplayPart { id, n: of, bytes } if (id, of) == (ask, n) => {
             let engine = base64::engine::general_purpose::STANDARD;
             engine.decode(&bytes.0).unwrap()
@@ -156,8 +174,7 @@ async fn turns_over(o: &mut Operated) {
     let ToClient::Verb { id, .. } = next(o).await else {
         panic!("a show is due");
     };
-    let state = json!({"kind": "in_transition", "constituents": [4100]});
-    says(o, id, Ok(answer("show", state, 0))).await;
+    in_transition(o, id).await;
 }
 
 /// The agent's answer to the next `show`.

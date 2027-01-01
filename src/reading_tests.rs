@@ -152,7 +152,7 @@ async fn an_agent_whose_name_a_pairing_refuses_still_opens() {
     };
     let (_, _, register) = send_as(&rig.app, "GET", "/admin/agents", None, &admin_session).await;
     assert!(
-        register.contains("For an agent the appliance&#39;s own script will make, the name is a lowercase letter, then lowercase letters and digits, 2 to 16 characters in all, never gatecon or stack, and never one that begins with admin."),
+        register.contains("For an agent the appliance&#39;s own script will make, the name is a lowercase letter, then lowercase letters and digits, 2 to 16 characters in all, never gatecon or pair or stack, and never one that begins with admin."),
         "{register}"
     );
     for name in ["my-agent", "TestAgent"] {

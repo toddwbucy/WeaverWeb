@@ -36,6 +36,9 @@ struct Plan {
     #[serde(default)]
     runs_not_held: Vec<String>,
     last_turn: Option<String>,
+    /// What the program adds to a `ready` line: the turn's state was short
+    /// (`weaver-analysis-web-contract`, `state_lost`).
+    note: Option<String>,
 }
 
 /// What the tab says of a replay of the open turn, and whether the way to it is
@@ -241,13 +244,17 @@ impl Plan {
     /// program's sentence as it stands.
     fn said(&self, last: Option<String>) -> String {
         if self.state == "ready" {
-            return "This turn can be replayed.".to_owned();
+            return match &self.note {
+                Some(note) => format!("This turn can be replayed. {note}"),
+                None => "This turn can be replayed.".to_owned(),
+            };
         }
         let why = match self.reason.as_deref() {
             Some("prompt_run_not_held") => "its standing instructions were given in an earlier conversation, and the trace of that one is not kept.".to_owned(),
             Some("prompt_not_known") => "the trace does not show which standing instructions it had.".to_owned(),
             Some("not_asked") => "the model was not asked anything in it.".to_owned(),
             Some("context_not_known") => "the trace does not say what the model was given after its context was emptied.".to_owned(),
+            Some("further_model") => "the agent had asked a further model by then, and a conversation in which it did cannot be replayed yet.".to_owned(),
             Some("record_open") => "the trace that it needs has no end. It gets one when the agent is unloaded, and never where the agent broke off before that.".to_owned(),
             Some("run_plays_on") => return "This conversation was cut from another, and it is not yet possible to go back in it.".to_owned(),
             Some("record_past_bound") => "the trace that it needs is larger than the analysis program can read at once.".to_owned(),
@@ -270,6 +277,28 @@ impl Plan {
 mod tests {
     use super::*;
 
+    /// **A turn whose state was short says so beside its plan**, in the
+    /// program's own words, and a plan with no `note` says nothing more.
+    ///
+    /// Perturbation: leave the `note` out of the sentence.
+    #[test]
+    fn a_ready_plan_says_what_the_program_notes() {
+        let note = "The agent's state was short from turn t-2 on. The replay gives again what \
+                    the model was shown, and that is not all the record holds.";
+        let line = serde_json::json!({
+            "line": "replay", "run": "r", "turn": "t-2", "marks": [1], "state": "ready",
+            "state_lost": {"sequence": "40", "first_missing": "31", "from_turn": "t-2"},
+            "note": note,
+        });
+        let said = |line: serde_json::Value| {
+            let plan: Plan = serde_json::from_value(line).unwrap();
+            plan.said(None)
+        };
+        assert_eq!(said(line), format!("This turn can be replayed. {note}"));
+        let bare = serde_json::json!({"line": "replay", "state": "ready"});
+        assert_eq!(said(bare), "This turn can be replayed.");
+    }
+
     /// **Each word of the contract's list has a sentence of its own**, and a
     /// word that is not on it, or none, shows the program's sentence.
     #[test]
@@ -288,6 +317,7 @@ mod tests {
             ("prompt_not_known", "which standing instructions"),
             ("not_asked", "not asked anything"),
             ("context_not_known", "after its context was emptied"),
+            ("further_model", "asked a further model by then"),
             ("too_long", "no turn of it can be"),
             ("record_open", "has no end"),
             ("record_broken", "is missing"),

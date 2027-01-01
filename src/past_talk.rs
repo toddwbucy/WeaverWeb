@@ -77,6 +77,9 @@ pub struct PastTurn {
     /// none, the text of its first user message.
     pub asked: Option<String>,
     pub answer: Answer,
+    /// The answer's own words, which [`PastTurn::reply`] gives: `answer`
+    /// without the calls the model tried, none where it holds nothing else.
+    text: Option<String>,
     /// When it started, by the trace's own clock.
     pub at: Option<DateTime<Utc>>,
     /// **The system asked it and no person**: the turn in which an unload
@@ -125,7 +128,7 @@ impl PastTurn {
     /// Its whole reply, where it closed clean and the record holds it.
     pub fn reply(&self) -> Option<&str> {
         match (&self.end, &self.answer) {
-            (End::Replied, Answer::Said(said)) => Some(said),
+            (End::Replied, Answer::Said(_)) => self.text.as_deref(),
             _ => None,
         }
     }
@@ -399,10 +402,10 @@ pub(crate) fn read_run(
 #[derive(Default)]
 struct Open {
     asked: Option<String>,
-    /// Each generation's text, the last one's first, empty where it holds
+    /// Each generation's words, the last one's first, empty where it holds
     /// none. **A decode that uses tools writes one for each round**, the
     /// words before a tool's call among them.
-    said: Vec<String>,
+    said: Vec<Words>,
     /// Each decode the loop asked for, the last first.
     decodes: Vec<Decode>,
     /// The record lost lines of it, or a line was not carried.
@@ -422,6 +425,30 @@ struct Open {
     /// What came of each change, by the sequence of its record, which the
     /// ask met before it names.
     came: HashMap<u64, Came>,
+}
+
+/// **What one assistant message holds**: as the talk shows it, and its text
+/// alone, which is the reply, with no call the model only tried.
+#[derive(Default)]
+struct Words {
+    shown: String,
+    text: String,
+}
+
+impl Words {
+    /// The last words of `said`, whose last message is first. The calls that
+    /// the model tried after them and that were not read stand behind them.
+    fn last(said: Vec<Words>) -> Option<Words> {
+        let worded = said.iter().position(|words| !words.text.is_empty());
+        let most = worded.map_or(said.len(), |at| at + 1);
+        let mut shown: Vec<&str> = Vec::new();
+        for words in said[..most].iter().rev() {
+            shown.extend(Some(words.shown.as_str()).filter(|s| !s.is_empty()));
+        }
+        let shown = shown.join("\n");
+        let text = worded.map_or_else(String::new, |at| said[at].text.clone());
+        (!shown.is_empty()).then_some(Words { shown, text })
+    }
 }
 
 /// **One decode the loop asked for**, by its `loop.ask`, which the harness
@@ -563,7 +590,7 @@ impl Open {
         whole: bool,
         last: bool,
     ) -> PastTurn {
-        let decoded = self.said.iter().any(|text| !text.is_empty());
+        let decoded = self.said.iter().any(|words| !words.text.is_empty());
         let system = last && !self.asks && !self.broke && matches!(self.reply, Reply::Nothing);
         if system {
             // Its summary went to no one, and is what there is to read of it.
@@ -576,9 +603,15 @@ impl Open {
                 why = Some(if place.is_none() { UNTOLD } else { WORDLESS });
                 place.map(|place| self.said.swap_remove(place))
             }
-            _ => self.said.into_iter().find(|text| !text.is_empty()),
+            _ => Words::last(self.said),
         };
-        let said = said.filter(|text| !text.is_empty());
+        let (said, text) = match said.filter(|words| !words.shown.is_empty()) {
+            Some(words) => (
+                Some(words.shown),
+                Some(words.text).filter(|t| !t.is_empty()),
+            ),
+            None => (None, None),
+        };
         let nothing = matches!(self.reply, Reply::Nothing);
         let words = match self.reply {
             Reply::Own(words) => Some(words),
@@ -592,8 +625,14 @@ impl Open {
             Some(why) => End::Broke(why.clone()),
         };
         self.rows.reverse();
+        // The loop's own words are the reply as they stand.
+        let text = match &words {
+            Some(Ok(words)) => Some(words.clone()),
+            _ => text,
+        };
         PastTurn {
             key,
+            text,
             asked: self.asked,
             answer: match (words, said, self.closed) {
                 (Some(Ok(words)), _, Some(_)) => Answer::Said(words),
@@ -811,7 +850,10 @@ impl Backwards {
                 }
             }
             "message.assistant" => {
-                let said = text_of(payload).unwrap_or_default();
+                let said = Words {
+                    shown: shown_of(payload).unwrap_or_default(),
+                    text: text_of(payload).unwrap_or_default(),
+                };
                 let held = self.held(turn);
                 // The first met of a decode is its last, which is its answer.
                 if let Some(decode) = held.decodes.last_mut() {
@@ -893,12 +935,35 @@ fn joined(pending: &mut Vec<Vec<u8>>) -> Vec<u8> {
 /// `text` of its parts of type `text`, joined by a newline. Other parts, a
 /// tool's call among them, are left out. None where no text stands.
 fn text_of(payload: Option<&Value>) -> Option<String> {
+    joined_parts(payload, false)
+}
+
+/// The words before a call the model tried (`unrecovered_call`), so that it
+/// reads neither as the model's prose nor as a call that ran.
+const TRIED: &str = "The model tried a tool call that was not read, so it did not run:";
+
+/// **An assistant message as the talk shows it**: its text, and each call the
+/// model tried that the parse could not recover, in its place among the text,
+/// after [`TRIED`].
+fn shown_of(payload: Option<&Value>) -> Option<String> {
+    joined_parts(payload, true)
+}
+
+fn joined_parts(payload: Option<&Value>, tried: bool) -> Option<String> {
     let text = match payload?.get("content")? {
         Value::String(s) => s.clone(),
         Value::Array(parts) => parts
             .iter()
-            .filter(|p| p.get("type").and_then(Value::as_str) == Some("text"))
-            .filter_map(|p| p.get("text").and_then(Value::as_str))
+            .filter_map(|p| {
+                let member = |name| p.get(name).and_then(Value::as_str);
+                match member("type")? {
+                    "text" => member("text").map(str::to_owned),
+                    "unrecovered_call" if tried => {
+                        member("fragment").map(|f| format!("{TRIED}\n{f}"))
+                    }
+                    _ => None,
+                }
+            })
             .collect::<Vec<_>>()
             .join("\n"),
         _ => return None,

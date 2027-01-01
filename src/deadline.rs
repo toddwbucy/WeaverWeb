@@ -56,7 +56,8 @@ tokio::task_local! {
 
 /// **The COMMIT of the step [`until_commit`] bounds is going out**, called
 /// by `store::commit::commit_with_outcome` just before it sends an act's
-/// COMMIT, in the poll that sends it. A no-op outside such a step.
+/// COMMIT, in the poll that sends it, and by each other commit a bounded step
+/// sends. A no-op outside such a step.
 ///
 /// The mark precedes the COMMIT's write, never follows it, so the step is
 /// never cut once the COMMIT may have reached the store. sqlx 0.9.0 writes

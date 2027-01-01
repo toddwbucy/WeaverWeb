@@ -94,6 +94,8 @@ pub struct Session {
     /// credential re-enrolled after a reset is not this passkey; `None` for
     /// a session a sign-in token opened (Spec 2.8).
     pub passkey_id: Option<String>,
+    /// When this use read it, by the database's clock: the request had begun.
+    pub read_at: chrono::DateTime<chrono::Utc>,
 }
 
 impl Session {
@@ -478,7 +480,7 @@ async fn read(
     digest: &str,
 ) -> anyhow::Result<Option<(Session, Option<Ended>)>> {
     let Some(row) = sqlx::query(
-        "SELECT s.session_id, s.person_id, p.name, s.passkey_id, \
+        "SELECT s.session_id, s.person_id, p.name, s.passkey_id, now() AS read_at, \
          s.closed_at IS NOT NULL AS closed, \
          NOT p.enabled AS disabled, \
          s.passkey_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM passkey k \
@@ -515,6 +517,7 @@ async fn read(
         person_id: row.try_get("person_id")?,
         name: row.try_get("name")?,
         passkey_id: row.try_get("passkey_id")?,
+        read_at: row.try_get("read_at")?,
     };
     Ok(Some((session, ended)))
 }
@@ -816,5 +819,6 @@ struct OriginRefusedPage {
 /// The `Origin` check laid over a whole router, the server's and a test's
 /// alike, so no route that changes state stands outside it.
 pub fn guard(app: axum::Router, policy: Policy) -> axum::Router {
+    super::mark_sign_in_off(policy.standing.as_deref().map(Standing::name));
     app.layer(axum::middleware::from_fn_with_state(policy, origin_check))
 }

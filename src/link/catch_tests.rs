@@ -2657,6 +2657,78 @@ async fn a_gap_is_said_by_the_setting_its_drop_happened_under() {
     );
 }
 
+/// **After a server's start, and past lines reported taken, a gap's cause is not
+/// known until the feed says the setting** (Spec 7.11): `on_full` turned to `mark_gap` and back to `hold` before
+/// the restart, so the gap that was pending is said as neither. So is one after an
+/// event under a setting not yet named. A `mark_gap` that comes after the start is
+/// said, and so is `hold` once a worker line stands after the line that names it.
+///
+/// Perturbations: take the open run's setting as the one in force at the start, and
+/// line 6 is said as `hold`'s; hold the span as known from the first event on, and
+/// line 8 is said with no word of its cause; keep the setting over a `gone`, and
+/// line 21 is said as `hold`'s.
+#[tokio::test]
+async fn a_gap_after_a_start_says_that_its_cause_is_not_known() {
+    let Some(mut rig) = rig().await else { return };
+    let gap = |lines: u64| format!(r#""gap":{{"lines":{lines},"bytes":10}}"#);
+    let hold: String = r#""on_full":"hold""#.into();
+    let mark: String = r#""on_full":"mark_gap""#.into();
+    let lines = chain(
+        1,
+        ZEROS,
+        &[
+            feed(I01),
+            RUN.into(),
+            event(1),
+            mark.clone(),
+            hold.clone(),
+            gap(1),
+            event(2),
+            gap(2),
+            mark,
+            hold,
+            gap(3),
+            event(3),
+            gap(4),
+        ],
+    );
+    let row = store_lines(&mut rig, &lines[..5]).await;
+    let (catch, _tasks) = start_on(&rig, crate::traceview::TraceViews::new())
+        .await
+        .unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::channel(64);
+    catch.instance(&rig.karl.id, I01, tx).await.unwrap();
+    for (i, bytes) in lines.iter().enumerate().skip(5) {
+        let n = i as u64 + 1;
+        catch
+            .line(&rig.karl.id, I01, n, bytes.clone())
+            .await
+            .unwrap();
+    }
+    catch.gone(&rig.karl.id, I01, 21).await.unwrap();
+    let past = chain(21, ZEROS, &[gap(5)]).remove(0);
+    catch.line(&rig.karl.id, I01, 21, past).await.unwrap();
+    rig.wait_feed("line 21", |row| row.last_n == 21).await;
+    let said: Vec<(u64, String)> = rig
+        .breaks(&row.feed_id)
+        .await
+        .into_iter()
+        .filter(|b| b.kind == "gap")
+        .map(|b| (b.n, b.said))
+        .collect();
+    let has = [
+        (6, "the cause is not known"),
+        (8, "the cause is not known"),
+        (11, "while its buffer was full"),
+        (13, "closed the run's intake"),
+        (21, "the cause is not known"),
+    ];
+    assert_eq!(said.len(), has.len(), "{said:?}");
+    for ((n, said), (at, words)) in said.iter().zip(has) {
+        assert!(*n == at && said.contains(words), "line {n}: {said}");
+    }
+}
+
 /// **A run's drop as the catalog keeps it**, written as the drop's own
 /// transaction writes it, its file left for the test to keep or remove: the
 /// drop's act, its order and its files, is `trace_settings_tests`'.
@@ -5373,7 +5445,9 @@ async fn goes_at_a_later_commit(quiet: bool) {
 }
 
 /// The refusal that ends a connection whose feed could not be read, and the
-/// close that follows it.
+/// close that follows it. **The opening's `trace_full` may come between the
+/// two**: it is asked in a task of its own, and an admin-con that was refused
+/// reads no more.
 async fn refused_and_closed(fake: &mut Fake) {
     loop {
         match fake.recv().await {
@@ -5384,6 +5458,12 @@ async fn refused_and_closed(fake: &mut Fake) {
             Some(_) => {}
             None => panic!("no refusal before the close, or no close"),
         }
+    }
+    while let Some(frame) = fake.recv().await {
+        assert!(
+            matches!(frame, ToClient::TraceFull { .. }),
+            "after the refusal: {frame:?}"
+        );
     }
     assert!(fake.closed().await);
 }
@@ -5596,4 +5676,47 @@ async fn breaks_past_the_bound_are_counted_and_said_as_one() {
             .count(),
         1
     );
+}
+
+/// **An instance that comes back stops no later one** (#702): the agent's
+/// machine was set back, so its service names the first instance again. The
+/// second's feed stands as it is, the alert and the page say that nothing is
+/// caught, and the third instance's lines are stored.
+///
+/// Perturbations: ask the store for no earlier feed of the instance, and the
+/// third instance's lines are never stored; leave `came_back` standing at a
+/// new instance, and the page still says that nothing is caught.
+#[tokio::test]
+async fn an_instance_that_comes_back_stops_no_later_one() {
+    let Some(mut rig) = rig().await else {
+        return;
+    };
+    for instance in [I01, I02] {
+        rig.instance(instance).await;
+        let lines = chain(1, ZEROS, &[feed(instance), RUN.into(), event(1)]);
+        for (i, bytes) in lines.iter().enumerate() {
+            rig.send(instance, i as u64 + 1, bytes).await;
+        }
+        rig.stored(instance, 3).await;
+    }
+    let stood = rig.feed().await;
+    rig.instance(I01).await;
+    let said = alert(
+        &rig.lab,
+        &rig.karl.id,
+        "trace of an earlier state not caught",
+    )
+    .await;
+    assert!(said.is_some_and(|s| s.contains(I01)), "no alert of it");
+    let catch = rig.lab.listener.catch().unwrap();
+    assert!(catch.standing(&rig.karl.id).came_back);
+    assert_eq!(rig.feed().await, stood);
+
+    rig.instance(I03).await;
+    let lines = chain(1, ZEROS, &[feed(I03), RUN.into(), event(1)]);
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I03, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I03, 3).await;
+    assert!(!catch.standing(&rig.karl.id).came_back);
 }

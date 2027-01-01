@@ -52,10 +52,12 @@ pub(crate) fn app(s: &Store, passkeys: Option<Passkeys>) -> axum::Router {
     gate::guard(
         crate::surfaces::routes(policy.clone())
             .merge(crate::surfaces::script_policy(enroll::routes(
+                policy.clone(),
                 passkeys.clone(),
             )))
             .merge(crate::surfaces::script_policy(
                 crate::surfaces::sign_in::routes(
+                    policy.clone(),
                     passkeys.clone(),
                     &[crate::config::SignInMethod::Passkey],
                 ),

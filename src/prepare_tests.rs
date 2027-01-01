@@ -623,24 +623,26 @@ async fn the_grant_carrying_seed_is_checked_with_one_refusal_record() {
 
 /// **The agent full offers no Declare** (Spec 6.4; WeaverAgent's planned
 /// bound of 32 entries): with 32 live, Declare is disabled with its reason,
-/// and a declaration posted anyway is refused with the same sentence.
+/// and a declaration posted anyway is refused with the same sentence. An
+/// entry retired through htmx offers Declare again beside its own part.
 ///
-/// Perturbation: offer Declare whatever the count, and the full page
-/// offers it.
+/// Perturbations: offer Declare whatever the count, and the full page
+/// offers it; or leave Declare out of the answer to an entry's own write.
 #[tokio::test]
 async fn the_agent_full_offers_no_declare() {
     let Some((o, _, _)) = prepared().await else {
         return;
     };
     let karl: AgentId = o.karl.parse().unwrap();
+    let mut last = None;
     for n in 0..ENTRIES_MOST {
-        declare(o.rig.store(), &o.bea, &karl, &format!("k{n}"), Shape::Text).await;
+        last = Some(declare(o.rig.store(), &o.bea, &karl, &format!("k{n}"), Shape::Text).await);
     }
     let (_, _, page) = plain(&o.rig.app, "GET", &page_of(&o.karl), None, &o.bea_session).await;
     assert!(page.contains("32 of 32 live entries."), "{page}");
     assert!(
         page.contains(&format!(
-            "<button type=\"submit\" class=\"verb\" disabled aria-describedby=\"declare-why\">Declare</button><span class=\"why\" id=\"declare-why\">{}</span>",
+            "<button type=\"submit\" class=\"verb\" id=\"declare-go\" disabled aria-describedby=\"declare-why\">Declare</button><span class=\"why\" id=\"declare-why\">{}</span>",
             full_said()
         )),
         "{page}"
@@ -654,6 +656,18 @@ async fn the_agent_full_offers_no_declare() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{said}");
     assert!(said.contains(&full_said()), "{said}");
+
+    let (entry, _) = last.unwrap();
+    let uri = format!("/agents/{}/prepare/entries/{entry}", o.karl);
+    let (status, _, said) = htmx(&o.rig.app, &uri, "act=retire&version=1", &o.bea_session).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert!(said.contains("31 of 32 live entries."), "{said}");
+    let offered = r#"id="declare-go" hx-swap-oob="true">Declare</button>"#;
+    assert!(said.contains(offered), "{said}");
+    assert!(
+        said.contains(r#"id="declare-why" hx-swap-oob="true"></span>"#),
+        "{said}"
+    );
 }
 
 /// **A head not of its entry's shape is marked** (Spec 6.4): a shape
@@ -1841,4 +1855,38 @@ async fn seed_is_refused_while_a_change_is_held() {
     .await
     .unwrap();
     assert_eq!((seeds, held), (0, 1));
+}
+
+/// **The answer to saving one entry's value does not redraw another entry's
+/// value form**, which may hold unsaved text (#428).
+///
+/// Perturbation: drop the `narrow` of the htmx answer, and saving B answers
+/// A's form too.
+#[tokio::test]
+async fn saving_one_entry_leaves_the_others_forms_standing() {
+    let Some((o, _, _)) = prepared().await else {
+        return;
+    };
+    let app = &o.rig.app;
+    let karl: AgentId = o.karl.parse().unwrap();
+    let (a, _) = declare(o.rig.store(), &o.bea, &karl, "first", Shape::Object).await;
+    let (b, _) = declare(o.rig.store(), &o.bea, &karl, "second", Shape::Object).await;
+    let form_of_a = format!("/agents/{}/prepare/entries/{a}/drafts", o.karl);
+    let at_b = format!("/agents/{}/prepare/entries/{b}/drafts", o.karl);
+    let (_, _, page) = plain(app, "GET", &page_of(&o.karl), None, &o.bea_session).await;
+    assert!(page.contains(&form_of_a), "A's form is on the page: {page}");
+
+    let (status, _, said) = htmx(
+        app,
+        &at_b,
+        &value_form("{\"marked\":\"of-b\"}", "typed", 0),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert!(said.contains("of-b"), "B's new value is answered: {said}");
+    assert!(
+        !said.contains(&form_of_a),
+        "saving B redrew A's value form: {said}"
+    );
 }

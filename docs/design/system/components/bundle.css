@@ -318,8 +318,9 @@ label { font: var(--type-label); color: var(--dim); }
 /* A button's words wrap within it, a long decision option or a config's file name, its height growing from the control's rather than fixed (Controls). */
 .pane button { height: auto; min-height: var(--control-h); }
 .pane button.verb { min-height: var(--control-h-verb); }
-/* A row's several actions are forms side by side in its cell (Controls). */
-td > form { display: inline-flex; gap: var(--space-2); align-items: center; margin: 0 var(--space-2) var(--space-1) 0; }
+/* A row's several actions are forms side by side in its cell, and a form of many parts, a role's
+   boxes, goes on in the next line (Controls). */
+td > form { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: 0 var(--space-2) var(--space-1) 0; }
 /* A secret, the enrollment token, is typed in a password input, drawn as the text input is (Controls). */
 input[type=password] { height: var(--control-h); padding: 0 var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--inset); font: var(--type-control); }
 /* At phone width a grid's columns stack, the main column first (Workspace). */

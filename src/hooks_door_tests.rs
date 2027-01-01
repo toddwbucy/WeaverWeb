@@ -2773,7 +2773,8 @@ async fn a_force_close_cut_at_its_failed_outcome_says_what_the_folder_is_left_as
 /// answers the closed line, the `brief` listing nothing and the `changes`
 /// laying no `reference/facts.md`. Perturbations: take the second read out
 /// of `brief`, and it lists the closed folder and answers its files; take
-/// it out of `changes`, and the note is laid in the closed folder.
+/// it out of the read `changes` makes under the reservation, and the note is
+/// laid in the closed folder.
 #[tokio::test]
 async fn a_brief_and_a_changes_read_the_mark_again_before_they_list_or_lay() {
     const KEY: i64 = 5_190_002;
@@ -3624,4 +3625,209 @@ async fn a_switch_to_the_column_drops_the_requests_and_a_force_close_none() {
     let end = row.end.expect("dropped");
     assert_eq!(end.word, "dropped");
     assert_eq!(end.by.as_deref(), Some("ada"), "the switch's person");
+}
+
+/// **A `changes` whose first read found `hooks` lays nothing once a switch
+/// to `column` has committed** (#512): its laying takes the agent's
+/// reservation and reads the path again under it, and it answers the
+/// column's line.
+/// Perturbation: lay the facts in `changes` without
+/// `reserved_under_hooks`, and the note stands in the column's folder.
+#[tokio::test]
+async fn a_changes_lays_nothing_once_the_column_holds_the_agent() {
+    const KEY: i64 = 5_120_002;
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let store = rig.o.rig.store().clone();
+    rig.hooks().await;
+    // The session's earlier ask, which `changes` counts from.
+    assert!(matches!(rig.ask("brief").await, Answer::Brief { .. }));
+    for sql in [
+        format!(
+            "CREATE FUNCTION wwt_wait_at_the_changes() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN PERFORM pg_advisory_xact_lock({KEY}); RETURN NEW; END $$"
+        ),
+        "CREATE TRIGGER wwt_wait_at_the_changes BEFORE INSERT ON audit FOR EACH ROW \
+         WHEN (NEW.action = 'hooks changes' AND NEW.answers IS NULL \
+         AND NEW.refusal IS NULL) EXECUTE FUNCTION wwt_wait_at_the_changes()"
+            .to_owned(),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&store.pool)
+            .await
+            .unwrap();
+    }
+    let mut holder = store.pool.acquire().await.unwrap();
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(KEY)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let changes = rig.spawn_ask("changes", serde_json::json!({}));
+    // **The ask waits at its first record**, past its first read of the path.
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database \
+             WHERE d.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted",
+        )
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+        if waiting == 1 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < until,
+            "the ask never reached its first record"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    // An act answered since the session's last ask, so `changes` has
+    // something to say and lays the note again.
+    let first = store
+        .audit_first(
+            crate::store::audit::Principal::Server,
+            crate::store::audit::Target::Agent(&rig.o.karl),
+            "lay-schema",
+        )
+        .await
+        .unwrap();
+    store.audit_outcome(&first, true).await.unwrap();
+    let (status, body) = rig.switch("column", 1).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let held = store.agent_path(&rig.karl()).await.unwrap();
+    assert_eq!((held.path, held.version), (HeldPath::Column, 2));
+    assert!(!rig.folder().join("reference/facts.md").exists());
+    sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(KEY)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    drop(holder);
+    let answer = changes.await.unwrap();
+    assert!(
+        !rig.folder().join("reference/facts.md").exists(),
+        "the changes laid its note in the column's folder, and answered {answer:?}"
+    );
+    match answer {
+        Answer::Changes { text } => assert_eq!(text, notes::column_line("karl")),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// **A hooks turn's later row holds what moved, not the whole listing**
+/// (#510), so a file that did not move is in no later row.
+///
+/// Perturbation: keep the whole listing in every row.
+#[tokio::test]
+async fn a_later_turns_row_holds_no_unmoved_file() {
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    rig.hooks().await;
+    let store = rig.o.rig.store();
+    std::fs::write(rig.folder().join("kept.py"), b"x = 1\n").unwrap();
+    std::fs::write(rig.folder().join("loop.py"), b"print(1)\n").unwrap();
+    assert!(matches!(rig.ask("brief").await, Answer::Brief { .. }));
+    let last_row = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT to_jsonb(t)::text FROM hooks_turn t ORDER BY turn_id DESC LIMIT 1",
+        )
+        .fetch_one(&store.pool)
+        .await
+        .unwrap()
+    };
+    let first = last_row().await;
+    assert!(
+        first.contains("kept.py"),
+        "the first row names the file: {first}"
+    );
+    tokio::time::sleep(crate::hooks::LISTED_EVERY).await;
+    std::fs::write(rig.folder().join("loop.py"), b"print(2)\n").unwrap();
+    assert_eq!(
+        rig.ask("turn_ended").await,
+        Answer::TurnEnded { recorded: true }
+    );
+    let second = last_row().await;
+    assert!(second.contains("loop.py"), "{second}");
+    assert!(
+        !second.contains("kept.py"),
+        "the second row stores a file that did not move: {second}"
+    );
+}
+
+/// **The last listing is the last whole one with each later row's difference**
+/// (#510), a row that holds its whole listing, as every row did before, read as
+/// it stands, and the whole is kept again after `WHOLE_EVERY` rows.
+///
+/// Perturbations: leave a later row's added, changed or removed files out of
+/// the reading; or never keep the whole again.
+#[tokio::test]
+async fn the_last_listing_is_read_from_what_moved() {
+    use crate::store::hooks::WHOLE_EVERY;
+    let Some(rig) = Rig::new(Who::Bea, known()).await else {
+        return;
+    };
+    let store = rig.o.rig.store();
+    let agent: AgentId = rig.o.karl.parse().unwrap();
+    let file = |path: &str, size: u64| crate::claude::asks::ListedFile {
+        path: path.to_owned(),
+        owner: Some(7),
+        size,
+        kind: crate::claude::asks::ListedKind::File,
+        sha256: Some(format!("{size:064x}")),
+    };
+    let listed = async |listing: &[crate::claude::asks::ListedFile]| {
+        let first = crate::store::audit::draw_audit_id();
+        let (person, asked) = (rig.o.bea.as_str(), "turn_ended");
+        store
+            .hooks_turn_record(&agent, person, "s", asked, &first, listing, false)
+            .await
+            .unwrap()
+    };
+    let whole = async || -> Vec<i32> {
+        sqlx::query_scalar("SELECT jsonb_array_length(listing) FROM hooks_turn ORDER BY turn_id")
+            .fetch_all(&store.pool)
+            .await
+            .unwrap()
+    };
+    assert_eq!(store.hooks_last_listing(&agent).await.unwrap(), None);
+    let turns = [
+        vec![file("a", 1), file("b", 1), file("c", 1)],
+        vec![file("a", 1), file("b", 2), file("d", 1)],
+        vec![file("a", 1), file("c", 3), file("d", 1)],
+        vec![],
+        vec![file("e", 1)],
+    ];
+    for now in &turns {
+        assert!(listed(now).await.is_some());
+        let read = store.hooks_last_listing(&agent).await.unwrap();
+        assert_eq!(read.as_ref(), Some(now));
+        assert_eq!(listed(now).await, None, "nothing moved");
+    }
+    assert_eq!(whole().await, [3, 0, 0, 0, 0]);
+
+    // A row of the older rule, its whole listing beside what moved.
+    sqlx::query(
+        "INSERT INTO hooks_turn (agent_id, person_id, claimed_session, asked, first_record, \
+         cut, added, changed, removed, listing) SELECT agent_id, person_id, claimed_session, \
+         asked, first_record, cut, $1, changed, '[]', $1 FROM hooks_turn \
+         ORDER BY turn_id DESC LIMIT 1",
+    )
+    .bind(serde_json::to_value([file("old", 1)]).unwrap())
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    let read = store.hooks_last_listing(&agent).await.unwrap();
+    assert_eq!(read, Some(vec![file("old", 1)]));
+
+    for n in 0..=WHOLE_EVERY as u64 {
+        assert!(listed(&[file("old", 2 + n)]).await.is_some());
+    }
+    let whole = whole().await;
+    let (last, since) = whole.split_last().unwrap();
+    assert_eq!(*last, 1);
+    assert!(since[since.len() - WHOLE_EVERY..].iter().all(|n| *n == 0));
 }

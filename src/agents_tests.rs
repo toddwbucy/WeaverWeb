@@ -2464,6 +2464,72 @@ async fn the_admins_revoke_and_rotation_of_a_gate_not_enrolled_are_refused_not_e
     assert_eq!(states(s, &id).await, ("none".into(), "revoked".into()));
 }
 
+/// **A paired agent is not rotated** (Spec 2.13): the Register page says why in
+/// the place of the button, and a rotation that is posted is refused before any
+/// record, with the row as it was. One registered by hand is rotated.
+///
+/// Perturbations: offer the button to every agent; drop step three's check and
+/// the store's, and the rotation lands.
+#[tokio::test]
+async fn a_paired_agent_is_offered_no_rotation_and_refused_one() {
+    let Some(rig) = rig().await else { return };
+    let s = rig.store();
+    let (ada, session) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    let (by_hand, _) = rig.register(&session, "box-a", "karl").await;
+    let (paired, _) = rig.register(&session, "box-b", "kevin").await;
+    sqlx::query(
+        "INSERT INTO agent_setup (setup_id, name, begun_by, agent_id, paired_as, paired_at) \
+         VALUES ('st-0000000000000001', 'kevin', $1, $2, 'pair', now())",
+    )
+    .bind(&ada)
+    .bind(&paired)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let stands = || async {
+        let row: (i64, Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT version, gate_fingerprint, admin_fingerprint FROM agent WHERE agent_id = $1",
+        )
+        .bind(&paired)
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+        let records: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit WHERE target_id = $1 AND action = 'rotate'",
+        )
+        .bind(&paired)
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+        (row, records)
+    };
+    let before = stands().await;
+    let (_, _, page) = send_as(&rig.app, "GET", "/admin/agents", None, &session).await;
+    let rows: Vec<&str> = page.split("<tr>").collect();
+    let row_of = |id: &str| *rows.iter().find(|row| row.contains(id)).unwrap();
+    assert!(row_of(&by_hand).contains("/admin/agents/rotate"), "{page}");
+    let row = row_of(&paired);
+    assert!(!row.contains("/admin/agents/rotate"), "{row}");
+    assert!(row.contains("A paired agent is not rotated"), "{row}");
+    // A machine that is paired does not pair a second time.
+    let again = "make its machine again from the appliance file";
+    assert!(row.contains(again), "{row}");
+    assert!(row.contains("/admin/agents/retire"), "{row}");
+
+    let rotate = |id: &str| form(&[("agent", id)]);
+    let (status, _, said) = rig
+        .post("/admin/agents/rotate", rotate(&paired), &session)
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    assert!(said.contains("a paired agent is not rotated"), "{said}");
+    assert!(said.contains(again), "{said}");
+    assert_eq!(stands().await, before);
+    let (status, _, said) = rig
+        .post("/admin/agents/rotate", rotate(&by_hand), &session)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+}
+
 /// **The register page and the agent page say how many doors** (Spec 8), and
 /// gate-con's config carries the data door's address: with one door, both
 /// pages say "one door for both planes" and both configs name the one
@@ -2539,4 +2605,114 @@ async fn the_register_names_provision_once_above_its_title() {
         let mark = page.find(head).unwrap_or_else(|| panic!("{page}"));
         assert!(mark < page.find("<h1>").unwrap(), "{page}");
     }
+}
+
+/// **A register and a rotation dropped and stalled**, each let go inside its bound after
+/// its retry, leave the retry's credentials live (#161).
+///
+/// Perturbations: in `register_agent_in`, drop the look for a row written since the
+/// session's read, and the retry's row is retired; in the rotation, drop it, and the
+/// retry's fingerprints are replaced.
+#[tokio::test]
+async fn a_stalled_register_or_rotation_never_undoes_a_later_one() {
+    use crate::admin_tests::{answered, dropped_and_held};
+    let Some(rig) = rig().await else { return };
+    let s = rig.store();
+    let (ada, session) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    let live = || async {
+        sqlx::query_as::<_, (String, String, String)>(
+            "SELECT agent_id, gate_fingerprint, admin_fingerprint FROM agent \
+             WHERE box = 'box-a' AND name = 'karl' AND gate_state = 'live'",
+        )
+        .fetch_all(&s.pool)
+        .await
+        .unwrap()
+    };
+    let uri = "/admin/agents/register";
+    let ask = form(&[("box", "box-a"), ("name", "karl")]);
+    let release = dropped_and_held(&rig.app, &ada, &session, uri, ask).await;
+    let (id, _) = rig.register(&session, "box-a", "karl").await;
+    let registered = live().await;
+    release.notify_one();
+    answered(s, &ada, "register", 2).await;
+    assert_eq!(live().await, registered);
+
+    let (uri, ask) = ("/admin/agents/rotate", form(&[("agent", &id)]));
+    let release = dropped_and_held(&rig.app, &ada, &session, uri, ask.clone()).await;
+    let (status, _, page) = rig.post(uri, ask, &session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let rotated = live().await;
+    assert_ne!(rotated, registered);
+    release.notify_one();
+    answered(s, &ada, "rotate", 2).await;
+    assert_eq!(live().await, rotated);
+}
+
+/// The row's lock, which a revocation, a register and a rotation of it wait for.
+fn row_held(agent: &str) -> String {
+    format!("SELECT 1 FROM agent WHERE agent_id = '{agent}' FOR UPDATE")
+}
+
+/// The ask that revokes one plane of `agent`.
+fn revocation(agent: &str, plane: &str) -> (&'static str, String) {
+    let ask = form(&[("agent", agent), ("plane", plane)]);
+    ("/admin/agents/revoke", ask)
+}
+
+/// **A rotation asked while a revocation is still being written never brings the
+/// credential back** (#161), though the revocation's transaction began first.
+///
+/// Perturbation: write a revocation's time as its transaction's start, and the gate's
+/// plane is live again.
+#[tokio::test]
+async fn a_rotation_asked_before_a_revocation_landed_is_refused() {
+    use crate::admin_tests::one_behind_the_other;
+    let Some(rig) = rig().await else { return };
+    let s = rig.store();
+    let (_, session) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    let (id, _) = rig.register(&session, "box-a", "karl").await;
+    let rotation = ("/admin/agents/rotate", form(&[("agent", &id)]));
+    let writes = [revocation(&id, "gate"), rotation];
+    let ended = one_behind_the_other((s, &rig.app, &session), row_held(&id), writes).await;
+    assert_eq!(ended, [StatusCode::SEE_OTHER, StatusCode::CONFLICT]);
+    let states = "SELECT gate_state, admin_state FROM agent WHERE agent_id = $1";
+    let states: (String, String) = sqlx::query_as(states)
+        .bind(&id)
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(states, ("revoked".into(), "live".into()));
+}
+
+/// **A register asked while the live row's revocation is still being written makes no
+/// new one** (#161): it waits for that row, and looks again once the wait is over. One
+/// with nothing written since it was asked lands.
+///
+/// Perturbation: in `register_agent_in`, look for a later write before the live row is
+/// held, and a new row goes live past the revocation.
+#[tokio::test]
+async fn a_register_asked_before_a_revocation_landed_is_refused() {
+    use crate::admin_tests::one_behind_the_other;
+    let Some(rig) = rig().await else { return };
+    let s = rig.store();
+    let (_, session) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    let (id, _) = rig.register(&session, "box-a", "karl").await;
+    let (status, _, page) = {
+        let (uri, ask) = revocation(&id, "gate");
+        rig.post(uri, ask, &session).await
+    };
+    assert_eq!(status, StatusCode::SEE_OTHER, "{page}");
+    let register = form(&[("box", "box-a"), ("name", "karl")]);
+    let writes = [
+        revocation(&id, "admin"),
+        ("/admin/agents/register", register),
+    ];
+    let ended = one_behind_the_other((s, &rig.app, &session), row_held(&id), writes).await;
+    assert_eq!(ended, [StatusCode::SEE_OTHER, StatusCode::CONFLICT]);
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM agent WHERE box = 'box-a'")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 1, "a new row went live past the revocation");
+    rig.register(&session, "box-a", "karl").await;
 }

@@ -405,6 +405,63 @@ async fn an_unload_stopped_at_its_save_point_raises_the_prompt() {
     assert!(explaining.options.is_empty());
 }
 
+/// **An `unload` refused for the agent's files raises the prompt too**
+/// (#683), each word said plainly and one not known shown as it stands; a
+/// `save-point` refused so says why and asks nothing.
+///
+/// Perturbations: read `missed` as a string alone, and no dialog opens; drop
+/// the `save-point`'s own sentence, and its alert names the refusal alone.
+#[tokio::test]
+async fn an_unload_refused_for_the_agents_files_raises_the_prompt() {
+    let Some(mut o) = operated(&["show", "unload", "save-point", "force-unload"]).await else {
+        return;
+    };
+    says_loaded(&mut o, Some(STOOD)).await;
+    for (word, said) in [
+        ("store_full", "the agent's files, since their store is full"),
+        (
+            "store_failed",
+            "the agent's files, since their store did not take them",
+        ),
+        (
+            "time_out",
+            "the agent's files, since saving them took too long",
+        ),
+        (
+            "shell_con_lost",
+            "the agent's files, since the program that held them ended",
+        ),
+        ("store_odd", "the agent's files: store_odd"),
+    ] {
+        let object = json!({"kind": "save_point_not_taken", "missed": {"files": {"word": word}}});
+        let (_, shown) = asked_and_shown(&mut o, "unload", refused("unload", object, None)).await;
+        let shown = crate::page_words::decoded(&shown);
+        assert!(shown.contains("<dialog open>"), "{word}: {shown}");
+        assert!(
+            shown.contains(&format!("(missed: {said})")),
+            "{word}: {shown}"
+        );
+    }
+    let found = wait_alerts(&o.rig, &o.karl, "the prompt", |a| {
+        a.iter().any(|x| x.kind == "save_point_missed")
+    })
+    .await;
+    let prompt = found.iter().find(|a| a.kind == "save_point_missed");
+    let options = &prompt.unwrap().options;
+    assert_eq!(*options, ["save_point_then_unload", "force_unload"]);
+
+    let object = json!({"kind": "save_point_not_taken", "missed": {"files": {"word": "time_out"}}});
+    let refusal = refused("save-point", object, None);
+    let (_, shown) = asked_and_shown(&mut o, "save-point", refusal).await;
+    assert!(!shown.contains("<dialog"), "{shown}");
+    let why = "save-point refused: no save point was taken (missed: the agent's files, \
+               since saving them took too long)";
+    wait_alerts(&o.rig, &o.karl, "the save point's failure", |a| {
+        a.iter().any(|x| x.kind == "failed" && x.summary == why)
+    })
+    .await;
+}
+
 /// The run that a prompt of these tests is about.
 pub(crate) const STOOD: &str = "2026-12-31T20:00:00.000Z-karl-00000000000000a1";
 

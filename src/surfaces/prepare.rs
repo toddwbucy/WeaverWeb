@@ -463,6 +463,18 @@ struct Said {
     /// **The entry selected for Claude Code**, by its identity, from the
     /// page's query: the panel's tie where it is one of the entries drawn.
     tie: Option<String>,
+    /// **What a write answers htmx with**: its own part, never the other
+    /// entries' forms. None where the box is read whole.
+    part: Option<Part>,
+}
+
+/// The part of the entries' box one write redraws.
+#[derive(Clone)]
+enum Part {
+    /// One entry's box, by its identity.
+    Entry(String),
+    /// The declare form, and under it the box of the entry it declared.
+    Declare(Option<String>),
 }
 
 /// **One declared entry as its box draws it.**
@@ -587,16 +599,11 @@ pub fn difference(head: &str, value: &str) -> (Vec<DiffLine>, Option<String>) {
     (lines, cut)
 }
 
-/// **The entries' box**, the database view's whole box. Its scopes for the
-/// ring's Details column (one entry's box, or the declare form alone) left
-/// with the ring (Spec 6.5, act (e), R1), so `target`, `whole` and
-/// `declaring` each take one value until the database view goes.
+/// **The entries' box**, the database view's whole box, or one write's part
+/// of it ([`Part`]).
 pub(crate) struct EntriesView {
     pub(crate) agent_id: String,
-    /// The element each form's htmx answer is swapped into.
-    pub(crate) target: &'static str,
-    /// The whole box: its count, Claude Code's note and the note where none
-    /// is declared.
+    /// The whole box, with its notices; else one write's part of it.
     pub(crate) whole: bool,
     /// Whether the declare form is drawn (for a person who may write).
     pub(crate) declaring: bool,
@@ -610,12 +617,28 @@ pub(crate) struct EntriesView {
     pub(crate) typed: Typed,
     pub(crate) shapes: Vec<&'static str>,
     pub(crate) none_declared: &'static str,
+    /// Whether no entry is declared, whatever rows are drawn.
+    pub(crate) none_stands: bool,
     /// What became of Claude Code's last `proposed-state.json`: whether
     /// something of it landed nothing, and the sentence.
     pub(crate) claude_said: Option<(bool, String)>,
     /// **Whether each entry offers itself to Claude Code**, the panel's
     /// tie: where the panel writes.
     pub(crate) ask_about: bool,
+}
+
+impl EntriesView {
+    /// **Cut to one write's part** (#428): the other entries' forms may
+    /// hold text not yet saved, so the answer carries none of them.
+    fn narrow(&mut self, part: &Part) {
+        let (shown, declaring) = match part {
+            Part::Entry(entry) => (Some(entry.as_str()), false),
+            Part::Declare(entry) => (entry.as_deref(), true),
+        };
+        self.whole = false;
+        self.declaring = declaring;
+        self.rows.retain(|r| Some(r.entry_id.as_str()) == shown);
+    }
 }
 
 /// **The panel's tie**: the entry selected, where it is one drawn, its
@@ -815,7 +838,6 @@ async fn entries_view(
     Ok(EntriesView {
         ask_about: false,
         agent_id: agent.to_owned(),
-        target: "#state-entries",
         whole: true,
         declaring: true,
         count_said: format!("{} of {ENTRIES_MOST} live entries.", entries.len()),
@@ -831,6 +853,7 @@ async fn entries_view(
         }),
         shapes: Shape::ALL.iter().map(|s| s.word()).collect(),
         none_declared: NONE_DECLARED,
+        none_stands: entries.is_empty(),
         claude_said,
     })
 }
@@ -1047,6 +1070,7 @@ async fn answered(
         return finished(status, SeedFragment { s }.render());
     }
     let tie_entry = said.tie.clone();
+    let part = said.part.clone();
     let mut e = match entries_view(store, agent, &reader, said).await {
         Ok(e) => e,
         Err(e) => return not_read(status, wrote, e),
@@ -1059,6 +1083,9 @@ async fn answered(
     };
     e.ask_about = seams.cfg.claude_code && admin;
     if headers.contains_key("hx-request") {
+        if let Some(part) = &part {
+            e.narrow(part);
+        }
         return finished(status, Fragment { e }.render());
     }
     let read = async {
@@ -1219,6 +1246,7 @@ pub async fn declare(
             let said = Said {
                 outcome: Some(why.to_owned()),
                 typed: Some(typed),
+                part: Some(Part::Declare(None)),
                 ..Said::default()
             };
             return answered(
@@ -1262,6 +1290,7 @@ pub async fn declare(
     }
     let step_store = store.clone();
     let key = typed.key.clone();
+    let declared = entry_id.clone();
     let stepped = super::admin::step_four_with(&seams.policy, async move {
         let store = step_store;
         let first = store
@@ -1305,6 +1334,9 @@ pub async fn declare(
     let said = Said {
         outcome: Some(outcome),
         typed,
+        part: Some(Part::Declare(
+            (status == StatusCode::OK).then_some(declared),
+        )),
         ..Said::default()
     };
     answered(&store, seams, &headers, &agent, status, said).await
@@ -1392,6 +1424,7 @@ pub async fn revise(
                     outcome: Some(why.to_owned()),
                     at: Some(entry_id.clone()),
                     revising: revising(&asked),
+                    part: Some(Part::Entry(entry_id.clone())),
                     ..Said::default()
                 };
                 return answered(
@@ -1506,8 +1539,9 @@ pub async fn revise(
     let revising = if keep { revising(&asked) } else { None };
     let said = Said {
         outcome: Some(outcome),
-        at: (!gone).then_some(entry_id),
+        at: (!gone).then(|| entry_id.clone()),
         revising,
+        part: Some(Part::Entry(entry_id)),
         ..Said::default()
     };
     answered(&store, seams, &headers, &agent, status, said).await
@@ -1553,6 +1587,7 @@ pub async fn draft(
         outcome: Some(why),
         at: Some(entry_id.clone()),
         drafting: Some((entry_id.clone(), drafted, false)),
+        part: Some(Part::Entry(entry_id.clone())),
         ..Said::default()
     };
     let value = match written(&drafted.value) {
@@ -1678,6 +1713,7 @@ pub async fn draft(
         outcome: Some(outcome),
         at: (!gone).then(|| entry_id.clone()),
         drafting: (kept != Kept::Nothing).then(|| (entry_id.clone(), drafted, kept == Kept::Moved)),
+        part: Some(Part::Entry(entry_id.clone())),
         ..Said::default()
     };
     answered(&store, seams, &headers, &agent, status, said).await
@@ -1837,7 +1873,8 @@ pub async fn held_act(
     };
     let said = Said {
         outcome: Some(outcome),
-        at: Some(entry_id),
+        at: Some(entry_id.clone()),
+        part: Some(Part::Entry(entry_id)),
         ..Said::default()
     };
     answered(&store, seams, &headers, &agent, status, said).await

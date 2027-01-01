@@ -15,7 +15,9 @@ use crate::host;
 use crate::link::frames::{FromClient, Position, ToClient};
 use crate::passkeys_tests::authenticator;
 use crate::replay_ask::Named;
-use crate::replay_ask_tests::{ask_of, id, marked_over, next, replaying, says, shows};
+use crate::replay_ask_tests::{
+    ask_of, due, id, in_transition, marked_over, next, replaying, says, shows,
+};
 use crate::traceview::TraceEvent;
 use crate::verbs_tests::{Operated, answer, records, says_loaded};
 
@@ -151,7 +153,11 @@ async fn until(o: &Operated, words: &str) -> String {
 
 /// The next frame asks `verb`, and the agent answers it.
 async fn answers(o: &mut Operated, verb: &str, said: Value, exit: i32) {
-    match next(o).await {
+    let frame = match verb {
+        "show" => next(o).await,
+        _ => due(o).await,
+    };
+    match frame {
         ToClient::Verb { id, verb: of, .. } if of == verb => {
             says(o, id, Ok(answer(verb, said, exit))).await;
         }
@@ -404,7 +410,12 @@ async fn the_conversation_in_progress_can_be_replayed() {
     answers(&mut o, "unload", json!({"kind": "left"}), 0).await;
     until(&o, "The conversation is made ready now").await;
     let (frames, _) = o.admin_con.frames_within(Duration::from_millis(200)).await;
-    assert!(frames.is_empty(), "{frames:?}");
+    for frame in frames {
+        match frame {
+            ToClient::Verb { id, verb, .. } if verb == "show" => in_transition(&mut o, id).await,
+            other => panic!("asked before the trace has its end: {other:?}"),
+        }
+    }
     stands_as(&o, &whole).await;
     let (ask, session, _) = ask_of(&mut o).await;
     says(
@@ -552,10 +563,11 @@ async fn what_the_last_acts_came_to_is_told_as_it_was() {
     };
     let bea = o.bea_session.clone();
     let session = stands(&mut o).await;
-    // A line that lands late is of a turn that is counted already.
+    // The lines are counted in whatever order they land.
     line(&mut o, 1, &session, "turn.closed t-2", json!({})).await;
-    until(&o, "2 of 2 turns").await;
+    until(&o, "1 of 2 turns").await;
     line(&mut o, 2, &session, "turn.closed t-1", json!({})).await;
+    until(&o, "2 of 2 turns").await;
     loads(&mut o, &session, Value::Null).await;
     answers(&mut o, "unload", json!({"kind": "left"}), 0).await;
     until(&o, "The agent is loaded now").await;
@@ -647,4 +659,48 @@ async fn a_page_of_an_agent_that_was_down_unloads_nothing() {
     stands(&mut o).await;
     o.admin_con.shut().await;
     until(&o, "is not connected, so this page hears nothing").await;
+}
+
+/// **An agent refused for its further model is offered no replay** (#686), for
+/// no turn, until it was loaded anew.
+///
+/// Perturbations: withhold it for the turn that was asked alone; for as long as
+/// the server runs; only until the agent next says how it stands; or on the page
+/// alone, and an old page's press is taken for a replay.
+#[tokio::test]
+async fn an_agent_with_a_further_model_is_offered_no_replay() {
+    let Some(mut o) = marked_over("an_agent_with_a_further_model", &LINES).await else {
+        return;
+    };
+    let offers = |page: &str| !page.contains("class=\"primary\" disabled");
+    assert!(offers(&shown(&o).await));
+    let (status, said) = press(&o, &o.bea_session, &[("act", "replay")]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+    let (ask, ..) = ask_of(&mut o).await;
+    let refusal = json!({"kind": "config_invalid", "field": "spu-instruction.consults"});
+    says(&mut o, ask, Ok(answer("replay", refusal, 1))).await;
+    let page = until(&o, "This agent uses a further model").await;
+    assert!(!offers(&page), "{page}");
+    let other = uri(&o, &turn(THIRD, "t-1"));
+    let (_, page) = get(&o, &other, &o.bea_session).await;
+    holds(&page, &["This agent uses a further model"]);
+    assert!(!offers(&page), "{page}");
+
+    // The agent's word that it is at rest is no load.
+    let rests = || json!({"kind": "state", "state": "unloaded"});
+    crate::verbs_tests::says(&mut o, rests()).await;
+    let page = shown(&o).await;
+    holds(&page, &["This agent uses a further model"]);
+    assert!(!offers(&page), "{page}");
+
+    // An old page's press begins none, so the word stands after it.
+    let (status, said) = press(&o, &o.bea_session, &[("act", "replay")]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    asks_nothing(&mut o).await;
+    holds(&shown(&o).await, &["This agent uses a further model"]);
+
+    crate::verbs_tests::says(&mut o, json!({"kind": "state", "state": "idle"})).await;
+    crate::verbs_tests::says(&mut o, rests()).await;
+    let page = shown(&o).await;
+    assert!(offers(&page), "{page}");
 }

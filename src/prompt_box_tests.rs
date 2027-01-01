@@ -28,11 +28,11 @@ use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::store::system_prompt::shipped_default;
 use crate::surfaces::prompt_box::{
-    BEFORE_FOUR, BESIDE_THE_BOX, CUT, HOLDS_CONTROL, INSTALL_STALE, KEPT, LATEST_INSTALLED,
-    NEXT_LOAD, NONE_INSTALLED, NONE_SAVED, NOT_THE_INSTALL_FORM, NOT_THE_PROMPT_FORM,
-    NOT_THE_RESTORE_FORM, PAST_BOUND, PROMPT_REPLACES, READ_PENDING, SAVE_STALE, SAVE_UNCHANGED,
-    SEED_ACTION, SHIPPED_MARK, TOO_LARGE_TO_CARRY, TYPED_NOT_SAVED, parse_install, parse_restore,
-    parse_save, why,
+    BEFORE_FOUR, BESIDE_THE_BOX, HOLDS_CONTROL, INSTALL_STALE, KEPT, LATEST_INSTALLED, NEXT_LOAD,
+    NONE_INSTALLED, NONE_SAVED, NOT_THE_INSTALL_FORM, NOT_THE_PROMPT_FORM, NOT_THE_RESTORE_FORM,
+    PAST_BOUND, PROMPT_REPLACES, READ_PENDING, SAVE_STALE, SAVE_UNCHANGED, SEED_ACTION,
+    SHIPPED_MARK, TOO_LARGE_TO_CARRY, TYPED_NOT_SAVED, parse_install, parse_restore, parse_save,
+    why,
 };
 use crate::verbs_tests::{Operated, operated_saying, operated_saying_with};
 
@@ -60,7 +60,7 @@ fn listing(prompt: Option<&str>) -> serde_json::Value {
              "taken": "2026-12-04T23:15:00Z", "how": "named", "prompt": prompt,
              "loadable": "its file does not digest to its line"}
         ],
-        "cut": true
+        "cut": 3
     })
 }
 
@@ -352,7 +352,10 @@ async fn the_box_reads_back_its_four_answers_and_lists_the_save_points() {
         page.contains(&format!("{LATEST} <span class=\"pill\">{NEXT_LOAD}</span>")),
         "{page}"
     );
-    assert!(page.contains(CUT), "{page}");
+    assert!(
+        page.contains("<p class=\"note\">3 older save points are left out.</p>"),
+        "{page}"
+    );
     assert!(
         page.contains(&"d".repeat(12)),
         "the prompt's digest: {page}"

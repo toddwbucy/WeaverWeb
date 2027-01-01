@@ -21,7 +21,7 @@ use super::unshown::plain;
 use crate::analysis::Failed;
 use crate::conversations::{self, Conversation};
 use crate::link::frames::{Plane, VerbFault, VerbOutcome};
-use crate::link::listener::{Act, Admission, Asker, Listener, VerbError};
+use crate::link::listener::{Act, Admission, Asker, Listener, VerbError, stopped_at_save_point};
 use crate::link::replay_crossing::ReplayAsk;
 use crate::replay_ask::{
     Again, Came, Named, Place, PlaysOn, Replays, Report, Sent, Stage, Stands, Step, Taken, Words,
@@ -87,12 +87,35 @@ pub(super) const NOT_YOURS: &str = "Your roles on this agent do not carry a repl
 pub(super) const NO_UNLOAD: &str =
     "The agent runs, and your roles on it do not carry the unload that a replay needs.";
 
+/// What a person is told of an agent that was refused for its further model
+/// (#686).
+pub(super) const FURTHER_MODEL: &str = "This agent uses a further model, and an agent that has one cannot be replayed yet. Nothing was loaded.";
+
 const LOADS: &str =
     "The agent is being loaded now, so no replay was begun. Ask again when that has ended.";
 
 /// **How long a conversation that the unload has just ended waits for the end
 /// of its trace**, which the feed brings after the unload's answer.
 const ENDS: Duration = Duration::from_secs(60);
+
+/// **An agent refused for its further model takes no replay** (#686), for any
+/// turn, until it ran again, since it may then have none. What it says at rest
+/// is no load. `last` is the last replay asked of it.
+pub(super) fn further(
+    asker: &Listener,
+    last: Option<&Report>,
+    agent: &AgentId,
+) -> Option<&'static str> {
+    let report = last?;
+    let ran = asker.stood(agent).ran;
+    if ran.is_some_and(|ran| Some(&ran) >= report.came.get()) {
+        return None;
+    }
+    match &*report.step.borrow() {
+        Step::Came(_, Came::Refused(why)) if why == FURTHER_MODEL => Some(FURTHER_MODEL),
+        _ => None,
+    }
+}
 
 /// **Begin a replay**, or say why not. The report says how far it comes. The
 /// person's grant is read first, since a stream is large and the server has one
@@ -111,8 +134,12 @@ pub async fn begin(admission: Admission, begin: Begin) -> Result<Report, String>
     {
         return Err(why.to_owned());
     }
-    // The same press made twice leads to the replay that it began.
     let last = begin.seams.replays.last(&begin.agent);
+    // An old page's press too, so the answer that says it stays the last one.
+    if let Some(why) = further(&begin.asker, last.as_ref(), &begin.agent) {
+        return Err(why.to_owned());
+    }
+    // The same press made twice leads to the replay that it began.
     let begins = |report: &Report| !matches!(*report.step.borrow(), Step::Came(..));
     if let Some(report) = last.filter(|report| begin.is_of(report) && begins(report)) {
         return Ok(report);
@@ -163,6 +190,7 @@ pub async fn begin(admission: Admission, begin: Begin) -> Result<Report, String>
         session: session.clone(),
         unloads: begin.unloads,
         step: seen,
+        came: Arc::default(),
         on: begin.on.clone().map(|words| PlaysOn {
             words,
             sent: sent_seen,
@@ -191,6 +219,7 @@ pub async fn begin(admission: Admission, begin: Begin) -> Result<Report, String>
             let _ = begin.asker.verb(&begin.agent, "show").await;
         }
         let stands = matches!(came, Came::Stands { .. });
+        let _ = ours.came.set(tokio::time::Instant::now());
         step.send_replace(Step::Came(stage, came));
         if stands {
             begin.plays_on(&ours, &sent).await;
@@ -539,25 +568,33 @@ async fn unload(
         Err(refused) => Err(refused),
     };
     let outcome = answer.map_err(|e| not_done("unload", &e))?;
-    let kind = outcome.answer.as_ref().and_then(|a| a.get("kind"));
-    match (outcome.exit_code, kind.and_then(|k| k.as_str())) {
-        (Some(0), _) => {}
-        (_, Some("save_point_not_taken")) => {
-            return Err("The agent's last save point could not be taken, so its unload stopped. The agent's page says how it stands and asks you what to do next.".to_owned());
-        }
-        (_, Some("activity_not_at_rest")) => {
-            return Err("An answer is being written, so the agent was not unloaded. Wait for its end, or stop it on Talk, and ask again.".to_owned());
-        }
-        _ => {
-            return Err(format!(
-                "The agent was not unloaded. It says: {}",
-                in_its_words(&outcome)
-            ));
-        }
+    if outcome.exit_code != Some(0) {
+        return Err(unload_refused(&outcome));
     }
     kept.or_else(|| asker.admit_ask(&by.person_id)).ok_or_else(|| {
         "The agent is unloaded, and this server takes no more asks at this moment. Ask again soon.".to_owned()
     })
+}
+
+/// **Why the person's `unload` did not go through.** The agent's page asks
+/// what to do next only where the prompt is raised, by the listener's own
+/// reading; a save point that did not publish ends the run and asks nothing.
+fn unload_refused(outcome: &VerbOutcome) -> String {
+    let of = |key: &str| {
+        let answer = outcome.answer.as_ref();
+        answer.and_then(|a| a.get(key)).and_then(|v| v.as_str())
+    };
+    if stopped_at_save_point("unload", outcome).is_some() {
+        return "The agent's last save point could not be taken, so its unload stopped. The agent's page says how it stands and asks you what to do next.".to_owned();
+    }
+    match (of("kind"), of("missed")) {
+        (Some("save_point_not_taken"), Some("published")) => "The agent's run has ended, but its last save point was not published. The agent's page says how it stands.".to_owned(),
+        (Some("activity_not_at_rest"), _) => "An answer is being written, so the agent was not unloaded. Wait for its end, or stop it on Talk, and ask again.".to_owned(),
+        _ => format!(
+            "The agent was not unloaded. It says: {}",
+            in_its_words(outcome)
+        ),
+    }
 }
 
 /// Why `verb` brought no answer.
@@ -685,6 +722,9 @@ fn read(answer: Result<VerbOutcome, VerbError>) -> Read {
     if text("kind") == Some("no_save_point") {
         return said(analysis_play_on::REFUSED_FOR_IT);
     }
+    if text("kind") == Some("config_invalid") && text("field") == Some("spu-instruction.consults") {
+        return said(FURTHER_MODEL);
+    }
     if text("kind") != Some("replay_refused") {
         let words = in_its_words(&outcome);
         return Read::Came(Came::Refused(format!(
@@ -741,6 +781,35 @@ mod tests {
         }))
     }
 
+    /// **A refused `unload` promises a question only where one is asked**: a
+    /// save point that missed a leg with the run at rest, or the agent's
+    /// files. One that did not publish says that the run has ended.
+    ///
+    /// Perturbation: say the question's sentence for every
+    /// `save_point_not_taken`.
+    #[test]
+    fn a_refused_unload_promises_the_question_only_where_it_is_asked() {
+        let said = |missed: serde_json::Value| {
+            let object = json!({"kind": "save_point_not_taken", "missed": missed});
+            unload_refused(&outcome(1, object).unwrap())
+        };
+        let files = json!({"files": {"word": "store_full"}});
+        for missed in [
+            json!("answer"),
+            json!("finished"),
+            json!("member_dead"),
+            files,
+        ] {
+            let said = said(missed);
+            assert!(said.ends_with("asks you what to do next."), "{said}");
+        }
+        let published = said(json!("published"));
+        assert!(published.contains("run has ended"), "{published}");
+        assert!(!published.contains("asks you"), "{published}");
+        let later = said(json!("a_later_leg"));
+        assert!(later.contains("It says: save_point_not_taken"), "{later}");
+    }
+
     /// **Every answer has its own sentence**, what ran nothing goes once more,
     /// and what may stand is left to the next `show`.
     ///
@@ -771,6 +840,17 @@ mod tests {
             (
                 outcome(1, json!({"kind": "no_save_point"})),
                 "no longer has the save point",
+            ),
+            (
+                outcome(
+                    1,
+                    json!({"kind": "config_invalid", "field": "spu-instruction.consults"}),
+                ),
+                "uses a further model",
+            ),
+            (
+                outcome(1, json!({"kind": "config_invalid", "field": "model"})),
+                "config_invalid (field model)",
             ),
             (cause("go_on"), "It names: go_on"),
             (

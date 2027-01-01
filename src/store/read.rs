@@ -640,6 +640,35 @@ pub(crate) mod tests {
             .await;
     }
 
+    /// Until `count` sessions wait for what `holder` holds, or behind one that
+    /// does, within ten seconds: the store's own word of who waits for whom.
+    pub(crate) async fn wait_behind(store: &Store, holder: &mut sqlx::PgConnection, count: i64) {
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(holder)
+            .await
+            .unwrap();
+        let polled = async {
+            loop {
+                let waits: i64 = sqlx::query_scalar(
+                    "WITH RECURSIVE behind(pid) AS (SELECT $1 UNION \
+                     SELECT a.pid FROM pg_stat_activity a JOIN behind b \
+                     ON b.pid = ANY(pg_blocking_pids(a.pid))) SELECT count(*) - 1 FROM behind",
+                )
+                .bind(pid)
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+                if waits >= count {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        let within = std::time::Duration::from_secs(10);
+        let waited = tokio::time::timeout(within, polled).await;
+        assert!(waited.is_ok(), "{count} sessions never waited");
+    }
+
     pub(crate) async fn fresh_store() -> Option<Fresh> {
         fresh_store_to(None).await
     }
@@ -673,7 +702,7 @@ pub(crate) mod tests {
         // The guard before the migrations, so a migration that fails drops
         // the database too.
         let fresh = Fresh {
-            store: Store { pool },
+            store: Store::of(pool),
             name,
             base,
         };

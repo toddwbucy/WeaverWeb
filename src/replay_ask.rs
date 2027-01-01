@@ -6,7 +6,7 @@
 //! of a replay that stands is read from its `show`, whoever asked it.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -32,6 +32,8 @@ pub struct Report {
     /// The agent ran, and the person was told that it is unloaded first.
     pub unloads: bool,
     pub step: watch::Receiver<Step>,
+    /// When the agent's answer came, set before the step tells it.
+    pub came: Arc<OnceLock<Instant>>,
     /// The talk goes on after it with a message of the person's.
     pub on: Option<PlaysOn>,
 }
@@ -477,6 +479,7 @@ mod tests {
             session: "replay-0000000000000001".to_owned(),
             unloads: false,
             step: watch::channel(Step::Making).1,
+            came: Arc::default(),
             on: None,
         }
     }

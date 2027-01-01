@@ -648,3 +648,40 @@ async fn a_page_of_an_agent_that_was_down_unloads_nothing() {
     o.admin_con.shut().await;
     until(&o, "is not connected, so this page hears nothing").await;
 }
+
+/// **An agent refused for its further model is offered no replay** (#686), for
+/// no turn, until it was loaded anew.
+///
+/// Perturbations: withhold it for the turn that was asked alone; for as long as
+/// the server runs; or only until the agent next says how it stands.
+#[tokio::test]
+async fn an_agent_with_a_further_model_is_offered_no_replay() {
+    let Some(mut o) = marked_over("an_agent_with_a_further_model", &LINES).await else {
+        return;
+    };
+    let offers = |page: &str| !page.contains("class=\"primary\" disabled");
+    assert!(offers(&shown(&o).await));
+    let (status, said) = press(&o, &o.bea_session, &[("act", "replay")]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{said}");
+    let (ask, ..) = ask_of(&mut o).await;
+    let refusal = json!({"kind": "config_invalid", "field": "spu-instruction.consults"});
+    says(&mut o, ask, Ok(answer("replay", refusal, 1))).await;
+    let page = until(&o, "This agent uses a further model").await;
+    assert!(!offers(&page), "{page}");
+    let other = uri(&o, &turn(THIRD, "t-1"));
+    let (_, page) = get(&o, &other, &o.bea_session).await;
+    holds(&page, &["This agent uses a further model"]);
+    assert!(!offers(&page), "{page}");
+
+    // The agent's word that it is at rest is no load.
+    let rests = || json!({"kind": "state", "state": "unloaded"});
+    crate::verbs_tests::says(&mut o, rests()).await;
+    let page = shown(&o).await;
+    holds(&page, &["This agent uses a further model"]);
+    assert!(!offers(&page), "{page}");
+
+    crate::verbs_tests::says(&mut o, json!({"kind": "state", "state": "idle"})).await;
+    crate::verbs_tests::says(&mut o, rests()).await;
+    let page = shown(&o).await;
+    assert!(offers(&page), "{page}");
+}

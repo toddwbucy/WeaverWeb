@@ -1546,10 +1546,11 @@ async fn an_answer_that_cannot_be_kept_is_not_confirmed() {
 }
 
 /// Nothing the listener spawned for a connection writes after its stop has
-/// returned (#498).
+/// returned (#498), the outcome of an ask that the stop ended among it.
 ///
-/// Perturbation: spawn the ask at a feed's opening with `tokio::spawn`, tied
-/// to nothing, and it writes after the stop.
+/// Perturbations: spawn the ask at a feed's opening with `tokio::spawn`, tied
+/// to nothing, or let the stop return with that outcome still to be written,
+/// and it is written after the stop.
 #[tokio::test]
 async fn no_record_is_written_after_the_listeners_stop() {
     let Some(lab) = Lab::open().await else {
@@ -1578,10 +1579,7 @@ async fn no_record_is_written_after_the_listeners_stop() {
     // returns only once the send is released.
     let stopped = tokio::time::timeout(Duration::from_secs(8), &mut stopping).await;
     let stopped_first = stopped.is_ok();
-    if stopped_first {
-        // An ended task's own last write is let land.
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    } else {
+    if !stopped_first {
         held.notify_one();
         tokio::time::timeout(SOON, &mut stopping)
             .await

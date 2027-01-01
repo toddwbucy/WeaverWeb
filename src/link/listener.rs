@@ -873,9 +873,29 @@ struct Unsent {
     first: Option<String>,
     store: Store,
     silence: Duration,
+    writes: Writes,
     pending: Option<Pending>,
     asks: Option<Asks>,
     armed: bool,
+}
+
+/// **The records written by tasks of their own**: an ask's first, and the
+/// outcome of one whose frame never left. Kept, so the listener's stop waits
+/// for them (`Inner::writes_end`).
+type Writes = Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>;
+
+/// `write` as one of `writes`, those that have ended dropped. **It starts before
+/// the lock is taken**: a runtime that closes drops it where it starts, and a
+/// first record's task then drops an [`Unsent`], which comes here again.
+fn spawn_write(
+    writes: &Writes,
+    runtime: &tokio::runtime::Handle,
+    write: impl Future<Output = ()> + Send + 'static,
+) {
+    let write = runtime.spawn(write);
+    let mut writes = writes.lock().unwrap();
+    writes.retain(|write| !write.is_finished());
+    writes.push(write);
 }
 
 impl Unsent {
@@ -905,7 +925,7 @@ impl Drop for Unsent {
             tracing::error!("{agent}: no runtime to answer {first} failed, its frame never sent");
             return;
         };
-        runtime.spawn(async move {
+        spawn_write(&self.writes, &runtime, async move {
             // **Read before the write is polled** (Spec 7.2), so a `failed`
             // outcome still waiting when the bound passes is never sent.
             let until = tokio::time::Instant::now() + silence;
@@ -2620,6 +2640,8 @@ struct Inner {
     /// still admit the same credential. With them, every task
     /// [`Inner::spawn_tied`] started.
     connections: Mutex<tokio::task::JoinSet<()>>,
+    /// The records that asks write in tasks of their own.
+    writes: Writes,
     /// Set under the set's lock when the listener quiesces, so an accept
     /// that completed a moment before refuses to spawn into a set that
     /// has been drained and would go untracked.
@@ -3231,6 +3253,7 @@ impl Listener {
                 tasks: Mutex::new(Vec::new()),
                 alert_tasks: Mutex::new(Some(alert_tasks)),
                 connections: Mutex::new(tokio::task::JoinSet::new()),
+                writes: Writes::default(),
                 closed: std::sync::atomic::AtomicBool::new(false),
                 monitor: Mutex::new(None),
                 halting: watch::channel(false).0,
@@ -3606,6 +3629,9 @@ impl Listener {
             worker.abort();
         }
         self.inner.connections.lock().unwrap().abort_all();
+        for write in std::mem::take(&mut *self.inner.writes.lock().unwrap()) {
+            write.abort();
+        }
         if let Some(monitor) = self.inner.monitor.lock().unwrap().take() {
             monitor.abort();
         }
@@ -5105,6 +5131,7 @@ impl Inner {
             first: Some(first.clone()),
             store: self.store.clone(),
             silence: self.silence,
+            writes: self.writes.clone(),
             pending: None,
             asks: None,
             armed: true,
@@ -5113,33 +5140,37 @@ impl Inner {
         #[cfg(test)]
         let stall = self.stall_next_first.swap(false, Ordering::Relaxed);
         let (hand_over, handed) = oneshot::channel();
-        tokio::spawn(async move {
-            let insert = async {
+        spawn_write(
+            &self.writes,
+            &tokio::runtime::Handle::current(),
+            async move {
+                let insert = async {
+                    #[cfg(test)]
+                    if stall {
+                        std::future::pending::<()>().await;
+                    }
+                    store.audit_first_as(&first, &record).await
+                };
+                // **Read before the insert is polled** (Spec 7.2): a first still
+                // waiting when the bound passes is never committed, so the guard
+                // this task drops finds no first to answer.
+                let until = tokio::time::Instant::now() + silence;
                 #[cfg(test)]
-                if stall {
-                    std::future::pending::<()>().await;
+                hold::bound(Point::FirstRecord, until);
+                match deadline::before(insert, until).await {
+                    // A receiver gone hands the guard back here, and it drops.
+                    Ok(Ok(())) => {
+                        let _ = hand_over.send(unsent);
+                    }
+                    Ok(Err(e)) => {
+                        tracing::error!("{owner}: the first record {first} was not written: {e:#}");
+                    }
+                    Err(Passed) => tracing::error!(
+                        "{owner}: the first record {first} was not written within {silence:?}"
+                    ),
                 }
-                store.audit_first_as(&first, &record).await
-            };
-            // **Read before the insert is polled** (Spec 7.2): a first still
-            // waiting when the bound passes is never committed, so the guard
-            // this task drops finds no first to answer.
-            let until = tokio::time::Instant::now() + silence;
-            #[cfg(test)]
-            hold::bound(Point::FirstRecord, until);
-            match deadline::before(insert, until).await {
-                // A receiver gone hands the guard back here, and it drops.
-                Ok(Ok(())) => {
-                    let _ = hand_over.send(unsent);
-                }
-                Ok(Err(e)) => {
-                    tracing::error!("{owner}: the first record {first} was not written: {e:#}");
-                }
-                Err(Passed) => tracing::error!(
-                    "{owner}: the first record {first} was not written within {silence:?}"
-                ),
-            }
-        });
+            },
+        );
         match tokio::time::timeout(self.silence, handed).await {
             Ok(Ok(unsent)) => Ok(unsent),
             Ok(Err(_)) => anyhow::bail!("not written"),
@@ -7095,12 +7126,34 @@ impl Inner {
             set.abort_all();
             while set.join_next().await.is_some() {}
         }
+        self.writes_end().await;
         // **Then the alerts, in the order the work flows** (Spec 2.14): the
         // teardowns above have raised; the worker writes what was queued
         // and ends, then the drainer; the lock is released after this.
         let alert_tasks = self.alert_tasks.lock().unwrap().take();
         if let Some(alert_tasks) = alert_tasks {
             alert_tasks.stop(&self.alerts).await;
+        }
+    }
+
+    /// **The records that asks write in tasks of their own, ended**: waited
+    /// for within a grace, as the connections are, and aborted past it. A
+    /// first record's task whose ask is gone hands its outcome's write on, so
+    /// the list is taken until it is empty.
+    async fn writes_end(&self) {
+        let until = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let writes = std::mem::take(&mut *self.writes.lock().unwrap());
+            if writes.is_empty() {
+                return;
+            }
+            for mut write in writes {
+                if tokio::time::timeout_at(until, &mut write).await.is_err() {
+                    tracing::warn!("a record still being written after the grace is aborted");
+                    write.abort();
+                    let _ = write.await;
+                }
+            }
         }
     }
 
@@ -13136,5 +13189,36 @@ mod transfer_tests {
                 ended: Ended::Complete
             }
         );
+    }
+}
+
+#[cfg(test)]
+mod writes_tests {
+    use super::*;
+
+    /// **A write that a closed runtime refuses may hand on another as it is
+    /// dropped**, as a first record's task does.
+    ///
+    /// Perturbation: start the write with the list's lock held, and it waits for
+    /// itself.
+    #[test]
+    fn a_write_dropped_at_a_closed_runtime_waits_for_no_lock() {
+        struct HandsOn(Writes, tokio::runtime::Handle);
+        impl Drop for HandsOn {
+            fn drop(&mut self) {
+                spawn_write(&self.0, &self.1, async {});
+            }
+        }
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let handle = runtime.handle().clone();
+        runtime.shutdown_background();
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let writes = Writes::default();
+            let hands_on = HandsOn(writes.clone(), handle.clone());
+            spawn_write(&writes, &handle, async move { drop(hands_on) });
+            done.send(()).unwrap();
+        });
+        assert!(ended.recv_timeout(Duration::from_secs(10)).is_ok());
     }
 }

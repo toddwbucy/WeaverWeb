@@ -14201,8 +14201,10 @@ the agent, audited as the other operator writes are:
   ask at an opening runs in a task of its own, never in the connection's read, which lands
   its answer. That task, a person's setting ask, a transfer's bound and landing and the
   grants read again belong to the listener: its stop waits for them within the connections'
-  grace and ends them after, and starts none. At most 16 of a person's setting asks stand at
-  once, and one past that is asked at the next opening (#498).
+  grace and ends them after, and starts none. An ask's first record, and the outcome of one
+  that the stop ended before its frame was sent, are waited for too, within a grace of their
+  own, and ended after it. At most 16 of a person's setting asks stand at once, and one past
+  that is asked at the next opening (#498).
   **The server's asks of one agent go one at a time from the row to the
   channel**: each is written on the agent's row, by its first record, before its frame is
   sent, and the next of that agent is not written until that frame is in the channel, so

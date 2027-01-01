@@ -114,6 +114,7 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/listener.rs", "credential_stands", Reads), // the sweep's read of the register
     ("src/link/listener.rs", "prove_lock", Channel),
     ("src/link/listener.rs", "quiesce", Join), // the connections, aborted after the grace
+    ("src/link/listener.rs", "writes_end", Join), // the asks' own writes, aborted after the grace
     ("src/link/listener.rs", "send", Channel),
     ("src/link/listener.rs", "enqueue", Channel),
     ("src/link/listener.rs", "drain_writer", Join),

@@ -6,7 +6,9 @@
 //! in the fault's account (`toddwbucy/WeaverAgent`, `weaver-coordinator` at
 //! `5c4083e`): beside `organ` where that one process died, and by the
 //! process's name where the run was unwound. The loop's program, started
-//! afresh and failing, has it beside `reason`.
+//! afresh and failing, has it beside `reason`. A further model's (`organ`
+//! `consult`) is said by its `name`, and stands under `consults` where the run
+//! was unwound (`weaver-coordinator`'s `engine.rs` and `lifecycle.rs`).
 //!
 //! **Read from the listener's window and never stored**, cut at
 //! [`STDERR_BOUND`] and escaped where it is drawn, as admin's own words are.
@@ -35,6 +37,11 @@ const PARTS: [(&str, &str); 3] = [
     ("gate", "The gate"),
     ("classify", "The classifier"),
 ];
+
+/// A further model, as a page calls it by the name its agent declares.
+fn further(name: &str) -> String {
+    format!("The further model {name}")
+}
 
 /// The case of the loop's program that did not start again.
 const LOOP_NOT_STARTED: &str = "loop_not_started";
@@ -79,7 +86,15 @@ fn of(event: &TraceEvent) -> Vec<String> {
     if payload["case"] == LOOP_NOT_STARTED {
         return said("The loop's program", word).into_iter().collect();
     }
-    PARTS
+    // One further model's own fault names it beside `organ`.
+    if account["organ"] == "consult" {
+        let name = account["name"].as_str();
+        return name
+            .and_then(|name| said(&further(name), word))
+            .into_iter()
+            .collect();
+    }
+    let mut lines: Vec<String> = PARTS
         .iter()
         .filter_map(|(part, who)| match account["organ"].as_str() {
             Some(organ) if organ == *part => said(who, word),
@@ -87,7 +102,17 @@ fn of(event: &TraceEvent) -> Vec<String> {
             Some(organ) if PARTS.iter().all(|(p, _)| *p != organ) => said(who, word.get(part)?),
             _ => None,
         })
-        .collect()
+        .collect();
+    // The unwinding holds the further models' lines by name under one member,
+    // which no fault of one part's own has.
+    let unwound = account["organ"]
+        .as_str()
+        .is_some_and(|organ| PARTS.iter().all(|(p, _)| *p != organ));
+    if let Some(models) = word["consults"].as_object().filter(|_| unwound) {
+        let each = |(name, word): (&String, &Value)| said(&further(name), word);
+        lines.extend(models.iter().filter_map(each));
+    }
+    lines
 }
 
 /// The sentences of `events`, each once and at its latest place, the latest
@@ -251,6 +276,35 @@ pub(crate) mod tests {
             json!({"organ": "gate", "last_word": "x".repeat(STDERR_BOUND + 1)}),
         );
         assert!(long[0].ends_with(&format!("(cut at {STDERR_BOUND} bytes)")));
+    }
+
+    /// **A further model's last line is said by its name**, from its own fault
+    /// and from the unwinding of the run.
+    ///
+    /// Perturbation: take the `consult` branch out, and its own fault says
+    /// nothing; read no `consults`, and the unwinding names no further model.
+    #[test]
+    fn a_further_models_last_line_is_said_by_its_name() {
+        let died = "organ_death_observed";
+        assert_eq!(
+            said(
+                died,
+                json!({"organ": "consult", "name": "b",
+                       "death": "its channel was lost in a consult", "last_word": "no card"}),
+            ),
+            ["The further model b wrote last: no card"]
+        );
+        assert_eq!(
+            said(
+                died,
+                json!({"organ": "coordinator", "service-ended": "x",
+                       "last_word": {"gate": "closed", "consults": {"b": {"said": "talks"}}}}),
+            ),
+            [
+                "The gate wrote last: closed",
+                "The further model b wrote last: said talks"
+            ]
+        );
     }
 
     /// **A sentence said again stands at its latest place**, so it is not

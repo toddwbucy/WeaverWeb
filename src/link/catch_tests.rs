@@ -5597,3 +5597,46 @@ async fn breaks_past_the_bound_are_counted_and_said_as_one() {
         1
     );
 }
+
+/// **An instance that comes back stops no later one** (#702): the agent's
+/// machine was set back, so its service names the first instance again. The
+/// second's feed stands as it is, the alert and the page say that nothing is
+/// caught, and the third instance's lines are stored.
+///
+/// Perturbations: ask the store for no earlier feed of the instance, and the
+/// third instance's lines are never stored; leave `came_back` standing at a
+/// new instance, and the page still says that nothing is caught.
+#[tokio::test]
+async fn an_instance_that_comes_back_stops_no_later_one() {
+    let Some(mut rig) = rig().await else {
+        return;
+    };
+    for instance in [I01, I02] {
+        rig.instance(instance).await;
+        let lines = chain(1, ZEROS, &[feed(instance), RUN.into(), event(1)]);
+        for (i, bytes) in lines.iter().enumerate() {
+            rig.send(instance, i as u64 + 1, bytes).await;
+        }
+        rig.stored(instance, 3).await;
+    }
+    let stood = rig.feed().await;
+    rig.instance(I01).await;
+    let said = alert(
+        &rig.lab,
+        &rig.karl.id,
+        "trace of an earlier state not caught",
+    )
+    .await;
+    assert!(said.is_some_and(|s| s.contains(I01)), "no alert of it");
+    let catch = rig.lab.listener.catch().unwrap();
+    assert!(catch.standing(&rig.karl.id).came_back);
+    assert_eq!(rig.feed().await, stood);
+
+    rig.instance(I03).await;
+    let lines = chain(1, ZEROS, &[feed(I03), RUN.into(), event(1)]);
+    for (i, bytes) in lines.iter().enumerate() {
+        rig.send(I03, i as u64 + 1, bytes).await;
+    }
+    rig.stored(I03, 3).await;
+    assert!(!catch.standing(&rig.karl.id).came_back);
+}

@@ -13479,6 +13479,13 @@ read and not kept where the service closed the run's intake, a flow line not tak
 `closed`, `broken` or `stopping`). A new instance begins a new feed at 1. A body Weaver Web
 does not know is kept with its place in the chain.
 
+**An instance that had a feed before the current one begins none** (#702). The service draws an
+instance at each of its starts, so it names an earlier one only where the agent's machine was
+set back to an earlier state while the service ran. Its lines then differ from the ones caught
+under the same numbers, so they are not caught and not reported taken, and the feed that stands
+is not changed. An alert and the agent's page say so, with the remedy: restart the agent's
+service, whose next instance is new and goes on behind the feed that stands.
+
 **admin-con carries the lines and reports them taken.** It opens a `trace` connection at
 version 11 naming its agent, and sends `from` with the number the server names, which the
 server gives admin-con on each opening of the plane: **the highest line the catch stored of

@@ -2125,10 +2125,12 @@ it decides are stated here and in section 2.8, and the reasons are there.
   the step and its request, the one statement's flight section 10 holds
   open. A dropped request's write then lands at most one bound after its
   place, its COMMIT's flight aside, so a retry or a removal made past the
-  bound is never undone by it. A write that carries no version (a token, a
-  register, a rotation, a grant add and a key add) can still land after a
-  retry or a removal made inside the bound. The bound narrows that window,
-  and #161 closes it. Step four runs in a task of its own, which a graceful
+  bound is never undone by it. **A write that carries no version is refused
+  past a later one inside the bound too** (#161), as stale, by what was written
+  since the request's session was read: a token, where one was issued or ended
+  for the person; a register, where a credential of a row of that box and name
+  was issued or revoked; a rotation, the same of its row; and a grant add,
+  where that grant was revoked. Step four runs in a task of its own, which a graceful
   shutdown does not wait for once its request has gone: the shutdown drops
   it where it stands, as a crash would (#162).
   Each write

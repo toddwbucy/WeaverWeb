@@ -20,6 +20,7 @@ use crate::store::Store;
 use crate::store::admin::{Refusal, authorized};
 use crate::store::commit::commit_with_outcome;
 use crate::store::identity::{self, Role, VOCABULARY};
+use crate::surfaces::gate::Session;
 
 /// **A live grant as the admin page lists it**: the person by identity and
 /// name, the role, and the agent by identity and register name, or none
@@ -157,19 +158,16 @@ impl Store {
     /// **A role granted by an admin**: a person, a role, and an agent of
     /// the register or none for `admin`, never the admin themselves, one
     /// live grant per person, role and agent.
-    // The admin, the session and the first record that authorize it, and
-    // the grant's four members: each one an argument the one insert takes.
-    #[allow(clippy::too_many_arguments)]
     pub async fn admin_grant(
         &self,
-        admin: &str,
-        session_id: i64,
+        session: &Session,
         first: &str,
         grant_id: &str,
         person: &str,
         role: &str,
         agent: Option<&str>,
     ) -> anyhow::Result<Result<(), Refusal>> {
+        let (session_id, admin) = (session.session_id, session.person_id.as_str());
         let mut tx = self.identity_transaction().await?;
         if let Err(refusal) = authorized(&mut tx, session_id, admin).await? {
             return Ok(Err(refusal));
@@ -216,6 +214,22 @@ impl Store {
         .await?;
         if held {
             return Ok(Err(Refusal::Held));
+        }
+        // **Never past a later removal** (Spec 2.13, #161): an add that
+        // stalled does not grant again what was revoked since the admin asked.
+        let removed_since: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM role_grant WHERE person_id = $1 AND role = $2 \
+             AND agent_id IS NOT DISTINCT FROM $3 \
+             AND revoked_at > $4)",
+        )
+        .bind(person)
+        .bind(role)
+        .bind(agent)
+        .bind(session.read_at)
+        .fetch_one(&mut *tx)
+        .await?;
+        if removed_since {
+            return Ok(Err(Refusal::Stale));
         }
         identity::insert_grant(&mut tx, grant_id, person, role, agent, Some(admin)).await?;
         commit_with_outcome(tx, "grant add", self, first).await?;

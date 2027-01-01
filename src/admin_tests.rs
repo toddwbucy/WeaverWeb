@@ -1723,3 +1723,54 @@ async fn a_token_stalled_before_its_commit_is_not_issued() {
     assert_eq!(audited(s, &ada, &bea, "person token").await, (1, 0, 0));
     pool_settled(s).await;
 }
+
+/// **A token's issue dropped and stalled**, let go inside its bound after its retry,
+/// leaves the retry's token standing (#161).
+///
+/// Perturbation: drop the store's look for a token issued or ended since the session's
+/// read, and the retry's token is superseded.
+#[tokio::test]
+async fn a_stalled_token_never_supersedes_a_later_one() {
+    let Some(fresh) = fresh_store().await else {
+        return;
+    };
+    let s = &fresh.store;
+    let app = app(s, Some(passkeys()));
+    let (ada, session) = admin(&app, s, &mut authenticator(), "ada").await;
+    let (bea, _) = person_with_token(s, "bea").await;
+    let uri = "/admin/persons/token";
+    let ask = form(&[("person", &bea)]);
+    let release = dropped_and_held(&app, &ada, &session, uri, ask.clone()).await;
+    let (status, _, page) = send_as(&app, "POST", uri, Some(ask), &session).await;
+    assert_eq!(status, StatusCode::OK, "the retry lands: {page}");
+    let retried = unended_tokens(s, &bea).await;
+    assert_eq!(retried.len(), 1);
+
+    release.notify_one();
+    answered(s, &ada, "person token", 2).await;
+    assert_eq!(unended_tokens(s, &bea).await, retried);
+}
+
+/// The admin's writes of `action` that have an outcome are `count`, within ten seconds.
+pub(crate) async fn answered(s: &Store, admin: &str, action: &str, count: i64) {
+    let until = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let ends: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit WHERE principal = 'person' AND person_id = $1 \
+             AND action = $2 AND outcome IS NOT NULL",
+        )
+        .bind(admin)
+        .bind(action)
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+        if ends == count {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < until,
+            "{action}: {ends} ended"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}

@@ -41,7 +41,7 @@ use crate::config::ServerConfig;
 use crate::link::authority::{Authority, ClientCredential};
 use crate::link::frames::Plane;
 use crate::link::register::{
-    AdminWrite, AuthorityGone, CredentialState, NotEnrolled, PlaneRevoked, Retired,
+    AdminWrite, AuthorityGone, ChangedSince, CredentialState, NotEnrolled, PlaneRevoked, Retired,
 };
 use crate::link::verbs::{
     authority_still_stands, client_config, mint_pair, name_agrees, well_formed,
@@ -547,6 +547,7 @@ async fn register(store: Store, seams: &Seams, headers: HeaderMap, ask: Register
                     person: &session.person_id,
                     first: &first,
                     store: &store,
+                    asked: session.read_at,
                 },
                 &minted,
                 &ask.r#box,
@@ -564,6 +565,7 @@ async fn register(store: Store, seams: &Seams, headers: HeaderMap, ask: Register
                 (Ok((id, _)), Some((gate, admin))) => Ok(Ok((id, gate, admin))),
                 (Ok(_), None) => anyhow::bail!("a register landed with no credentials minted"),
                 (Err(e), _) if e.is::<AuthorityGone>() => Ok(Err(Refusal::AuthorityGone)),
+                (Err(e), _) if e.is::<ChangedSince>() => Ok(Err(Refusal::Stale)),
                 // **An error here is one of two things** (`store::commit`).
                 // A write that did not land: its transaction failed, or its
                 // commit's answer was lost and the read-back found no
@@ -690,6 +692,7 @@ async fn rotate(store: Store, seams: &Seams, headers: HeaderMap, ask: RotateAsk)
                     person: &session.person_id,
                     first: &first,
                     store: &store,
+                    asked: session.read_at,
                 },
                 &agent,
                 &seams.authority.fingerprint(),
@@ -707,6 +710,7 @@ async fn rotate(store: Store, seams: &Seams, headers: HeaderMap, ask: RotateAsk)
                 (Err(e), _) if e.is::<AuthorityGone>() => Ok(Err(Refusal::AuthorityGone)),
                 (Err(e), _) if e.is::<Retired>() => Ok(Err(Refusal::Retired)),
                 (Err(e), _) if e.is::<NotEnrolled>() => Ok(Err(Refusal::NotEnrolled)),
+                (Err(e), _) if e.is::<ChangedSince>() => Ok(Err(Refusal::Stale)),
                 // As the register's: a write that did not land, or an
                 // unknown outcome, which may have landed and takes no
                 // `failed` outcome. The pair is dropped in both; where an
@@ -865,6 +869,7 @@ async fn revoked_in_its_task(
                     person: &session.person_id,
                     first: &first,
                     store,
+                    asked: session.read_at,
                 },
                 id,
                 plane,

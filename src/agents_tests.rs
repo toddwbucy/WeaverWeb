@@ -2540,3 +2540,44 @@ async fn the_register_names_provision_once_above_its_title() {
         assert!(mark < page.find("<h1>").unwrap(), "{page}");
     }
 }
+
+/// **A register and a rotation dropped and stalled**, each let go inside its bound after
+/// its retry, leave the retry's credentials live (#161).
+///
+/// Perturbations: in `register_agent_in`, drop the look for a row written since the
+/// session's read, and the retry's row is retired; in the rotation, drop it, and the
+/// retry's fingerprints are replaced.
+#[tokio::test]
+async fn a_stalled_register_or_rotation_never_undoes_a_later_one() {
+    use crate::admin_tests::{answered, dropped_and_held};
+    let Some(rig) = rig().await else { return };
+    let s = rig.store();
+    let (ada, session) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    let live = || async {
+        sqlx::query_as::<_, (String, String, String)>(
+            "SELECT agent_id, gate_fingerprint, admin_fingerprint FROM agent \
+             WHERE box = 'box-a' AND name = 'karl' AND gate_state = 'live'",
+        )
+        .fetch_all(&s.pool)
+        .await
+        .unwrap()
+    };
+    let uri = "/admin/agents/register";
+    let ask = form(&[("box", "box-a"), ("name", "karl")]);
+    let release = dropped_and_held(&rig.app, &ada, &session, uri, ask).await;
+    let (id, _) = rig.register(&session, "box-a", "karl").await;
+    let registered = live().await;
+    release.notify_one();
+    answered(s, &ada, "register", 2).await;
+    assert_eq!(live().await, registered);
+
+    let (uri, ask) = ("/admin/agents/rotate", form(&[("agent", &id)]));
+    let release = dropped_and_held(&rig.app, &ada, &session, uri, ask.clone()).await;
+    let (status, _, page) = rig.post(uri, ask, &session).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let rotated = live().await;
+    assert_ne!(rotated, registered);
+    release.notify_one();
+    answered(s, &ada, "rotate", 2).await;
+    assert_eq!(live().await, rotated);
+}

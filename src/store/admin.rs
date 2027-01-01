@@ -18,6 +18,7 @@ use sqlx::{Postgres, Transaction};
 use crate::store::Store;
 use crate::store::commit::commit_with_outcome;
 use crate::store::identity::{self, IssuedToken, Supersedes, session_stands};
+use crate::surfaces::gate::Session;
 
 /// **Why an admin's write was refused.** Nothing was written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -474,12 +475,12 @@ impl Store {
     /// earlier live token superseded: the token and the person's name.
     pub async fn admin_issue_token(
         &self,
-        admin: &str,
-        session_id: i64,
+        session: &Session,
         first: &str,
         person: &str,
         hours: u32,
     ) -> anyhow::Result<Result<(IssuedToken, String), Refusal>> {
+        let (session_id, admin) = (session.session_id, session.person_id.as_str());
         let mut tx = self.identity_transaction().await?;
         if let Err(refusal) = authorized(&mut tx, session_id, admin).await? {
             return Ok(Err(refusal));
@@ -503,6 +504,20 @@ impl Store {
         // their own authenticator onto them, so the host alone issues one.
         if identity::ever_issued_sign_in_token(&mut tx, person).await? {
             return Ok(Err(Refusal::SignsInByToken));
+        }
+        // **Never over a later one** (Spec 2.13, #161): a write that stalled
+        // does not supersede a token issued, or bring back one ended, since
+        // the admin asked.
+        let moved: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM enrollment_token WHERE person_id = $1 \
+             AND (issued_at > $2 OR ended_at > $2))",
+        )
+        .bind(person)
+        .bind(session.read_at)
+        .fetch_one(&mut *tx)
+        .await?;
+        if moved {
+            return Ok(Err(Refusal::Stale));
         }
         let token = identity::issue_token(&mut tx, person, hours, Supersedes::Issue).await?;
         commit_with_outcome(tx, "person token", self, first).await?;

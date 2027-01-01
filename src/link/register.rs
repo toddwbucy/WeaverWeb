@@ -191,6 +191,9 @@ pub struct AdminWrite<'a> {
     pub first: &'a str,
     /// The store, for the read-back of a lost commit answer.
     pub store: &'a Store,
+    /// When the admin asked ([`crate::surfaces::gate::Session`]'s read): what
+    /// was written after it is not undone by the act.
+    pub asked: DateTime<Utc>,
 }
 
 impl AdminWrite<'_> {
@@ -220,6 +223,20 @@ impl std::fmt::Display for AuthorityGone {
 }
 
 impl std::error::Error for AuthorityGone {}
+
+/// **A credential of the row was issued or revoked since the admin asked**
+/// (Spec 2.13, #161): the write stalled, and landing
+/// now it would undo the later one. Nothing was written.
+#[derive(Debug)]
+pub struct ChangedSince;
+
+impl std::fmt::Display for ChangedSince {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the agent's row changed since this was asked")
+    }
+}
+
+impl std::error::Error for ChangedSince {}
 
 /// **The agent's row holds no live credential**, read inside an admin's
 /// rotation under the row's lock: it was retired since the request
@@ -679,6 +696,20 @@ impl Store {
         let mut tx = conn.begin().await?;
         if let Some(admin) = admin {
             admin.stands(&mut tx).await?;
+            // **Never over a later register or retirement** of the same box
+            // and name, live or retired since.
+            let moved: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM agent WHERE box = $1 AND name = $2 \
+                 AND (gate_state_at > $3 OR admin_state_at > $3))",
+            )
+            .bind(r#box)
+            .bind(name)
+            .bind(admin.asked)
+            .fetch_one(&mut *tx)
+            .await?;
+            if moved {
+                return Err(ChangedSince.into());
+            }
         }
         if let Some(first) = retiring {
             crate::store::loop_request::retiring_in(&mut tx, first).await?;
@@ -983,6 +1014,21 @@ impl Store {
         // is not enrolled gains gate-con at the loop's install alone.
         if row.try_get::<String, _>("gate_state")? == "none" {
             return Err(NotEnrolled.into());
+        }
+        // **An admin's rotation never lands over a later one**, nor over a
+        // revocation made since it was asked.
+        if let Some(admin) = admin {
+            let moved: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM agent WHERE agent_id = $1 \
+                 AND (gate_state_at > $2 OR admin_state_at > $2))",
+            )
+            .bind(agent.agent_id.as_str())
+            .bind(admin.asked)
+            .fetch_one(&mut *tx)
+            .await?;
+            if moved {
+                return Err(ChangedSince.into());
+            }
         }
         // The admin's rotation names the version and fingerprints read
         // here; the host's names the version it read before the lock, a

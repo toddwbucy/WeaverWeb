@@ -11185,7 +11185,13 @@ the turn (`run`, `turn`). Without them the page opens on the newest conversation
   got no answer may have been done, and the page says that the trace does not say whether it was. A
   time that runs back is no time.
 - **A refusal among a turn's steps says why as well as where**: its `case`, or else the seam with
-  the `kind` or the `case` that its `refusal` names, each word as the record has it.
+  the `kind` or the `case` that its `refusal` names, each word as the record has it. **Under it
+  and under a fault stands what else the record says went wrong**, each member by its name and as
+  it was recorded, one that the page does not know too (the analysis web contract's section 2.5).
+  Some of those texts can hold a path of the operator's machine, so they are shown to an
+  `operator` holder on the agent alone. Any other reader sees the `case`, the seam, the `name` and
+  the `code`, what was recorded of an answer that was too large or of state that was lost, and one
+  line that says that more is recorded.
 - **A conversation with no turn says whether a message came and was turned away**, with how many
   and why, from the refusals that the program gives beside the turns. Without one the page says that
   the trace holds no turn, and not that nobody talked. Where the agent kept one line for all that it

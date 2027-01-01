@@ -102,6 +102,12 @@ impl Store {
         Ok(roles)
     }
 
+    /// **Whether the person operates the agent**: a live grant of `operator` on it.
+    pub async fn operates(&self, person: &str, agent: &AgentId) -> anyhow::Result<bool> {
+        let roles = self.roles_on(person, agent).await?;
+        Ok(roles.iter().any(|role| role == "operator"))
+    }
+
     /// **The agents the person may read**: those they hold a live grant
     /// on, any role, an enabled person's, by box and name; nothing of any
     /// other agent.

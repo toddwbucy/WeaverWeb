@@ -27,20 +27,24 @@ fn said(name: &str) -> String {
 
 /// A run that was asked `messages`, one to a turn, each answered.
 fn talk(run: &str, messages: &[&str]) -> String {
+    talk_with(run, messages, None)
+}
+
+/// The same, where `wrong` happened in each turn.
+fn talk_with(run: &str, messages: &[&str], wrong: Option<(&str, Value)>) -> String {
     let mut events = vec![json!({"kind": "load", "payload": {}})];
     for (n, text) in messages.iter().enumerate() {
         let turn = format!("t-{}", n + 1);
-        for (kind, payload) in [
+        let steps = [
             ("turn.started", json!({"request": text})),
             (
                 "message.user",
                 json!({"content": [{"type": "text", "text": text}]}),
             ),
-            (
-                "turn.closed",
-                json!({"close": "clean", "reply": {"decode": 1}}),
-            ),
-        ] {
+        ];
+        let closed = json!({"close": "clean", "reply": {"decode": 1}});
+        let steps = steps.into_iter().chain(wrong.clone());
+        for (kind, payload) in steps.chain([("turn.closed", closed)]) {
             events.push(json!({"turn": turn, "kind": kind, "payload": payload}));
         }
     }
@@ -381,6 +385,40 @@ async fn a_game_that_is_over_is_looked_into() {
         let (_, open) = opened(&o, RUNS[0], "?message=2", false).await;
         lacks(&open, &offers);
     }
+}
+
+/// **What may hold a path of the operator's machine is shown to an operator of the
+/// agent alone** (Spec 6.7), on a game's page as on the Analysis tab.
+///
+/// Perturbation: in `benchmark_game::drawn`, take every reader for an operator.
+#[tokio::test]
+async fn what_went_wrong_in_a_game_is_shown_whole_to_an_operator_alone() {
+    let Some(_) = installed("what_went_wrong_in_a_game") else {
+        return;
+    };
+    let Some(o) = operated_saying(&["show"], &[]).await else {
+        return;
+    };
+    let (program, _) = made(&o, 100).await;
+    let refused = json!({"seam": "decode", "asked": {"ask": "open"},
+        "refusal": {"kind": "overflow", "resident": 9, "requested": 8, "capacity": 7}});
+    let trace = talk_with(RUNS[0], &[&said("new")], Some(("refusal", refused)));
+    laid(&o, 1, RUNS[0], &trace, "").await;
+    sent(&o, &program, RUNS[0], 1, "answered", "1 day").await;
+    let more = "More is recorded of it, and a person who operates this agent can read it here.";
+    let (_, operated) = opened(&o, RUNS[0], "", false).await;
+    holds(&operated, &["decode, overflow.", "capacity 7"]);
+    lacks(&operated, &[more]);
+
+    let store = o.rig.store().clone();
+    let (cal, cals) = signed_in(&o.rig.app, &store, &mut authenticator(), "cal").await;
+    let granted = crate::host::grant_add(&store, &cal, "observer", Some(&o.karl), None).await;
+    assert!(granted.ok, "{}", granted.value);
+    let uri = format!("/analysis/benchmarks/{}/{}", o.karl, RUNS[0]);
+    let (status, _, read) = send_as(&o.rig.app, "GET", &uri, None, &cals).await;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    holds(&read, &["decode, overflow.", more]);
+    lacks(&read, &["capacity"]);
 }
 
 /// **A second game in the same talk stands for itself**, and one in a talk

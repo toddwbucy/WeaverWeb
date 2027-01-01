@@ -4330,9 +4330,13 @@ session by the rule of the two modes above. **The session is the
 server's**: its UUID is drawn from the operating system's random source and stored with the
 conversation, and a session or a `continues` an ask carries is overwritten before any
 record. An agent not of its shape is refused 400, and one not in the register is answered
-404, each before any record. Where `weaver-claude` refuses the send `session_lost`, the
-server opens the conversation's next session, of the send's mode, where the lost one is
-still the latest, and the turns before it stand. The next turn begins it only where that
+404, each before any record. **A send that would resume a session reads the conversation
+again under the agent's reservation** (#366), before it lays state, and resumes or opens by
+what stands then, so a send delayed past another's turn never runs in a session that turn
+superseded; a send that drew a fresh session keeps it. Where `weaver-claude` refuses the send
+`session_lost`, the server opens
+the conversation's next session, of the send's mode, where the lost one is still the latest, and
+the turns before it stand. The next turn begins it only where that
 turn is of the same mode; a turn in the other mode, the mode switched meanwhile, opens its
 own by the rule of the two modes above. **A turn is written with the send's `ok` outcome**, in the transaction
 that writes its run: its place in the conversation, the session it ran in, the send and

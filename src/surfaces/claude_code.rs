@@ -45,7 +45,9 @@ use crate::store::AgentId;
 use crate::store::Store;
 use crate::store::audit::{PersonMethod, Principal, Target};
 use crate::store::claude::{AskRow, draw_ask_id, is_run_id};
-use crate::store::claude_conversation::{Awaited, OpenTurn, TurnPage, TurnRow, draw_turn_id};
+use crate::store::claude_conversation::{
+    Awaited, Conversation, OpenTurn, TurnPage, TurnRow, draw_turn_id,
+};
 use crate::surfaces::admin::{fault, first_of, refused, step_four, writer};
 use crate::surfaces::gate::{Policy, Session};
 use sha2::Digest as _;
@@ -629,6 +631,34 @@ pub(crate) async fn asked_then_from(
                 }
             }
         }
+        // **A turn that resumes a session reads it again under the
+        // reservation** (#366): another send may have run a turn since the
+        // first read, in this session or in one opened after it, and this
+        // one resumes or opens by what stands now, so it never commits to a
+        // session a later one superseded.
+        if held.is_some()
+            && let Some((id, turn)) = &mut turn
+            && turn.opens.is_none()
+            && let ConsoleAsk::Claude(Ask::Send {
+                session, continues, ..
+            }) = &mut ask
+        {
+            match store.claude_conversation(id).await {
+                Ok(Some(now)) => {
+                    (turn.ordinal, turn.opens) = session_of(&now, turn.mode, session, continues);
+                }
+                Ok(None) => {
+                    failed(&store, &first).await;
+                    return bad(StatusCode::NOT_FOUND, NO_SUCH_AGENT);
+                }
+                Err(e) => {
+                    failed(&store, &first).await;
+                    return fault(e);
+                }
+            }
+            // `continues` is a few bytes of the line.
+            fit_line(&mut ask, own);
+        }
         if turn.is_some()
             && let ConsoleAsk::Claude(Ask::Send {
                 agent: Some(agent), ..
@@ -912,18 +942,7 @@ async fn turn_of(
         Ok(_) => {}
         Err(e) => return Err(fault(e)),
     }
-    // **A send resumes the latest session only in that session's mode**
-    // (Spec 2.16): where the session is of another mode, or of none known,
-    // a fresh one is drawn here and opened in the commit of the turn that
-    // runs in it, so a send the service refuses opens none; the transcript
-    // stands.
-    let (ordinal, opens) = match conversation.mode {
-        Some(recorded) if recorded == mode => (conversation.ordinal, None),
-        _ => (
-            conversation.ordinal + 1,
-            Some(crate::store::claude_conversation::draw_session()),
-        ),
-    };
+    let (ordinal, opens) = session_of(&conversation, mode, session, continues);
     // **A turn waits for the last turn's tests**: one sent while a draft
     // pair the last turn wrote awaits its test would run without its
     // result and could rewrite the files before they are tested.
@@ -936,16 +955,6 @@ async fn turn_of(
         .map_err(fault)?;
     if let Some(awaited) = awaited {
         return Err((StatusCode::CONFLICT, tests_running(&awaited)).into_response());
-    }
-    match &opens {
-        Some(fresh) => {
-            *session = Some(fresh.clone());
-            *continues = false;
-        }
-        None => {
-            session.clone_from(&conversation.session);
-            *continues = conversation.continues;
-        }
     }
     // **The tests after the last turn ride with this one** (child 5d), each
     // a named text after the person's own context, within the room the
@@ -998,6 +1007,33 @@ async fn turn_of(
             page: from.page,
         },
     )))
+}
+
+/// **The session a send in `mode` runs in, set on its ask**: its ordinal,
+/// and the UUID it opens where it opens one. **A send resumes the latest
+/// session only in that session's mode** (Spec 2.16): where the session is
+/// of another mode, or of none known, a fresh one is drawn and opened in the
+/// commit of the turn that runs in it, so a send the service refuses opens
+/// none; the transcript stands.
+fn session_of(
+    conversation: &Conversation,
+    mode: crate::claude::config::Mode,
+    session: &mut Option<String>,
+    continues: &mut bool,
+) -> (i32, Option<String>) {
+    match conversation.mode {
+        Some(recorded) if recorded == mode => {
+            session.clone_from(&conversation.session);
+            *continues = conversation.continues;
+            (conversation.ordinal, None)
+        }
+        _ => {
+            let fresh = crate::store::claude_conversation::draw_session();
+            *session = Some(fresh.clone());
+            *continues = false;
+            (conversation.ordinal + 1, Some(fresh))
+        }
+    }
 }
 
 /// **A session lost whose next could not be opened**: the send refused.

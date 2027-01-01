@@ -48,7 +48,7 @@ use crate::store::claude::{AskRow, draw_ask_id, is_run_id};
 use crate::store::claude_conversation::{
     Awaited, Conversation, OpenTurn, TurnPage, TurnRow, draw_turn_id,
 };
-use crate::surfaces::admin::{fault, first_of, refused, step_four, writer};
+use crate::surfaces::admin::{fault, first_of, refused, step_four, step_four_with, writer};
 use crate::surfaces::gate::{Policy, Session};
 use sha2::Digest as _;
 
@@ -496,346 +496,354 @@ pub(crate) async fn asked_then_from(
         Ok(session) => session,
         Err(answer) => return answer,
     };
-    let client = seams.client.clone();
-    step_four(&seams.policy, async move {
-        // **An ask of an agent takes a grant on it** (Spec 2.16), before
-        // anything of the agent is read; the ask's row reads it again.
-        let of = match granted(&store, &session, &ask, &ask_id, &action).await {
-            Ok(of) => of,
+    let (client, policy) = (seams.client.clone(), seams.policy.clone());
+    // **Two bounded steps, and the wait for the agent between them** (#773):
+    // what the ask is made of is read in the first, and the second records it
+    // and sends it. The wait stands outside the bound of either, since another
+    // send may hold the agent for longer, and a dropped request cuts neither
+    // the steps nor the wait.
+    let steps = async move {
+        let reads = (store.clone(), ask_id.clone(), action.clone());
+        let read = step_four_with(&policy, async move {
+            let (store, ask_id, action) = reads;
+            // **An ask of an agent takes a grant on it** (Spec 2.16), before
+            // anything of the agent is read; the ask's row reads it again.
+            let of = match granted(&store, &session, &ask, &ask_id, &action).await {
+                Ok(of) => of,
+                Err(answer) => return Err(answer),
+            };
+            // **A send naming an agent is a turn of its conversation**: the
+            // conversation opened at its first turn, the send carrying its
+            // latest session, begun or continued, before any record.
+            let mut ask = ask;
+            // **Every send carries the mode in use at its start and that mode's
+            // app prompt in use then** (Spec 2.16), the console's switch,
+            // whatever a post named, both read in one statement, so a switch or
+            // an edit while the send waits never pairs one mode with another
+            // moment's text. Read for a send alone: no other ask, `stop` among
+            // them, waits for or fails on it.
+            let start = match &ask {
+                ConsoleAsk::Claude(Ask::Send { .. }) => match store.claude_send_start().await {
+                    Ok(start) => Some(start),
+                    Err(e) => return Err(fault(e)),
+                },
+                _ => None,
+            };
+            // The context parts the person's post holds: any past them are the
+            // server's.
+            let own = match &ask {
+                ConsoleAsk::Claude(Ask::Send { context, .. }) => context.len(),
+                _ => 0,
+            };
+            let mut turn = match &start {
+                Some((mode, _)) => match turn_of(&store, &mut ask, *mode, &from).await {
+                    Ok(turn) => turn,
+                    Err(answer) => return Err(answer),
+                },
+                None => None,
+            };
+            // **Every send carries its mode's app prompt in use at its start**
+            // (Spec 2.16): its text in the ask, never on the command line, and
+            // its digest on the turn where the send is one. Measured with the
+            // line below, so a text at its bound still fits the service's.
+            if let (
+                Some((mode, in_use)),
+                ConsoleAsk::Claude(Ask::Send {
+                    app_prompt,
+                    mode: sent,
+                    ..
+                }),
+            ) = (start, &mut ask)
+            {
+                if let Some((_, turn)) = &mut turn {
+                    turn.app_prompt_sha256 = Some(in_use.sha256);
+                }
+                *app_prompt = Some(in_use.text);
+                *sent = mode;
+            }
+            Ok((session, ask, of, own, turn))
+        })
+        .await;
+        let (session, mut ask, of, own, mut turn) = match read {
+            Ok(read) => read,
             Err(answer) => return answer,
         };
-        // **A send naming an agent is a turn of its conversation**: the
-        // conversation opened at its first turn, the send carrying its
-        // latest session, begun or continued, before any record.
-        let mut ask = ask;
-        // **Every send carries the mode in use at its start and that mode's
-        // app prompt in use then** (Spec 2.16), the console's switch,
-        // whatever a post named, both read in one statement, so a switch or
-        // an edit while the send waits never pairs one mode with another
-        // moment's text. Read for a send alone: no other ask, `stop` among
-        // them, waits for or fails on it.
-        let start = match &ask {
-            ConsoleAsk::Claude(Ask::Send { .. }) => match store.claude_send_start().await {
-                Ok(start) => Some(start),
-                Err(e) => return fault(e),
-            },
-            _ => None,
-        };
-        // The context parts the person's post holds: any past them are the
-        // server's.
-        let own = match &ask {
-            ConsoleAsk::Claude(Ask::Send { context, .. }) => context.len(),
-            _ => 0,
-        };
-        let mut turn = match &start {
-            Some((mode, _)) => match turn_of(&store, &mut ask, *mode, &from).await {
-                Ok(turn) => turn,
-                Err(answer) => return answer,
-            },
-            None => None,
-        };
-        // **Every send carries its mode's app prompt in use at its start**
-        // (Spec 2.16): its text in the ask, never on the command line, and
-        // its digest on the turn where the send is one. Measured with the
-        // line below, so a text at its bound still fits the service's.
-        if let (
-            Some((mode, in_use)),
-            ConsoleAsk::Claude(Ask::Send {
-                app_prompt,
-                mode: sent,
-                ..
-            }),
-        ) = (start, &mut ask)
-        {
-            if let Some((_, turn)) = &mut turn {
-                turn.app_prompt_sha256 = Some(in_use.sha256);
-            }
-            *app_prompt = Some(in_use.text);
-            *sent = mode;
-        }
-        fit_line(&mut ask, own);
-        if let Some(bytes) = serde_json::to_vec(&ask)
-            .ok()
-            .map(|line| line.len() + 1)
-            .filter(|bytes| *bytes <= service::REQUEST_BOUND)
-        {
-            row.line_bytes = i32::try_from(bytes).unwrap_or(i32::MAX);
-        } else {
-            return bad(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "an ask's line is at most 2 MiB",
-            );
-        }
-        let first = match first_of(&store, &session, Target::Ask(&ask_id), &action).await {
-            Ok(first) => first,
-            Err(answer) => return answer,
-        };
-        match store
-            .claude_ask_row(
-                &session.person_id,
-                session.session_id,
-                &first,
-                &ask_id,
-                &row,
-                of.as_ref(),
-            )
-            .await
-        {
-            Ok(Ok(())) => {}
-            Ok(Err(refusal)) => {
-                failed(&store, &first).await;
-                return refused(&refusal);
-            }
-            Err(e) => {
-                failed(&store, &first).await;
-                return fault(e);
-            }
-        }
-        // **A turn's agent's prepared state is laid before its send**
-        // (Spec 6.4): every live entry's file under `state/`, and a turn
-        // whose laying is refused is not sent. **The agent is reserved from
-        // the laying to the send's answer** (CodeRabbit on #416), so another
-        // turn's laying never lands between them: once the send is answered
-        // its run is the service's current one, and a later laying is
-        // refused `busy` until it ends.
-        let reservation = match (&turn, &ask) {
+        // **The agent is reserved before the send is recorded, and until it is
+        // answered** (CodeRabbit on #416, #773), so another turn's laying never
+        // lands between this one's laying and its send: once the send is
+        // answered its run is the service's current one, and a later laying is
+        // refused `busy` until it ends. What the send carries stands from here,
+        // so its row holds the size of the line that is sent, and a send that
+        // waits here has no record yet.
+        let held = match (&turn, &ask) {
             (
                 Some(_),
                 ConsoleAsk::Claude(Ask::Send {
                     agent: Some(agent), ..
                 }),
-            ) => Some(reserved(agent)),
+            ) => Some(reserved(agent).lock_owned().await),
             _ => None,
         };
-        let held = match &reservation {
-            Some(r) => Some(r.lock().await),
-            None => None,
-        };
-        // **The path is read again under the reservation** (Spec 2.17; the
-        // Planner's round 1 on #507): the path's switch holds the same
-        // reservation over its whole act, so no switch to the hooks lands
-        // between this read and the run's start, and once the run is
-        // answered `hooks_open` is refused `busy` until it ends.
-        if held.is_some()
-            && let Some((id, _)) = &turn
-        {
-            match store.agent_path(id).await {
-                Ok(path) if path.path == crate::store::hooks::Path::Hooks => {
-                    failed(&store, &first).await;
-                    return bad(StatusCode::CONFLICT, HOOKS_HOLD);
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    failed(&store, &first).await;
-                    return fault(e);
+        step_four(&policy, async move {
+            // **The path is read again under the reservation** (Spec 2.17; the
+            // Planner's round 1 on #507): the path's switch holds the same
+            // reservation over its whole act, so no switch to the hooks lands
+            // between this read and the run's start, and once the run is
+            // answered `hooks_open` is refused `busy` until it ends.
+            if held.is_some()
+                && let Some((id, _)) = &turn
+            {
+                match store.agent_path(id).await {
+                    Ok(path) if path.path == crate::store::hooks::Path::Hooks => {
+                        return bad(StatusCode::CONFLICT, HOOKS_HOLD);
+                    }
+                    Ok(_) => {}
+                    Err(e) => return fault(e),
                 }
             }
-        }
-        // **A turn that resumes a session reads it again under the
-        // reservation** (#366): another send may have run a turn since the
-        // first read, in this session or in one opened after it, and this
-        // one resumes or opens by what stands now, so it never commits to a
-        // session a later one superseded.
-        if held.is_some()
-            && let Some((id, turn)) = &mut turn
-            && turn.opens.is_none()
-            && let ConsoleAsk::Claude(Ask::Send {
-                session, continues, ..
-            }) = &mut ask
-        {
-            match store.claude_conversation(id).await {
-                Ok(Some(now)) => {
-                    (turn.ordinal, turn.opens) = session_of(&now, turn.mode, session, continues);
-                }
-                Ok(None) => {
-                    failed(&store, &first).await;
-                    return bad(StatusCode::NOT_FOUND, NO_SUCH_AGENT);
-                }
-                Err(e) => {
-                    failed(&store, &first).await;
-                    return fault(e);
+            // **A turn that resumes a session reads it again under the
+            // reservation** (#366): another send may have run a turn since the
+            // first read, in this session or in one opened after it, and this
+            // one resumes or opens by what stands now, so it never commits to a
+            // session a later one superseded.
+            if held.is_some()
+                && let Some((id, turn)) = &mut turn
+                && turn.opens.is_none()
+                && let ConsoleAsk::Claude(Ask::Send {
+                    session, continues, ..
+                }) = &mut ask
+            {
+                match store.claude_conversation(id).await {
+                    Ok(Some(now)) => {
+                        (turn.ordinal, turn.opens) = session_of(&now, turn.mode, session, continues);
+                    }
+                    Ok(None) => return bad(StatusCode::NOT_FOUND, NO_SUCH_AGENT),
+                    Err(e) => return fault(e),
                 }
             }
-            // `continues` is a few bytes of the line.
             fit_line(&mut ask, own);
-        }
-        if turn.is_some()
-            && let ConsoleAsk::Claude(Ask::Send {
-                agent: Some(agent), ..
-            }) = &ask
-            && let Err(why) = lay_state(&store, &client, agent).await
-        {
-            failed(&store, &first).await;
-            return (StatusCode::BAD_GATEWAY, why).into_response();
-        }
-        let answered = client.ask(&ask).await;
-        drop(held);
-        drop(ask);
-        let answer = match answered {
-            Ok(answer) => answer,
-            Err(unanswered) if unanswered.sent() => {
-                tracing::error!(
-                    %action,
-                    "an ask to Claude Code's services was sent and had no answer, its outcome unknown and {first} left with none: {unanswered}"
+            if let Some(bytes) = serde_json::to_vec(&ask)
+                .ok()
+                .map(|line| line.len() + 1)
+                .filter(|bytes| *bytes <= service::REQUEST_BOUND)
+            {
+                row.line_bytes = i32::try_from(bytes).unwrap_or(i32::MAX);
+            } else {
+                return bad(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "an ask's line is at most 2 MiB",
                 );
-                let said = format!("{unanswered}; whether the service acted on the ask is unknown");
-                return no_answer(true, said);
             }
-            Err(unanswered) => {
-                tracing::warn!(%action, "an ask to Claude Code's services was not sent: {unanswered}");
+            let first = match first_of(&store, &session, Target::Ask(&ask_id), &action).await {
+                Ok(first) => first,
+                Err(answer) => return answer,
+            };
+            match store
+                .claude_ask_row(
+                    &session.person_id,
+                    session.session_id,
+                    &first,
+                    &ask_id,
+                    &row,
+                    of.as_ref(),
+                )
+                .await
+            {
+                Ok(Ok(())) => {}
+                Ok(Err(refusal)) => {
+                    failed(&store, &first).await;
+                    return refused(&refusal);
+                }
+                Err(e) => {
+                    failed(&store, &first).await;
+                    return fault(e);
+                }
+            }
+            // **A turn's agent's prepared state is laid before its send**
+            // (Spec 6.4): every live entry's file under `state/`, and a turn
+            // whose laying is refused is not sent.
+            if turn.is_some()
+                && let ConsoleAsk::Claude(Ask::Send {
+                    agent: Some(agent), ..
+                }) = &ask
+                && let Err(why) = lay_state(&store, &client, agent).await
+            {
                 failed(&store, &first).await;
-                return no_answer(false, unanswered.to_string());
+                return (StatusCode::BAD_GATEWAY, why).into_response();
             }
-        };
-        let run = match &answer {
-            // **A run not of its shape is no readable answer**: the service
-            // may have started a run, so, as for an ask sent and given no
-            // readable answer, no outcome is written.
-            Answer::Sent { run, .. } if !is_run_id(run) => {
-                tracing::error!(
-                    %action,
-                    "Claude Code's service answered a send with a run not of its shape, its outcome unknown and {first} left with none"
-                );
+            let answered = client.ask(&ask).await;
+            drop(held);
+            drop(ask);
+            let answer = match answered {
+                Ok(answer) => answer,
+                Err(unanswered) if unanswered.sent() => {
+                    tracing::error!(
+                        %action,
+                        "an ask to Claude Code's services was sent and had no answer, its outcome unknown and {first} left with none: {unanswered}"
+                    );
+                    let said = format!("{unanswered}; whether the service acted on the ask is unknown");
+                    return no_answer(true, said);
+                }
+                Err(unanswered) => {
+                    tracing::warn!(%action, "an ask to Claude Code's services was not sent: {unanswered}");
+                    failed(&store, &first).await;
+                    return no_answer(false, unanswered.to_string());
+                }
+            };
+            let run = match &answer {
+                // **A run not of its shape is no readable answer**: the service
+                // may have started a run, so, as for an ask sent and given no
+                // readable answer, no outcome is written.
+                Answer::Sent { run, .. } if !is_run_id(run) => {
+                    tracing::error!(
+                        %action,
+                        "Claude Code's service answered a send with a run not of its shape, its outcome unknown and {first} left with none"
+                    );
+                    return (
+                        StatusCode::BAD_GATEWAY,
+                        "the service answered a run not of its shape; whether it acted on the ask is unknown",
+                    )
+                        .into_response();
+                }
+                Answer::Sent { run, .. } => Some(run.as_str()),
+                _ => None,
+            };
+            // **What the run knew lands on its turn** (Spec 2.16, migrations
+            // `0055` and `0058`), where it decodes, is of its shape and is of
+            // the mode the turn was sent in; otherwise the turn records none and
+            // says it was not readable, and the run stands.
+            if let (Answer::Sent { provenance, .. }, Some((_, turn))) = (&answer, &mut turn) {
+                (turn.provenance, turn.provenance_unreadable) = match provenance {
+                    Some(ProvenanceAnswer::Read(p)) if p.checked() && p.mode == turn.mode => {
+                        (Some(p.clone()), false)
+                    }
+                    Some(_) => {
+                        tracing::warn!(
+                            %action,
+                            "weaver-claude's provenance was not readable, not of its shape or not of its mode, so the turn records none"
+                        );
+                        (None, true)
+                    }
+                    None => (None, false),
+                };
+            }
+            // **A person's write lands with its outcome** (migration `0071`):
+            // the file's digest as the service answered it, kept only where it
+            // is the digest of the text the server sent at the path it sent, so
+            // the record never names bytes or a file the person did not write.
+            let written = match (&answer, &row) {
+                (
+                    Answer::Written {
+                        path,
+                        sha256,
+                        previous,
+                        ..
+                    },
+                    AskRow {
+                        agent_id: Some(agent_id),
+                        path: Some(sent_path),
+                        text_sha256: Some(sent),
+                        text_bytes: Some(bytes),
+                        ..
+                    },
+                ) if sha256 == sent
+                    && path == sent_path
+                    && previous
+                        .as_deref()
+                        .is_none_or(crate::claude::asks::is_sha256) =>
+                {
+                    Some(crate::store::claude::DraftWritten {
+                        agent_id: agent_id.clone(),
+                        path: path.clone(),
+                        sha256: sha256.clone(),
+                        previous: previous.clone(),
+                        bytes: *bytes,
+                    })
+                }
+                (Answer::Written { .. }, _) => {
+                    tracing::warn!(
+                        %action,
+                        "weaver-claude answered a write with a digest or a path not of what was sent, so no person's save is recorded against the file"
+                    );
+                    None
+                }
+                _ => None,
+            };
+            if let Answer::Refused { word, .. } = &answer {
+                failed(&store, &first).await;
+                // **A session Claude Code lost**: the conversation's next one
+                // is opened, so the next turn begins it; the transcript stands.
+                if let (Some((agent, turn)), "session_lost") = (&turn, word.as_str())
+                    && let Err(e) = store
+                        .claude_session_lost(agent, &turn.conversation_id, turn.ordinal, turn.mode)
+                        .await
+                {
+                    // **No next session is promised that was not opened**: the
+                    // send was refused, and the next send meets the loss again.
+                    tracing::error!(
+                        "the next session of {agent}'s conversation was not opened: {e:#}"
+                    );
+                    return (StatusCode::SERVICE_UNAVAILABLE, NEXT_NOT_OPENED).into_response();
+                }
+            } else if let Err(e) = store
+                .claude_ask_answered(
+                    &first,
+                    &ask_id,
+                    &session.person_id,
+                    run,
+                    turn.as_ref().map(|(_, turn)| turn),
+                    written.as_ref(),
+                )
+                .await
+                .map(|follow| {
+                    // **The server follows the turn** to its run's end.
+                    if let (Some(follow), Some(run), Some((agent, turn))) = (follow, run, &turn) {
+                        crate::claude::follow::spawn(
+                            store.clone(),
+                            client.clone(),
+                            OpenTurn {
+                                turn_id: turn.turn_id.clone(),
+                                agent: agent.as_str().to_owned(),
+                                run_id: run.to_owned(),
+                                follow_record: follow,
+                                events: 0,
+                            },
+                            crate::claude::follow::FOLLOW_EVERY,
+                        );
+                    }
+                })
+            {
+                // **An ask the service answered is never `failed`**: it acted,
+                // a run started or a credential set among its acts, so where
+                // its record cannot be written the outcome is left unwritten,
+                // the first record standing alone as an unknown one does, and
+                // the answer says the service acted. A commit whose answer was
+                // lost is said to be unknown, since it may have landed
+                // (`store::commit`).
+                let acted = match run {
+                    Some(run) => format!("the service acknowledged the ask as the run {run}"),
+                    None => "the service answered the ask".to_owned(),
+                };
+                let recorded = if e.is::<crate::store::commit::OutcomeUnknown>() {
+                    "whether the server recorded it is unknown"
+                } else {
+                    "the server could not record it"
+                };
+                tracing::error!(%action, "{acted} ({first}), and {recorded}: {e:#}");
                 return (
-                    StatusCode::BAD_GATEWAY,
-                    "the service answered a run not of its shape; whether it acted on the ask is unknown",
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("{acted}, and {recorded}"),
                 )
                     .into_response();
             }
-            Answer::Sent { run, .. } => Some(run.as_str()),
-            _ => None,
-        };
-        // **What the run knew lands on its turn** (Spec 2.16, migrations
-        // `0055` and `0058`), where it decodes, is of its shape and is of
-        // the mode the turn was sent in; otherwise the turn records none and
-        // says it was not readable, and the run stands.
-        if let (Answer::Sent { provenance, .. }, Some((_, turn))) = (&answer, &mut turn) {
-            (turn.provenance, turn.provenance_unreadable) = match provenance {
-                Some(ProvenanceAnswer::Read(p)) if p.checked() && p.mode == turn.mode => {
-                    (Some(p.clone()), false)
-                }
-                Some(_) => {
-                    tracing::warn!(
-                        %action,
-                        "weaver-claude's provenance was not readable, not of its shape or not of its mode, so the turn records none"
-                    );
-                    (None, true)
-                }
-                None => (None, false),
-            };
-        }
-        // **A person's write lands with its outcome** (migration `0071`):
-        // the file's digest as the service answered it, kept only where it
-        // is the digest of the text the server sent at the path it sent, so
-        // the record never names bytes or a file the person did not write.
-        let written = match (&answer, &row) {
-            (
-                Answer::Written {
-                    path,
-                    sha256,
-                    previous,
-                    ..
-                },
-                AskRow {
-                    agent_id: Some(agent_id),
-                    path: Some(sent_path),
-                    text_sha256: Some(sent),
-                    text_bytes: Some(bytes),
-                    ..
-                },
-            ) if sha256 == sent
-                && path == sent_path
-                && previous
-                    .as_deref()
-                    .is_none_or(crate::claude::asks::is_sha256) =>
-            {
-                Some(crate::store::claude::DraftWritten {
-                    agent_id: agent_id.clone(),
-                    path: path.clone(),
-                    sha256: sha256.clone(),
-                    previous: previous.clone(),
-                    bytes: *bytes,
-                })
-            }
-            (Answer::Written { .. }, _) => {
-                tracing::warn!(
-                    %action,
-                    "weaver-claude answered a write with a digest or a path not of what was sent, so no person's save is recorded against the file"
-                );
-                None
-            }
-            _ => None,
-        };
-        if let Answer::Refused { word, .. } = &answer {
-            failed(&store, &first).await;
-            // **A session Claude Code lost**: the conversation's next one
-            // is opened, so the next turn begins it; the transcript stands.
-            if let (Some((agent, turn)), "session_lost") = (&turn, word.as_str())
-                && let Err(e) = store
-                    .claude_session_lost(agent, &turn.conversation_id, turn.ordinal, turn.mode)
-                    .await
-            {
-                // **No next session is promised that was not opened**: the
-                // send was refused, and the next send meets the loss again.
-                tracing::error!(
-                    "the next session of {agent}'s conversation was not opened: {e:#}"
-                );
-                return (StatusCode::SERVICE_UNAVAILABLE, NEXT_NOT_OPENED).into_response();
-            }
-        } else if let Err(e) = store
-            .claude_ask_answered(
-                &first,
-                &ask_id,
-                &session.person_id,
-                run,
-                turn.as_ref().map(|(_, turn)| turn),
-                written.as_ref(),
-            )
-            .await
-            .map(|follow| {
-                // **The server follows the turn** to its run's end.
-                if let (Some(follow), Some(run), Some((agent, turn))) = (follow, run, &turn) {
-                    crate::claude::follow::spawn(
-                        store.clone(),
-                        client.clone(),
-                        OpenTurn {
-                            turn_id: turn.turn_id.clone(),
-                            agent: agent.as_str().to_owned(),
-                            run_id: run.to_owned(),
-                            follow_record: follow,
-                            events: 0,
-                        },
-                        crate::claude::follow::FOLLOW_EVERY,
-                    );
-                }
-            })
-        {
-            // **An ask the service answered is never `failed`**: it acted,
-            // a run started or a credential set among its acts, so where
-            // its record cannot be written the outcome is left unwritten,
-            // the first record standing alone as an unknown one does, and
-            // the answer says the service acted. A commit whose answer was
-            // lost is said to be unknown, since it may have landed
-            // (`store::commit`).
-            let acted = match run {
-                Some(run) => format!("the service acknowledged the ask as the run {run}"),
-                None => "the service answered the ask".to_owned(),
-            };
-            let recorded = if e.is::<crate::store::commit::OutcomeUnknown>() {
-                "whether the server recorded it is unknown"
-            } else {
-                "the server could not record it"
-            };
-            tracing::error!(%action, "{acted} ({first}), and {recorded}: {e:#}");
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("{acted}, and {recorded}"),
-            )
-                .into_response();
-        }
-        then(session, ask_id, answer).await
-    })
-    .await
+            then(session, ask_id, answer).await
+        })
+        .await
+    };
+    match tokio::spawn(steps).await {
+        Ok(answer) => answer,
+        Err(e) => fault(anyhow::Error::new(e)),
+    }
 }
 
 /// **The agent an ask is of, once the person holds a live grant on it**

@@ -1,20 +1,17 @@
 //! conforms: web-claude-code-off-answers-404-and-dials-nothing
 //! conforms: web-claude-code-every-ask-audited
 //!
-//! **Claude Code's asks through the server** (Spec 2.16): `POST
-//! /admin/claude-code/ask` takes one ask of section 2.16's vocabulary as a
-//! JSON object, for a session whose person holds a live admin grant, and
-//! answers the service's answer as JSON. The forms that ask the same asks,
-//! in the Loop page's strip and on the credential's page, post to
-//! [`super::claude_code_pages`]'s routes, over the one core here,
-//! [`asked`].
+//! **Claude Code's asks through the server** (Spec 2.16): the pages' forms
+//! each make one ask of section 2.16's vocabulary, for a session whose
+//! person holds a live admin grant, and every one goes through the one core
+//! here, [`asked`].
 //!
 //! **The switch.** The surface is mounted only where `claude_code` is on
 //! ([`routes_for`]), so while it is off every path of it answers 404 and no
 //! socket is dialed: the client is never made.
 //!
-//! **Each ask takes the admin writes' order** (Spec 2.13): the body parsed
-//! to an ask and measured against its bounds, before anything is recorded;
+//! **Each ask takes the admin writes' order** (Spec 2.13): the ask measured
+//! against its bounds, before anything is recorded;
 //! the admin gate with its one refusal record; then, in a task a dropped
 //! request cannot cut, the person's grant on the agent where the ask is of
 //! one ([`granted`]), the ask's first record, its row written in the
@@ -30,11 +27,9 @@
 //! it as redacted, and every answer is `no-store`.
 
 use axum::Router;
-use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::extract::DefaultBodyLimit;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
 
 use crate::claude::asks::{Answer, Ask, ConsoleAsk, Context, ProvenanceAnswer, TestAsk};
 use crate::claude::client::Client;
@@ -51,9 +46,6 @@ use crate::store::claude_conversation::{
 use crate::surfaces::admin::{fault, first_of, refused, step_four, step_four_with, writer};
 use crate::surfaces::gate::{Policy, Session};
 use sha2::Digest as _;
-
-/// The one path of this surface.
-pub const ASK_PATH: &str = "/admin/claude-code/ask";
 
 /// The longest path a `read` may carry, and the longest run identity a
 /// `run` or a `stop` may: the row's own bounds.
@@ -128,25 +120,8 @@ pub fn routes(seams: Seams) -> Router<Store> {
         .merge(super::app_prompt::routes(seams.clone()))
         .merge(super::agent_path::routes(seams.clone()))
         .merge(super::claude_conversation::routes(seams.clone()))
-        .merge(drafts_routes(seams.clone()))
-        .route(
-            ASK_PATH,
-            post(
-                move |State(store): State<Store>, headers: HeaderMap, body: Bytes| {
-                    let seams = seams.clone();
-                    async move { no_store(ask(store, &seams, headers, body).await) }
-                },
-            ),
-        )
+        .merge(drafts_routes(seams))
         .layer(DefaultBodyLimit::max(service::REQUEST_BOUND))
-}
-
-/// Every answer of this surface is kept by no cache.
-fn no_store(mut response: Response) -> Response {
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
 }
 
 /// **What a send is told where the hooks hold the agent** (Spec 2.17).
@@ -204,7 +179,7 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
             row.run_id = Some(run.clone());
         }
         // **The prepared state is laid by the server alone**, before a
-        // turn's send (Spec 6.4): a post naming it is refused before any
+        // turn's send (Spec 6.4): an ask naming it is refused before any
         // record.
         ConsoleAsk::Claude(Ask::LayState { .. }) => {
             return Err((
@@ -213,8 +188,8 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
             ));
         }
         // **The hooks' asks of the service are the server's own** (Spec
-        // 2.17): the door's listing and laying, and the path's switch, so a
-        // post naming one is refused before any record.
+        // 2.17): the door's listing and laying, and the path's switch, so an
+        // ask naming one is refused here before any record.
         ConsoleAsk::Claude(
             Ask::List { .. }
             | Ask::LayReference { .. }
@@ -329,45 +304,9 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
     Ok(row)
 }
 
-/// **One ask posted as JSON**: parsed, then [`asked`], its answer drawn as
-/// the service's answer line.
-async fn ask(store: Store, seams: &Seams, headers: HeaderMap, body: Bytes) -> Response {
-    let Ok(ask) = serde_json::from_slice::<ConsoleAsk>(&body) else {
-        return bad(
-            StatusCode::BAD_REQUEST,
-            "an ask is one JSON object of section 2.16's vocabulary",
-        );
-    };
-    drop(body);
-    // **A person's write is the draft page's own ask** (Spec 2.16, 6.3),
-    // taken there under the drawn step's check, never posted here.
-    if matches!(ask, ConsoleAsk::Claude(Ask::Write { .. })) {
-        return bad(
-            StatusCode::BAD_REQUEST,
-            "write is the draft page's own ask, sent from its form",
-        );
-    }
-    asked(
-        store,
-        seams,
-        &headers,
-        ask,
-        |answer| match serde_json::to_string(&answer) {
-            Ok(json) => (
-                StatusCode::OK,
-                [(header::CONTENT_TYPE, "application/json")],
-                json,
-            )
-                .into_response(),
-            Err(e) => fault(e),
-        },
-    )
-    .await
-}
-
 /// **One ask, end to end**, in the admin writes' order, the service's
-/// answer drawn by `draw` once its outcome is written: the JSON route's
-/// answer line, or a page's pane. Every other answer, a refusal before the
+/// answer drawn by `draw` once its outcome is written, as a page's pane.
+/// Every other answer, a refusal before the
 /// ask or a failure to have the service's, is this function's own.
 pub(crate) async fn asked(
     store: Store,
@@ -463,8 +402,8 @@ pub(crate) async fn asked_then_from(
     {
         *session = None;
         *continues = false;
-        // **The app prompt and the mode are the store's**, filled below: a
-        // post names neither of its own.
+        // **The app prompt and the mode are the store's**, filled below: an
+        // ask's own are never taken.
         *app_prompt = None;
         *mode = crate::claude::config::Mode::App;
     }
@@ -518,7 +457,7 @@ pub(crate) async fn asked_then_from(
             let mut ask = ask;
             // **Every send carries the mode in use at its start and that mode's
             // app prompt in use then** (Spec 2.16), the console's switch,
-            // whatever a post named, both read in one statement, so a switch or
+            // whatever the ask named, both read in one statement, so a switch or
             // an edit while the send waits never pairs one mode with another
             // moment's text. Read for a send alone: no other ask, `stop` among
             // them, waits for or fails on it.

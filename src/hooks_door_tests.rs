@@ -757,13 +757,14 @@ async fn under_the_hooks_every_send_naming_the_agent_is_refused_and_one_naming_n
     let said = crate::surfaces::claude_conversation::HOOKS_HOLD_PANEL.replace('\'', "&#39;");
     // A turn the column ran, which stands in the log after the switch.
     let karl: AgentId = rig.o.karl.parse().unwrap();
-    let (status, _, body) = crate::claude_code_tests::ask(
+    let (status, _, body) = crate::claude_code_tests::say(
         &rig.app,
-        &crate::claude_conversation_tests::turn(&karl, "Draft the wire."),
+        karl.as_str(),
+        "Draft the wire.",
         &rig.o.ada_session,
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     crate::claude_conversation_tests::ended(rig.o.rig.store(), 1).await;
     let (_, _, page) =
         crate::admin_tests::send_as(&rig.app, "GET", &loop_page, None, &rig.o.ada_session).await;
@@ -784,21 +785,27 @@ async fn under_the_hooks_every_send_naming_the_agent_is_refused_and_one_naming_n
         !page.contains("claude/turn\" class=\"strip-compose"),
         "and no composer stands: {page}"
     );
-    // **The console's raw ask naming the agent passes the same step** and is
-    // refused with the same sentence, before any run.
-    let send = serde_json::json!({"ask": "send", "message": "hello", "agent": rig.o.karl});
+    // **A turn posted all the same**, as from a page read before the switch,
+    // is refused with the hooks' sentence, before any run.
     let (status, _, body) =
-        crate::claude_code_tests::ask(&rig.app, &send.to_string(), &rig.o.ada_session).await;
+        crate::claude_code_tests::say(&rig.app, &rig.o.karl, "hello", &rig.o.ada_session).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
         body.contains(crate::surfaces::claude_code::HOOKS_HOLD),
         "{body}"
     );
     // **A send naming no agent works at the drafts folder's root**, no
-    // agent's folder, and neither path holds it.
+    // agent's folder, and neither path holds it. No form sends one, so it is
+    // given to the core.
     let send = serde_json::json!({"ask": "send", "message": "hello"});
-    let (status, _, body) =
-        crate::claude_code_tests::ask(&rig.app, &send.to_string(), &rig.o.ada_session).await;
+    let (status, _, body) = crate::claude_code_tests::core_ask(
+        rig.o.rig.store(),
+        &rig.claude_socket,
+        &rig._wire_test.socket,
+        &send.to_string(),
+        &rig.o.ada_session,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("\"run\""), "a run began: {body}");
 }

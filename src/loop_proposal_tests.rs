@@ -14,7 +14,7 @@ use serde_json::json;
 
 use crate::admin_tests::send_as;
 use crate::claude::client::Client;
-use crate::claude_code_tests::{Fake, ask, policy};
+use crate::claude_code_tests::{Fake, policy, say};
 use crate::claude_conversation_tests::{Turns, ended};
 use crate::page_words::decoded;
 use crate::store::loop_proposal::{DRAWING_FILE, DRAWING_NOT_TAKEN, NOT_READ_BACK};
@@ -61,9 +61,9 @@ impl Drawing {
     /// One turn of karl's conversation, sent by the admin, waited until
     /// `count` turns have ended.
     async fn turn(&self, message: &str, count: i64) {
-        let send = json!({"ask": "send", "message": message, "agent": self.o.karl});
-        let (status, _, body) = ask(&self.surface, &send.to_string(), &self.o.ada_session).await;
-        assert_eq!(status, StatusCode::OK, "{body}");
+        let (status, _, body) =
+            say(&self.surface, &self.o.karl, message, &self.o.ada_session).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
         ended(self.o.rig.store(), count).await;
     }
 

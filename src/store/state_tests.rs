@@ -14,8 +14,8 @@
 
 use axum::http::StatusCode;
 
-use crate::claude_code_tests::ask;
-use crate::claude_conversation_tests::{Turns, ended, rigged, turn};
+use crate::claude_code_tests::say;
+use crate::claude_conversation_tests::{Turns, ended, rigged};
 use crate::host;
 use crate::state_value::{ENTRIES_MOST, Shape, written};
 use crate::store::audit::Target;
@@ -459,8 +459,9 @@ async fn one_turn() -> Option<(crate::claude_code_tests::Rig, AgentId, String, S
     let turns = Turns::new();
     let (rig, karl) = rigged(&turns).await?;
     let (ada, session) = rig.admin("ada").await;
-    let (status, _, _) = ask(&rig.surface(), &turn(&karl, "one"), &session).await;
-    assert_eq!(status, StatusCode::OK);
+    let app = rig.surface();
+    let (status, _, _) = say(&app, karl.as_str(), "one", &session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
     ended(rig.store(), 1).await;
     let turn_id: String = sqlx::query_scalar("SELECT turn_id FROM claude_turn")
         .fetch_one(&rig.store().pool)

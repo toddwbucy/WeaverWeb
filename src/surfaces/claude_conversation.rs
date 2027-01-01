@@ -1469,7 +1469,7 @@ async fn drawn(
 }
 
 /// **The composer's form**: the message, the drafts folder's files to read
-/// with it, and the selected state entry, as the strip's send carries them.
+/// with it, and the selected state entry.
 #[derive(Deserialize)]
 pub(super) struct TurnForm {
     message: String,

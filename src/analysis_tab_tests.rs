@@ -6,6 +6,7 @@
 //! reaches an agent.
 
 use axum::http::StatusCode;
+use chrono::{Datelike, Utc};
 
 use crate::admin_tests::{send_as, signed_in};
 use crate::analysis_tests::installed;
@@ -126,17 +127,26 @@ pub(crate) fn words(page: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// What a page says of a time in the fixtures' year: a list names the year of
+/// a conversation that did not begin in this one.
+fn listed(said: &str) -> String {
+    match Utc::now().year() {
+        2026 => said.to_owned(),
+        _ => said.replace(" Dec, ", " Dec 2026, "),
+    }
+}
+
 pub(crate) fn holds(page: &str, all: &[&str]) {
     let said = words(page);
-    for one in all {
-        assert!(said.contains(one), "{one:?} is not in: {said}");
+    for one in all.iter().map(|one| listed(one)) {
+        assert!(said.contains(&one), "{one:?} is not in: {said}");
     }
 }
 
 pub(crate) fn lacks(page: &str, none: &[&str]) {
     let said = words(page);
-    for one in none {
-        assert!(!said.contains(one), "{one:?} is in: {said}");
+    for one in none.iter().map(|one| listed(one)) {
+        assert!(!said.contains(&one), "{one:?} is in: {said}");
     }
 }
 
@@ -169,7 +179,8 @@ async fn the_tab_opens_on_the_newest_conversation_and_goes_from_turn_to_turn() {
         ],
     );
     let said = words(&first);
-    assert!(said.find("28 Dec, 16:40") < said.find("20 Dec, 09:15"));
+    let at = |time: &str| said.find(&listed(time)).unwrap();
+    assert!(at("28 Dec, 16:40") < at("20 Dec, 09:15"));
     // The turns of a conversation that is not open are not listed.
     lacks(
         &first,

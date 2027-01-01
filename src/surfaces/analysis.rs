@@ -1191,3 +1191,22 @@ fn one_turn(answer: &Answer) -> Result<(RunLine, Exchange), Failed> {
         Failed::Broke(how.to_owned())
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **The list names the year of a conversation that did not begin in
+    /// this one**, whatever year the test runs in.
+    #[test]
+    fn a_time_of_another_year_names_it() {
+        let at = |said: &str| said.parse::<DateTime<Utc>>().unwrap();
+        let talk = at("2026-12-28T16:40:00Z");
+        for (now, said) in [
+            ("2026-12-31T23:59:59Z", "28 Dec, 16:40"),
+            ("2027-01-01T00:00:00Z", "28 Dec 2026, 16:40"),
+        ] {
+            assert_eq!(began(Some(talk), at(now)), said);
+        }
+    }
+}

@@ -29,6 +29,9 @@ pub type Unkept = std::sync::Arc<std::sync::Mutex<std::collections::HashSet<Stri
 /// What the Build step says of a check whose row was never kept.
 pub const NOT_KEPT: &str = "The check's answer was not kept: press Check the model again.";
 
+/// The advisory key class an agent's check rows are written under.
+const CHECK_LOCK_CLASS: i32 = i32::from_be_bytes(*b"wchk");
+
 /// **A check's outcome as its row keeps it** (Spec 6.2, step 3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckOutcome {
@@ -326,7 +329,9 @@ pub struct LoadHeld {
 
 impl Store {
     /// **A check's outcome kept against its tuple** (Spec 6.2, step 3),
-    /// once: a second write under the same first record keeps the first.
+    /// once: a second write under the same first record keeps the first. It
+    /// waits for an admitted `load` of the agent that has read the check
+    /// ([`Store::hold_checks_on`]) to place its frame.
     #[allow(clippy::too_many_arguments)]
     pub async fn keep_model_check(
         &self,
@@ -370,6 +375,12 @@ impl Store {
                 refusal = Some(w.as_str());
             }
         }
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
+            .bind(CHECK_LOCK_CLASS)
+            .bind(agent_id)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query(
             "INSERT INTO model_check (first_record, tuple_id, agent_id, person_id, asked_at, \
              exit_code, kind, file_type, files, artifact, mismatch, declared, found, path, \
@@ -393,8 +404,9 @@ impl Store {
         .bind(path)
         .bind(reason)
         .bind(refusal)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
         self.unkept_checks.lock().unwrap().remove(tuple_id);
         Ok(())
     }
@@ -485,6 +497,22 @@ impl Store {
     pub async fn load_held(&self, agent_id: &str) -> anyhow::Result<Option<LoadHeld>> {
         let mut conn = self.pool.acquire().await?;
         Self::load_held_on(&mut conn, agent_id).await
+    }
+
+    /// **No check of the agent is written while the caller's transaction
+    /// stands** (Spec 6.2): the held `load` takes this before it reads the
+    /// check, so what it read still stands when its frame is placed. Shared,
+    /// so one load does not wait for another.
+    pub(crate) async fn hold_checks_on(
+        conn: &mut sqlx::PgConnection,
+        agent_id: &str,
+    ) -> anyhow::Result<()> {
+        sqlx::query("SELECT pg_advisory_xact_lock_shared($1, hashtext($2))")
+            .bind(CHECK_LOCK_CLASS)
+            .bind(agent_id)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
     }
 
     /// The same read on a connection the caller holds: the held ask's, under

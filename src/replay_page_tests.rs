@@ -15,7 +15,9 @@ use crate::host;
 use crate::link::frames::{FromClient, Position, ToClient};
 use crate::passkeys_tests::authenticator;
 use crate::replay_ask::Named;
-use crate::replay_ask_tests::{ask_of, id, marked_over, next, replaying, says, shows};
+use crate::replay_ask_tests::{
+    ask_of, due, id, in_transition, marked_over, next, replaying, says, shows,
+};
 use crate::traceview::TraceEvent;
 use crate::verbs_tests::{Operated, answer, records, says_loaded};
 
@@ -151,7 +153,11 @@ async fn until(o: &Operated, words: &str) -> String {
 
 /// The next frame asks `verb`, and the agent answers it.
 async fn answers(o: &mut Operated, verb: &str, said: Value, exit: i32) {
-    match next(o).await {
+    let frame = match verb {
+        "show" => next(o).await,
+        _ => due(o).await,
+    };
+    match frame {
         ToClient::Verb { id, verb: of, .. } if of == verb => {
             says(o, id, Ok(answer(verb, said, exit))).await;
         }
@@ -404,7 +410,12 @@ async fn the_conversation_in_progress_can_be_replayed() {
     answers(&mut o, "unload", json!({"kind": "left"}), 0).await;
     until(&o, "The conversation is made ready now").await;
     let (frames, _) = o.admin_con.frames_within(Duration::from_millis(200)).await;
-    assert!(frames.is_empty(), "{frames:?}");
+    for frame in frames {
+        match frame {
+            ToClient::Verb { id, verb, .. } if verb == "show" => in_transition(&mut o, id).await,
+            other => panic!("asked before the trace has its end: {other:?}"),
+        }
+    }
     stands_as(&o, &whole).await;
     let (ask, session, _) = ask_of(&mut o).await;
     says(

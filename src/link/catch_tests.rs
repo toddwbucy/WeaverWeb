@@ -5445,7 +5445,9 @@ async fn goes_at_a_later_commit(quiet: bool) {
 }
 
 /// The refusal that ends a connection whose feed could not be read, and the
-/// close that follows it.
+/// close that follows it. **The opening's `trace_full` may come between the
+/// two**: it is asked in a task of its own, and an admin-con that was refused
+/// reads no more.
 async fn refused_and_closed(fake: &mut Fake) {
     loop {
         match fake.recv().await {
@@ -5456,6 +5458,12 @@ async fn refused_and_closed(fake: &mut Fake) {
             Some(_) => {}
             None => panic!("no refusal before the close, or no close"),
         }
+    }
+    while let Some(frame) = fake.recv().await {
+        assert!(
+            matches!(frame, ToClient::TraceFull { .. }),
+            "after the refusal: {frame:?}"
+        );
     }
     assert!(fake.closed().await);
 }

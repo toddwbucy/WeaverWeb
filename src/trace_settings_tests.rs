@@ -1365,10 +1365,12 @@ async fn a_drop_while_the_folder_is_away_says_that_its_file_may_stand() {
 
 /// **A drop the writer has not taken within the page's wait is answered
 /// 202, and the writer takes it after** (Spec 7.11): the row is marked and
-/// the act's record closed `ok` by the writer, the page gone.
+/// the act's record closed `ok` by the writer, the page gone. The writer
+/// removes the file after that record, so the test waits for both.
 ///
-/// Perturbation: in `trace_settings::drop_run`, wait for the writer with no
-/// bound. The page then answers 303, and the test fails on the 202.
+/// Perturbations: in `trace_settings::drop_run`, wait for the writer with no
+/// bound, and the page answers 303 and not 202; or in `catch::take_drop`,
+/// leave the file, and it is not gone within the bound.
 ///
 /// conforms: web-a-drop-is-an-operators-through-the-catchs-writer
 #[tokio::test]
@@ -1407,13 +1409,11 @@ async fn a_drop_not_taken_within_the_wait_is_answered_202_and_taken_after() {
     .await
     .unwrap();
     assert!(dropped);
-    assert!(
-        !dir.path()
-            .join(o.karl.as_str())
-            .join(B1)
-            .join("run-2.ndjson")
-            .exists()
-    );
+    let folder = dir.path().join(o.karl.as_str()).join(B1);
+    while folder.join("run-2.ndjson").exists() {
+        assert!(tokio::time::Instant::now() < until, "the file stands");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 /// The trace store page's one line on its backup (Spec 8.5), as its

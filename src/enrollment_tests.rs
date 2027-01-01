@@ -666,10 +666,11 @@ async fn authority_lock_free(s: &Store) -> bool {
 /// **The authority lock is held across the box's word** (Spec 8.2): from
 /// step 1 through step 6, so no rotation or registration runs between the
 /// answer the box holds and the row that names it, and it is given back
-/// at the end.
+/// at the end: by the close of its connection, which the database sees a
+/// moment after the answer, so the test waits for it. Every writer waits too.
 ///
-/// Perturbation: give the lock back before step 5, and it is free while
-/// the box holds its answer.
+/// Perturbations: give the lock back before step 5, and it is free while
+/// the box holds its answer; keep it, and it is not free within the bound.
 #[tokio::test]
 async fn the_authority_lock_is_held_across_the_boxs_word() {
     let Some(rig) = rig().await else { return };
@@ -692,10 +693,14 @@ async fn the_authority_lock_is_held_across_the_boxs_word() {
     assert!(!free, "the lock was free while the box held its answer");
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     assert_eq!(last, LastWord::Paired);
-    assert!(
-        authority_lock_free(s).await,
-        "the lock outlived the exchange"
-    );
+    let until = tokio::time::Instant::now() + SOON;
+    while !authority_lock_free(s).await {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "the lock outlived the exchange"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 /// **Entries at once for one setup compare one at a time, and none past

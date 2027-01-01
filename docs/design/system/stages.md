@@ -31,8 +31,8 @@ since 2026-12-31 (the operator's ruling of 2026-11-25: "New agent is the first p
 of 2026-11-23: "Pairing is its own page", and "the agent is named at pairing"). On an appliance the
 box's side is the appliance's setup script, which this server never runs (the operator's rulings of
 2026-11-16, setup pages, and their addendum, of 2026-11-23, `weaver-web-PRD` section 10, and of
-2026-11-25): the operator connects over SSH and runs it by one command, with no auto-run at the
-first login; it walks the operator through finishing setup, the disks and the cards included, and it
+2026-11-25): the operator runs it by one command at the appliance's console, since the brief of
+2026-11-28, with no auto-run at the first login; it walks the operator through finishing setup, the disks and the cards included, and it
 ends in pairing. The pairing belongs with the connectors and serves a host too, and laying the disks
 is the operator's, with the script. A host install points at a state directory and a models
 directory and attaches and formats nothing. One agent per virtual machine is the recommendation. Its

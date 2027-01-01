@@ -1,46 +1,49 @@
-# Declare: the setup pages
+# Declare: the steps from Pair to Build
 
-Declare is a start page, the setup pages and the build page, on the operator's rulings of 2026-11-16 (setup pages) and their addendum, which replace the two screens of the rulings of 2026-11-11 as the stage's path, and on the operator's rulings of 2026-11-23. The agent is named where its box is paired, under New agent, the first page of this stage (the operator's ruling of 2026-11-25; "Pairing is its own page", and "the agent is named at pairing"), and the start page, Declarations, lists the paired agents whose declaration is open. The declaration starts at directories ("The declaration starts at directories, not drives"): the setup pages run the directories, the models, the placement and the confirmed deployment tuple, in that order. The build page holds the board, where the operator wires what was declared and sees only that, and the prompt tuple panel, both held. Spec section 6.2 carries the pages, and section 6.1 the declaration screen. An agent is binaries by hash plus wires by hash, and the setup pages and the board are a rendering of that card. The trace is the record and not a component, so no page declares it.
+Declare is the Workbench's steps from Pair to Build, with the Adapter page and a setup's Pair page
+beside them. They stand on the operator's rulings of 2026-11-16 (setup pages) and their addendum, of
+2026-11-23 to 2026-11-25, and of 2026-12-31, when the older way to build an agent left the site and
+its addresses began to lead to the Workbench. Spec sections 6.2 and 6.6 carry the rules in full, and
+`stages.md` lists the parts with their backing. The declaration screen of the rulings of 2026-11-11
+retired on 2026-11-28; the rows it saved stay.
 
-## The setup pages
+## The steps
 
-The pages are built to the confirm page, each part live or held (Spec 6.2). A held pane names what it waits on, the enrollment, the box's report or WeaverAgent's terms, and shows no value it did not read, so the pages alone reach no confirmed deployment tuple until the box reports. A load refuses a confirmed agent until the prompt tuple carries the six sampling values. Every page is panes under the pane grammar, each pane carrying its stage, its backing and its status, healthy states included.
+- **Before the first agent**, the console connects the operator's Hugging Face account once, as a
+  console setting. The setting accepts a read-only or a read-write token, held sealed, and the
+  console never writes to Hugging Face except on an explicit push in Train (Spec 2.15).
+- **Pair** is the first page of stage 1 and the one place an agent is named. It says what to do at
+  the appliance, whose setup script the operator runs at its console, and lists the appliances that
+  wait. One form holds the appliance, the agent's name, the code, and the fingerprint to compare in
+  four rows of four groups. A miss writes nothing. The setup is a virtual machine; a host comes
+  later.
+- **The setup's Pair page** shows the box's report at the pairing stage once it is paired, read
+  only, or the cause it was refused (the operator's ruling of 2026-11-24), and ends with the
+  directories as mounted, each at the place the report gives (the operator's second walk, of
+  2026-12-03). Weaver Web lists and formats no disk.
+- **Model.** The declaration starts here: a decoder this server holds, or a Hugging Face repository
+  and a pick from its files, a split model one choice with all its parts. An adapter is optional,
+  zero or one (the operator's ruling of 2026-11-18), and is picked on the Adapter page. The models
+  directory's need is judged against the directory the box reports, a warning only.
+- **Place.** The cards the box reports, the context length from the box's max-tokens-per-turn to the
+  model's maximum, read from the file's header, and the turn context. A kept card that a later
+  report lacks is named. The fit is held until the room plan and is called planned, since only a
+  load measures.
+- **Build** is one press: the model ready on this server, the model copied and the tuple written by
+  Confirm, the agent made, and the model checked. Confirm stands only once every member of the tuple
+  is read. The tuple stays in the database and no screen draws its members. With no adapter picked
+  the agent loads its base alone.
 
-- **Before the start page**, the console connects the operator's Hugging Face account once, as a console setting. The setting accepts a read-only or a read-write token, held sealed, and the console never writes to Hugging Face except on an explicit push in Train (Spec 2.15). The operator's SSH public keys are a console setting too, one or more, each shown by its fingerprint (Spec 6.2).
-- **New agent comes first, the first page of stage 1** (the operator's ruling of 2026-11-25), with no click before its parts (their yes of the same day): the trusted network; what an agent needs, VMs only at this stage, the two disks with the 10 GB margin as guidance; what to do at the appliance, connect over SSH and run the setup script by one command (the operator's rulings of 2026-11-25), which asks this server's management address, shown on the page, and the appliance's name, and dials; the appliances awaiting final initialization; and one form, where the operator compares the fingerprint the SSH session shows with this server's own, in four rows of four groups (the operator's ruling of 2026-11-24), chooses the appliance, names the agent, the one place an agent is named, enters the short one-time code and finalizes the pairing. A miss writes nothing. The setup is a virtual machine. Once the box is paired, the agent's Pair page shows the box's survey at the pairing stage, read only, its members grouped, or the cause it was refused, and its way on is the declaration's first page, the directories (the operator's rulings of 2026-11-24; Spec 8.2).
-- **The start page, Declarations,** lists the paired agents whose declaration is open.
-- **The models.** The models directory's need, the bytes of the picks' distinct blobs, judged against the models directory the box reports, free space short of it a warning only. No page judges the models disk's margin. A Hugging Face repository, then a pick from its files, a split model shown as one choice with all its parts, and the precision read from the file. Hugging Face is the one source, and a local source is later. What the first agent does not need, extra models, adapter roles beyond the one decoder adapter, a classifier-only agent and placement on the CPU, is drawn and marked unbuilt, never live, so a page never accepts what a load refuses.
-- **The directories.** The declaration starts here. On an appliance the operator lays the disks before pairing, with the appliance's setup script, a state disk and a models disk, each mounted at its default path, and this server lists and formats no disk. The page shows the two directories as the box's latest report of either stage shows them: the state directory, under which each agent has a directory of its own, named for it, holding the agent's folder and its home side by side, and the models directory, at the state mount and the models mount. The agent's accounts are laid at setup and take its name, and the image carries no fixed account for the agent (Spec 6.2). The trace is never written to the agent's state or anywhere the agent can reach, on the operator's word of 2026-11-17: it goes to this server, which stores it outside the agent's reach, so no folder on the state drive holds it beside the agent's state or save points. The SSH keys that go down and the directories as mounted are live, the directories from the latest report of either stage: a directory not mounted holds Confirm, and a state directory whose filesystem is under 9 GiB and a models directory with less free space than the need are each warned of (Spec 6.2). On a host, which attaches and formats nothing, the page draws one row, marked unbuilt since the host's own script is later: the models directory, from this server's `model_cache`, or `not set`. The host form, planned and not drawn, asks the state directory and the models directory the operator names, the state directory writable, 10 GiB free recommended and never required (the operator's ruling of 2026-11-16 as amended on 2026-12-12), and the models directory readable, with no separate disk asked, on the operator's addendum. Its models directory is prefilled with that user's default Hugging Face cache, so models already pulled there are found, and beside it the form shows a command for the operator granting this server's account read-write on that cache and a models group read. This server alone talks to Hugging Face and writes there, and agents on the machine read the model in place, read-only, through the group, since several may share one model.
-- **The placement.** Each model on a device, and the context length chosen from the box's max-tokens-per-turn to the model's maximum, read from the file's header, with the turn context. The context length, the turn context and the devices are live, the devices once the box reports its cards, and a kept card a later report lacks is named, and the fit is held until the room plan. The fit is called planned, from the room plan without a load, since only a load measures. "In shard order" names the layer split across cards and says so.
-- **Confirm.** The deployment tuple in full: the model's repository, commit and per-part digests, the adapter likewise, the appliance's version (the survey's image members; the operator's ruling of 2026-11-24), the driver, the cards by model, each with its ordinal in PCI bus order, the guest CPU, the machine, the drives, the placement and the context length, the box's members from its latest report of either stage. Confirm stands only once every member is read, and goes to the build page.
-- **The build page** is a one-pane stub marked unbuilt until the board and the prompt tuple panel come.
-
-One unit, GiB, serves every size in the flow.
-
-## The declaration screen, as built
-
-The declaration screen of the rulings of 2026-11-11 is built and stays beside the setup pages, reached from the build page's stub for the fields no setup page asks (Spec 6.1 and 6.2). The screen is a form of panes, under the pane grammar every surface uses, and never a canvas. Nothing on it is dragged or placed.
-
-- **The agent pane** holds the name, which names the lineage and never changes within it.
-- **One pane per SPU box.** A box stands for the models it holds: four models declared apart are four boxes, one decoder with its adapter is one box, and the operator chooses which. Each model row carries its function from the roster the framework charters (the decoder, exactly one; the classifier, optional), its artifact, its format and, on a decoder, its adapter. GGUF is the one format offered; the others are named as later and not offered. The box's GPU requirement sits in the box's pane: a card, a class (a family the capability table knows, or a list of models; the form typed is kept), or a pair in shard order. Start satisfies the requirement or refuses; it never substitutes.
-- **The sampler pane** holds the tunable values a serving load requires at the pinned corpus commit, eight since 2026-11-12, every one required (Spec 6.1). Six are the sampler's defaults, which every generation carries and the record states: temperature, top-k, top-p, the repetition penalty, the repetition window and the seed. Two are the session's, fixed at load: the maximum tokens per turn, the ceiling each generation's own bound sits under, and the context capacity. A new form starts with five filled, the constants the agent ran with before the declaration carried them (temperature 0.7, top-k 40, top-p 0.95, repetition penalty 1.1, repetition window 64), each editable; the seed and the two session values start empty. Each field is refused at save outside the agent's range, naming it. What else is fixed at load, the sampler's mechanism among it, is shown read-only beside the model once an agent reports it, and until then the pane says what that waits on.
-- **The store and gate pane** holds the store (`none` or `sqlite`) and the gate's tool election (no tool, or `sh`). Who the gate admits is its gate-con, filled at Provision, and is not asked here.
-- **The prompt pane** holds the system prompt as its own field, never attached to a model. The declaration act writes it into declared state; from then on it is read from state and never from a file, and a change is a reload.
-
-Two panes read the saved document back, beside the form:
-
-- **The agent's file**: `agent.toml` in the agent's grammar at the pinned corpus commit, derived and never edited. What the screen does not declare is a comment naming what fills it, and what the grammar has no place for is a trailing block naming its interface question.
-- **The prompt as it will be written**, with its waits-on line, or the word that there is none.
+The trace is never written to the agent's state or anywhere the agent can reach, on the operator's
+word of 2026-11-17: it goes to this server, which stores it outside the agent's reach.
 
 ## The rules
 
-- **A saved declaration is a versioned document.** Every save is a new row in its lineage, with a version and a last-save time; reopening a row reopens the same document. A save from a row that is not its lineage's head is refused.
-- **The form refuses on its own, naming the field**, only what it can judge alone: a missing required field, a requirement that names nothing, and a field out of its shape (Spec 6.1 lists each). A refusal is in `fail`, at the field.
-- **It warns, and saves all the same,** where a class spans more than one compute capability; it never refuses for it. The warning is in `hold`, at the requirement. A card model or a family the repository's table does not know is named "capability unknown" and never left blank.
-- **Each field carries what it waits on before it takes effect**, as a line under the field in `dim`: Provision's register, the declaration reaching the agent, `validate`. Spec 6.1 holds the table. Beside its label it carries when a mistake there is caught, `.when.now` or `.when.load` (the brand book's controls). A clean `validate` is acceptance for filing, not approval to load.
-- **The screen reaches no agent and no host.** It writes the store and nothing else.
-- **The path at the bottom of the pane** says where you are and what is left: the components, saved as a document; then the board, unbuilt; then Provision, which `validate` closes before Run opens.
-
-## The board, when it comes
-
-Components are compiled primitives the harness is pre-wired to. A wire is one ask and one return, written in Python by the operator. A function that makes several asks is a node the wires converge on. A wire edit is a new link in the lineage, not a reload of the same agent. None of this is drawn or built yet, and no page carries a wire or Python until the board's own act. The agent's edge, its two sockets and the two connectors outside it are drawn on the board when it is designed, not on the declaration screen.
+- **Every pane carries its status**, healthy states included, and its backing where the browser's
+  "Show build status" switch is on. The page names its stage once, and no pane does.
+- **A waiting pane names what it waits on**, and no pane shows a value it did not read.
+- **A step not yet reached is no link**, and a step done opens again.
+- **What the version does not offer is never live**, so a step never accepts what a load refuses.
+- **A confirmed setup is drawn as its record**, with no input, no browse and no pick, since it never
+  changes.
+- **One unit, GiB**, serves every size in the flow.

@@ -31,7 +31,7 @@ use crate::pack::{Manifest, Source};
 use crate::run_bytes::{RunBytes, loose_digest, remove_loose};
 use crate::store::alerts::{AlertKind, Raise};
 use crate::store::catch::{BreakRow, Looked, RunRow};
-use crate::store::pack::{Deleting, PackRow, PackState, PackedAs, ToPack};
+use crate::store::pack::{Deleting, FILE_KEPT, PackRow, PackState, PackedAs, ToPack};
 use crate::store::{AgentId, Store};
 
 /// How fast a pack is written and read back.
@@ -673,7 +673,7 @@ async fn not_made(
     store: &Store,
     dir: &Path,
     of: ToPack,
-    mut why: String,
+    why: String,
     pace: Pace,
     stopping: &watch::Receiver<bool>,
     lock: &Lock,
@@ -690,12 +690,13 @@ async fn not_made(
         Ok(Ok(needed)) => needed,
         _ => true,
     };
-    if needed {
-        why.push_str(&format!(
-            ". {FILE_KEPT}, since not every run was found the same beside it"
-        ));
-    }
-    let why: String = why.chars().take(1024).collect();
+    // The page finds a kept file by this word, so a long reason is cut and not it.
+    let kept = match needed {
+        true => format!(". {FILE_KEPT}, since not every run was found the same beside it"),
+        false => String::new(),
+    };
+    let why: String = why.chars().take(1024 - kept.len()).collect();
+    let why = why + &kept;
     let remove = || files.remove_all(!needed);
     anyhow::ensure!(
         store.pack_not_made(&pack_id, &why, remove).await?,

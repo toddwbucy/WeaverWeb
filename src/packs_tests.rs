@@ -5,7 +5,6 @@
 use std::collections::HashMap;
 
 use axum::http::StatusCode;
-use sqlx::Row;
 use tokio::sync::watch;
 
 use crate::admin_tests::{form, send_as, signed_in};
@@ -227,6 +226,7 @@ fn field<'a>(page: &'a str, name: &str) -> &'a str {
 #[tokio::test]
 async fn a_deletion_waits_while_the_folder_is_away() {
     let Some(p) = packed().await else { return };
+    catch_on(&p.o, &p.o.rig.trace_store()).await;
     let folder = p.o.rig.trace_store().join(&p.o.karl);
     let away = p.o.rig.trace_store().join("away");
     std::fs::rename(&folder, &away).unwrap();
@@ -257,16 +257,17 @@ async fn a_kept_file_of_a_pack_not_made_is_said() {
     let Some(p) = packed().await else { return };
     let why = "a run changed. Its file is kept, since not every run was found the same beside it";
     let row = sqlx::query(
-        "INSERT INTO trace.pack (agent_id, count, state, seal, record, began_at, why, not_made_at) \
-         SELECT agent_id, count + 1, 'not_made', seal, record, began_at, $2, now() \
-         FROM trace.pack WHERE pack_id = $1 RETURNING pack_id",
+        "INSERT INTO trace.pack \
+         (pack_id, agent_id, count, state, seal, record, began_at, why, not_made_at) \
+         SELECT $3, agent_id, count + 1, 'not_made', seal, record, began_at, $2, now() \
+         FROM trace.pack WHERE pack_id = $1",
     );
-    let row = row.bind(&p.pack_id).bind(why);
-    let row = row.fetch_one(&p.o.rig.store().pool).await.unwrap();
-    let other: String = row.get("pack_id");
+    let other = "tp-00000000000000aa";
+    let row = row.bind(&p.pack_id).bind(why).bind(other);
+    row.execute(&p.o.rig.store().pool).await.unwrap();
     let said = format!("its file {other}.tar still takes 11 B. Why: {why}");
-    assert!(!p.page(&p.o.bea_session).await.contains(&other));
-    let file = pack_file(&p.o.rig.trace_store(), &p.o.karl, &other);
+    assert!(!p.page(&p.o.bea_session).await.contains(other));
+    let file = pack_file(&p.o.rig.trace_store(), &p.o.karl, other);
     std::fs::write(&file, "eleven byte").unwrap();
     let page = p.page(&p.o.bea_session).await;
     assert!(page.contains(&said), "{page}");

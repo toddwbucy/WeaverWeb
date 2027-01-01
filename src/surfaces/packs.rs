@@ -48,7 +48,7 @@ pub(super) struct Pane {
 /// room that it takes and the reason of its row.
 async fn files_kept(store: &Store, id: &AgentId, dir: &Path) -> anyhow::Result<Vec<String>> {
     let mut kept = Vec::new();
-    for row in store.packs_kept(id, SHOWN).await? {
+    for row in store.packs_kept(id).await? {
         let file = pack_file(dir, id.as_str(), &row.pack_id);
         let Ok(file) = tokio::fs::metadata(file).await else {
             continue;

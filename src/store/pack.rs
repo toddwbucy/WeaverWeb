@@ -840,14 +840,14 @@ impl Store {
     }
 
     /// **The agent's packs that were not made and whose file was kept**, the
-    /// latest first, at most `most`.
-    pub async fn packs_kept(&self, agent: &AgentId, most: i64) -> anyhow::Result<Vec<PackRow>> {
+    /// latest first, one a day at most. Whether a file still stands is for the
+    /// folder to say.
+    pub async fn packs_kept(&self, agent: &AgentId) -> anyhow::Result<Vec<PackRow>> {
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM trace.pack WHERE agent_id = $1 AND state = 'not_made' \
-             AND position($3 IN why) > 0 ORDER BY not_made_at DESC LIMIT $2"
+             AND position($2 IN why) > 0 ORDER BY not_made_at DESC"
         )))
         .bind(agent.as_str())
-        .bind(most)
         .bind(FILE_KEPT)
         .fetch_all(&self.pool)
         .await?;

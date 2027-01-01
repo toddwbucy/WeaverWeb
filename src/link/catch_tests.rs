@@ -685,6 +685,10 @@ async fn a_full_catch_is_full_no_more_after_a_new_connection() {
         }
         raised(times).await;
         assert!(full(&catch), "full at overflow {times}");
+        drop(rig.fake);
+        rig.lab
+            .wait_for(&rig.karl.id, "gone", |a| !a.admin.connected)
+            .await;
         rig.fake = feed_connection(&rig.lab, &rig.karl).await.0;
         let again = FromClient::FeedInstance {
             instance: I01.into(),

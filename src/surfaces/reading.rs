@@ -1557,13 +1557,13 @@ struct TurnAsk {
 
 /// The run that a page showed as loaded, in a form whose verb its route names.
 #[derive(serde::Deserialize)]
-pub(super) struct Shown {
+pub(super) struct RunShown {
     run: Option<String>,
 }
 
 /// The run of such a form, none where a page of an older server sent none.
 pub(super) fn shown_run(
-    form: Result<Form<Shown>, axum::extract::rejection::FormRejection>,
+    form: Result<Form<RunShown>, axum::extract::rejection::FormRejection>,
 ) -> Option<String> {
     form.ok().and_then(|Form(shown)| shown.run)
 }

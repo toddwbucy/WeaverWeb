@@ -1534,8 +1534,9 @@ impl Act {
     }
 
     /// **Whether the act may go while the run `named` is the loaded one.** A
-    /// run that stands and whose name is not known is refused too, since it may
-    /// be another. **`stop` ends one answer and no run**, so it is refused only
+    /// page that named a run is refused where the loaded one's name is not
+    /// known, since it may be another. Where neither names one the act goes,
+    /// since a run that nobody can name must end too. **`stop` ends one answer and no run**, so it is refused only
     /// where both names are known and differ.
     fn goes_to(&self, named: Option<&str>) -> bool {
         match self {
@@ -3167,6 +3168,7 @@ impl Listener {
         let mut notifications = sqlx::postgres::PgListener::connect_with(&store.pool).await?;
         notifications.listen(REVOCATION_CHANNEL).await?;
         let (alerts, alert_tasks) = Alerts::start(store.clone(), operations_log);
+        let runs = alerts.runs();
         let listener = Self {
             inner: Arc::new(Inner {
                 store,
@@ -3303,7 +3305,7 @@ impl Listener {
                 close_reask_ms: AtomicU64::new(CLOSE_REASK.as_millis() as u64),
                 holds: crate::link::hold::Holds::default(),
                 replays_seen: watch::Sender::new(HashMap::new()),
-                runs: alerts.runs(),
+                runs,
                 first_waits: Mutex::new(HashMap::new()),
                 stood: Mutex::new(HashMap::new()),
                 hold_reask_ms: AtomicU64::new(HOLD_REASK.as_millis() as u64),

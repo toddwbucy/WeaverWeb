@@ -17,7 +17,7 @@ use crate::passkeys_tests::authenticator;
 use crate::traceview::parse_line;
 use crate::verbs_tests::{
     Operated, SAID, answer, assert_fragment, close, dial_gate, no_frame, operated, operated_with,
-    send_hx, take_turn, take_verb,
+    says_loaded, send_hx, take_turn, take_verb,
 };
 use crate::workbench_tests::drawn;
 
@@ -1086,7 +1086,11 @@ async fn a_lost_memory_is_said_until_the_next_load() {
     lifts(&ceiling).await;
 
     // The button asks the person's own `force-unload`.
-    let pressed = posted(&o, "force", String::new());
+    says_loaded(&mut o, Some("run-1")).await;
+    let page = talk(&o, &o.bea_session).await;
+    let of = r#"value="force-unload"><input type="hidden" name="run" value="run-1">"#;
+    assert!(page.contains(of), "{page}");
+    let pressed = posted(&o, "force", form(&[("run", "run-1")]));
     let (_, verb, _) = take_verb(&mut o.admin_con).await;
     assert_eq!(verb, "force-unload");
     let _ = outlasts(pressed, &mut [&mut o.admin_con]).await;

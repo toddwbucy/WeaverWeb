@@ -177,6 +177,13 @@ pub(crate) fn answer(verb: &str, object: serde_json::Value, exit: i32) -> VerbOu
     }
 }
 
+/// The run that a page of `agent` drawn now carries in its forms.
+fn run_shown(rig: &Rig, agent: &str) -> String {
+    let id: Option<AgentId> = agent.parse().ok();
+    id.and_then(|id| rig.listener.run_loaded(&id))
+        .unwrap_or_default()
+}
+
 /// A verb asked from the page, its request running as its own task.
 pub(crate) fn ask(
     rig: &Rig,
@@ -184,11 +191,12 @@ pub(crate) fn ask(
     agent: &str,
     verb: &str,
 ) -> tokio::task::JoinHandle<(StatusCode, axum::http::HeaderMap, String)> {
+    let run = run_shown(rig, agent);
     let (app, session, uri, body) = (
         rig.app.clone(),
         session.to_owned(),
         format!("/agents/{agent}/verb"),
-        form(&[("verb", verb)]),
+        form(&[("verb", verb), ("run", &run)]),
     );
     tokio::spawn(async move { send_as(&app, "POST", &uri, Some(body), &session).await })
 }
@@ -1791,11 +1799,12 @@ pub(crate) fn ask_hx(
     agent: &str,
     verb: &str,
 ) -> tokio::task::JoinHandle<(StatusCode, axum::http::HeaderMap, String)> {
+    let run = run_shown(rig, agent);
     let (app, session, uri, body) = (
         rig.app.clone(),
         session.to_owned(),
         format!("/agents/{agent}/verb"),
-        form(&[("verb", verb)]),
+        form(&[("verb", verb), ("run", &run)]),
     );
     tokio::spawn(async move { send_hx(&app, "POST", &uri, Some(body), &session).await })
 }

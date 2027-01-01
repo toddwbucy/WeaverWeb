@@ -27,7 +27,8 @@ use axum::routing::{get, post};
 use serde::Deserialize;
 
 use super::reading::{
-    Asking, Seams, Shown, asked, fault, live_ceiling, readable, readable_in_background, shown_run,
+    Asking, RunShown, Seams, asked, fault, live_ceiling, readable, readable_in_background,
+    shown_run,
 };
 use super::setup::workbench::{Go, Tab, side_facts, talk_tabs};
 use super::unshown::plain;
@@ -145,7 +146,7 @@ pub(super) fn routes(seams: Seams) -> Router<Store> {
                 move |State(store): State<Store>,
                       headers: HeaderMap,
                       Path(agent): Path<String>,
-                      shown: Result<Form<Shown>, FormRejection>| {
+                      shown: Result<Form<RunShown>, FormRejection>| {
                     let seams = force_seams.clone();
                     async move { force(store, &seams, headers, agent, shown_run(shown)).await }
                 },

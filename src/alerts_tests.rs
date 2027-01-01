@@ -516,6 +516,7 @@ async fn save_point_then_unload_asks_unload_only_on_a_confirmed_save_point() {
             answered("save-point", json!({"kind": "save_point_taken"})),
         ),
     ] {
+        says_loaded(&mut o, Some(STOOD)).await;
         let chosen = choose(&o, &prompt, "save_point_then_unload");
         let (id, verb, _) = take_verb(&mut o.admin_con).await;
         assert_eq!(verb, "save-point", "{case}");

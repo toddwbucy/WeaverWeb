@@ -51,7 +51,7 @@ use crate::surfaces::alerts::Step;
 use crate::surfaces::claude_context::tested_said;
 use crate::surfaces::cycle_loop::{LOOP_FORM_MOST, first_and_save, landed_answer, ready};
 use crate::surfaces::reading::{
-    NO_SUCH_AGENT, Seams, Shown, fault, live_ceiling, not_found, readable, refusal_status,
+    NO_SUCH_AGENT, RunShown, Seams, fault, live_ceiling, not_found, readable, refusal_status,
     session_of, shown_run, when,
 };
 
@@ -147,7 +147,7 @@ pub fn routes(seams: Seams) -> Router<Store> {
                 move |State(store): State<Store>,
                       headers: HeaderMap,
                       Path(agent): Path<String>,
-                      shown: Result<Form<Shown>, FormRejection>| {
+                      shown: Result<Form<RunShown>, FormRejection>| {
                     let seams = reload_seams.clone();
                     async move { reload(store, &seams, headers, agent, shown_run(shown)).await }
                 },

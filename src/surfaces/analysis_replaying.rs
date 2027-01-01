@@ -406,7 +406,7 @@ impl Page {
         if self.seams.replays.loads(id) {
             return Ok(());
         }
-        let mut stands = self.stands(id);
+        let (mut stands, mut run) = (self.stands(id), self.asker.run_loaded(id));
         let unload = (stands != Named::None).then_some(("unload", NO_LOAD));
         let needs = [Some(("load", NO_LOAD)), unload];
         carried(store, &by, id, &needs).await?;
@@ -417,7 +417,7 @@ impl Page {
         // Its last word may be old, and no other replay is stopped for it.
         if stands != Named::None {
             hear(&self.asker, id).await?;
-            stands = self.stands(id);
+            (stands, run) = (self.stands(id), self.asker.run_loaded(id));
         }
         if token(&stands) != shown {
             return Err(other.to_owned());
@@ -433,8 +433,8 @@ impl Page {
         }
         let of = (ask.run.clone(), ask.turn.clone());
         let (replays, asker) = (&self.seams.replays, &self.asker);
-        // The replay that was just judged to be the one the page showed.
-        let unloads = (stands != Named::None).then(|| self.asker.run_loaded(id));
+        // The run of the replay that was judged to be the one the page showed.
+        let unloads = (stands != Named::None).then_some(run);
         load_again(replays, asker, admission, by, id.clone(), unloads, of);
         Ok(())
     }

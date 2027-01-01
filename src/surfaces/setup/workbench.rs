@@ -39,7 +39,7 @@ use crate::store::setup::{Setup, SetupModel};
 use crate::store::{AgentId, Store};
 use crate::surfaces::admin::{NOT_AN_ADMIN, admin_session, fault};
 use crate::surfaces::gate::Session;
-use crate::surfaces::reading::{Shown, shown_run};
+use crate::surfaces::reading::{RunShown, shown_run};
 
 /// **The steps of Make an agent, left to right** (Spec 6.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -308,7 +308,7 @@ pub(super) fn routes(seams: &Seams) -> Router<Store> {
                     move |State(store): State<Store>,
                           headers: HeaderMap,
                           Path(setup): Path<String>,
-                          shown: Result<Form<Shown>, FormRejection>| {
+                          shown: Result<Form<RunShown>, FormRejection>| {
                         let seams = lays.clone();
                         async move {
                             unload_pressed(store, &seams, headers, &setup, shown_run(shown)).await

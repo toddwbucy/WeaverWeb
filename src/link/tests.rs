@@ -4335,12 +4335,28 @@ async fn a_locked_rows_teardown_does_not_hold_back_the_next() {
     let lena = lab.register("lena").await;
     let karl_gate = lab.admit(&karl, Plane::Gate).await;
     let lena_gate = lab.admit(&lena, Plane::Gate).await;
+    let row = "SELECT 1 FROM agent WHERE agent_id = $1 FOR UPDATE";
+    let lock = async |held: &mut sqlx::PgConnection| {
+        let locked = sqlx::query(row).bind(karl.id.as_str()).execute(held);
+        locked.await.unwrap();
+    };
+    // Karl's teardown is deferred first, so it stands first in the list. **The
+    // row goes from the teardown's own hold of it straight to this test's**,
+    // which waits behind it in the store, so no retry comes between them.
+    let mut ahead = lab.store.pool.begin().await.unwrap();
+    lock(&mut ahead).await;
     let mut held = lab.store.pool.begin().await.unwrap();
-    // Karl's teardown is deferred first, so it stands first in the list, and
-    // the row is locked within the second before its first retry.
     for (count, gate) in [(1, karl_gate), (2, lena_gate)] {
         lab.listener.fail_next_teardown();
         drop(gate);
+        if count == 1 {
+            crate::store::read::tests::wait_behind(&lab.store, &mut ahead, 1).await;
+            let (store, ahead) = (&lab.store, &mut ahead);
+            tokio::join!(lock(&mut held), async {
+                crate::store::read::tests::wait_behind(store, ahead, 2).await;
+                sqlx::query("ROLLBACK").execute(&mut **ahead).await.unwrap();
+            });
+        }
         let until = tokio::time::Instant::now() + SOON;
         while lab.listener.failed_teardowns() < count {
             assert!(
@@ -4348,13 +4364,6 @@ async fn a_locked_rows_teardown_does_not_hold_back_the_next() {
                 "teardown {count} was never deferred"
             );
             tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        if count == 1 {
-            sqlx::query("SELECT 1 FROM agent WHERE agent_id = $1 FOR UPDATE")
-                .bind(karl.id.as_str())
-                .execute(&mut *held)
-                .await
-                .unwrap();
         }
     }
     assert!(

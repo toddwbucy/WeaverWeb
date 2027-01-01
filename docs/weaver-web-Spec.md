@@ -10778,7 +10778,8 @@ answer's own words the step draws two more, each on a line of its own:
   draws it too, under a refused install;
 - **what a process of the agent wrote last before it ended**: the `last_word` of a `fault` on the
   agent's trace (`weaver-trace-Spec` section 3), named as the model's process, the gate, the
-  classifier or the loop's program. A `last_word` that is an object is drawn by its members. **A part
+  classifier, the loop's program, or a further model by the name its agent declares. A
+  `last_word` that is an object is drawn by its members. **A part
   whose end is no fault on the trace is not named**: a loop that does not start at the load is such
   a one, and the appliance's own log holds its words.
 

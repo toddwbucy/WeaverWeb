@@ -632,6 +632,7 @@ async fn a_state_by_event_under_a_closed_door_without_show_says_nothing_reads_it
         .await;
     let row = wait_row(&o, "idle by the turn's close", |r| {
         r.state_source.as_deref() == Some("event")
+            && r.load_state_at.unwrap().timestamp_millis() >= state_ms
     })
     .await;
     o.admin_con

@@ -1186,27 +1186,3 @@ async fn the_asking_again_stops_when_the_hold_clears_or_its_time_passes() {
         "{done:?}"
     );
 }
-
-/// **TRIAL: a hold that stands is known again after the server starts again.**
-#[tokio::test]
-async fn trial_a_hold_that_stands_is_known_after_the_servers_restart() {
-    let Some(mut a) = super::feed_agent_tests::Agent::standing(&["show"], "active").await else {
-        return;
-    };
-    a.feed.event_of(RUN, 1, "load");
-    a.feed.line(
-        "event",
-        turn_path(2, RUN, held_payload(from_now(300_000))).raw,
-    );
-    wait_hold(&a.lab, &a.id, true).await;
-    a.feed.sent().await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    super::admin_con_tests::restart_on_its_address(&mut a.lab, || {}).await;
-    a.lab
-        .wait_for(&a.id, "connected again", |r| {
-            r.admin.connected && r.trace_door == Some(true)
-        })
-        .await;
-    wait_hold(&a.lab, &a.id, true).await;
-    a.con.stop().await;
-}

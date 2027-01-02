@@ -337,11 +337,14 @@ async fn the_faces_asks_are_sent_only_where_the_capability_the_ceiling_and_the_g
         Ok(LoopBack::None)
     ));
 
+    let narrow: Vec<&str> = (admin_service::lines().into_iter())
+        .filter(|line| *line != "remove-loop")
+        .collect();
     let otto = lab.register("otto").await;
     let mut fake = admitted(
         &lab,
         &otto,
-        &admin_service::lines(),
+        &narrow,
         &[capability::NAMED, capability::CONVERSATION],
     )
     .await;

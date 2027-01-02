@@ -10431,7 +10431,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                 // next line, a line's parts joined and checked and the line
                 // given to the catch, and an instance, an `idle` and a
                 // `gone` checked for their shape and given to it.
-                (Plane::Admin, FromClient::FeedAsk) => {
+                (Plane::Admin, FromClient::FeedAsk) if feeds => {
                     match inner.feed_next(&agent.agent_id).await {
                         Ok(Some(next)) => send(&tx, next).await,
                         Ok(None) => {}
@@ -10452,7 +10452,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         conn,
                         bytes,
                     },
-                ) => match feed_parts.take(instance, n, part, parts, conn, &bytes) {
+                ) if feeds => match feed_parts.take(instance, n, part, parts, conn, &bytes) {
                     Ok(Some(line)) => match inner.catch() {
                         Some(catch) => {
                             match catch
@@ -10580,7 +10580,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     frame @ (FromClient::FeedInstance { .. }
                     | FromClient::FeedIdle { .. }
                     | FromClient::FeedGone { .. }),
-                ) if feed_instance(&frame).is_some_and(crate::link::admin_service::is_id) => {
+                ) if feeds
+                    && feed_instance(&frame).is_some_and(crate::link::admin_service::is_id) =>
+                {
                     // **Every opening of the trace connection is asked
                     // `trace_full`** (Spec 7.11), in a task of its own so the
                     // read loop, which lands the answer, never waits on it.
@@ -10640,6 +10642,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         agent.agent_id,
                         frame_name(&frame),
                         match plane {
+                            Plane::Admin if !feeds => "having stated no feed",
                             Plane::Admin => "naming an instance that is not 16 hex digits",
                             Plane::Gate => "on the data plane",
                         }

@@ -292,21 +292,25 @@ impl ConRig {
     /// The next frame but a heartbeat, an entry or the feed's own.
     async fn next(&mut self) -> FromClient {
         loop {
-            match tokio::time::timeout(SOON * 3, self.reader.next())
-                .await
-                .expect("a frame")
-            {
-                Line::Frame(line) => match serde_json::from_str::<FromClient>(&line).unwrap() {
-                    FromClient::Heartbeat
-                    | FromClient::Entry { .. }
-                    | FromClient::Door { .. }
-                    | FromClient::FeedInstance { .. }
-                    | FromClient::FeedIdle { .. }
-                    | FromClient::Feed { .. } => {}
-                    frame => return frame,
-                },
-                other => panic!("the connection ended: {other:?}"),
+            match self.frame().await {
+                FromClient::Heartbeat
+                | FromClient::Entry { .. }
+                | FromClient::Door { .. }
+                | FromClient::FeedInstance { .. }
+                | FromClient::FeedIdle { .. }
+                | FromClient::Feed { .. } => {}
+                frame => return frame,
             }
+        }
+    }
+
+    async fn frame(&mut self) -> FromClient {
+        match tokio::time::timeout(SOON * 3, self.reader.next())
+            .await
+            .expect("a frame")
+        {
+            Line::Frame(line) => serde_json::from_str(&line).unwrap(),
+            other => panic!("the connection ended: {other:?}"),
         }
     }
 
@@ -329,6 +333,16 @@ impl ConRig {
             next: 1,
         })
         .await;
+        // The opening's own `show`, which admin-con holds every ask for.
+        while !matches!(self.frame().await, FromClient::Door { open: true, .. }) {}
+        self.send(ToClient::Verb {
+            id: 1,
+            verb: "show".into(),
+            principal: Principal::Server,
+        })
+        .await;
+        while !matches!(self.next().await, FromClient::Verb { id: 1, .. }) {}
+        self.send(ToClient::Landed { id: 1 }).await;
     }
 
     async fn trace_full(&mut self, id: u64, on_full: Option<OnFull>, buffer: Option<u64>) {

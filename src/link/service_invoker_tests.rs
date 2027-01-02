@@ -11,6 +11,7 @@
 use super::admin_con::Invoker;
 use super::admin_con_tests::restart_on_its_address;
 use super::admin_con_tests::{installed, verb};
+use super::admin_service::{Purpose, word};
 use super::fake_service::{FakeService, Script};
 use super::frames::VerbFault;
 use super::listener::VerbError;
@@ -41,6 +42,11 @@ impl Con {
     async fn open(grants: &[&str]) -> Option<Self> {
         let lab = Lab::open().await?;
         let service = Service::new(grants, "unloaded");
+        // The slot and the stop alone: the feed never opens, so no `show` of
+        // its opening runs beside the test's own.
+        service
+            .fake
+            .refuse(Some(Purpose::Trace), word::NAME_REFUSED);
         let out = crate::test_dir::tempdir().unwrap();
         let (id, path) = installed(&lab, &service.fake.socket, out.path()).await;
         Some(Self {

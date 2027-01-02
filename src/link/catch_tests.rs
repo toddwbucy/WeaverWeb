@@ -3546,14 +3546,14 @@ async fn said_state(r: &mut Rig, id: u64, state: &str) {
 
 /// **A run that ends with no `unload` landed is read by `show`** (Spec
 /// 7.11): the feed's door outlives the run, so the run's `end` line asks,
-/// once, as a door's close asks below version 11, and the row reads what
-/// admin says. After an `unload` event the row is true already and nothing
-/// is asked, nor of an admin-con that states no `close_show`.
+/// once, and the row reads what admin
+/// says. After an `unload` event the row is true already and nothing
+/// is asked, nor of one whose ceiling does not grant `show`.
 ///
 /// Perturbations (each measured 2026-12-28): ask nothing at an `end`, and
 /// the row reads `active` of an agent that is gone; ask at every `end`, and
-/// a clean unload is asked after; ask whatever the hello stated, and the
-/// older admin-con is asked. Measured 2026-12-30: ask nothing at a clean
+/// a clean unload is asked after; ask whatever the ceiling grants, and
+/// the one without `show` is asked. Measured 2026-12-30: ask nothing at a clean
 /// `end` under an open `load`, and the agent is never known to be at rest.
 #[tokio::test]
 async fn a_run_that_ends_with_no_unload_is_read_by_show() {
@@ -3571,26 +3571,23 @@ async fn a_run_that_ends_with_no_unload_is_read_by_show() {
         let asked = |f: &&ToClient| matches!(f, ToClient::Verb { verb, .. } if verb == "show");
         seen.iter().filter(asked).count()
     };
-    let said = |capabilities: &[&str]| {
+    let said = |line: &str| {
         let FromClient::Hello { agent, plane, .. } = hello("karl") else {
             unreachable!()
         };
         FromClient::Hello {
             agent,
             plane,
-            ceiling: Some(vec!["show".into()]),
+            ceiling: Some(vec![line.into()]),
             door: Some(false),
             no_transfer: None,
             uid: None,
-            capabilities: Some(capabilities.iter().map(|c| c.to_string()).collect()),
+            capabilities: Some(vec![capability::FEED.into()]),
         }
     };
-    // An older admin-con, granted `show` and stating no `close_show`, is
-    // asked its admission's `show` alone.
+    // One whose ceiling does not grant `show` is asked none.
     dialled_again(&mut r).await;
-    r.fake.send(said(&[capability::FEED])).await;
-    let id = shown_asked(&mut r).await;
-    said_state(&mut r, id, "idle").await;
+    r.fake.send(said("load")).await;
     let mut bodies = vec![feed(I01), RUN.to_owned(), told(1, "r1", "turn.started")];
     bodies.push(END.to_owned());
     let lines = chain(1, ZEROS, &bodies);
@@ -3603,11 +3600,9 @@ async fn a_run_that_ends_with_no_unload_is_read_by_show() {
     assert_eq!(shows(&seen), 0, "{seen:?}");
     r.lab.wait_for(&r.karl.id, "active", row("active")).await;
 
-    // One that states it: a new connection, the feed where it was.
+    // One that is granted it: a new connection, the feed where it was.
     dialled_again(&mut r).await;
-    r.fake
-        .send(said(&[capability::FEED, capability::CLOSE_SHOW]))
-        .await;
+    r.fake.send(said("show")).await;
     let id = shown_asked(&mut r).await;
     said_state(&mut r, id, "active").await;
     r.instance(I01).await;

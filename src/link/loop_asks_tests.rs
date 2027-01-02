@@ -181,17 +181,28 @@ async fn a_loop_ask_is_sent_only_where_the_ceiling_and_the_grant_carry_it() {
     // The ceiling the eight: neither is asked.
     let otto = lab.register("otto").await;
     let mut fake = admitted(&lab, &otto, &TEN[..8]).await;
-    let (_, installed) = ask(&lab, otto.id.clone(), Some("operator")).await;
+    let (person, installed) = ask(&lab, otto.id.clone(), Some("operator")).await;
     assert!(
         matches!(&installed, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "install-loop"),
         "{installed:?}"
     );
+    let read = tokio::time::timeout(SOON, lab.listener.read_loop_for_person(&person, &otto.id))
+        .await
+        .expect("the read was answered in time");
+    assert!(
+        matches!(&read, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "read-loop"),
+        "{read:?}"
+    );
     nothing_sent(&mut fake).await;
     let records = loop_records(&lab, &otto.id).await;
-    assert_eq!(
-        records[0].refusal.as_deref(),
-        Some("outside the connection's ceiling")
-    );
+    assert_eq!(records.len(), 2, "{records:?}");
+    for record in &records {
+        assert_eq!(
+            record.refusal.as_deref(),
+            Some("outside the connection's ceiling")
+        );
+        assert_eq!(record.person_id.as_deref(), Some(person.person_id.as_str()));
+    }
 
     // Both carried: a person's grants decide.
     let ada = lab.register("ada").await;

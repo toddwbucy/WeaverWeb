@@ -216,7 +216,7 @@ async fn next_id(fake: &mut Fake, what: &str) -> u64 {
 }
 
 /// **A prompt ask is sent only where the ceiling and the grant carry it** (Spec
-/// 7.5, 8, 2.13): a ceiling of the twelve is asked no seed; a person with no grant is refused
+/// 7.5, 8, 2.13): a ceiling of the twelve is asked none of the prompt's three lines; a person with no grant is refused
 /// as for an unknown agent, an observer's seed and named restore as not
 /// granted, while an observer's read and listing are sent. Each refusal is
 /// one record naming its reason.
@@ -229,7 +229,7 @@ async fn a_prompt_ask_is_sent_only_where_the_ceiling_and_the_grant_carry_it() {
     let install = || PromptInstall::new("You are careful.\n").unwrap();
     let name = || SaveName::new(SAVE_POINT).unwrap();
 
-    // The ceiling the twelve: no seed is asked.
+    // The ceiling the twelve: none of the three is asked.
     let otto = lab.register("otto").await;
     let mut fake = admitted(&lab, &otto, &FIFTEEN[..12]).await;
     let person = person_as(&lab.store, &otto.id, Some("operator")).await;
@@ -241,11 +241,25 @@ async fn a_prompt_ask_is_sent_only_where_the_ceiling_and_the_grant_carry_it() {
         matches!(&seeded, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "seed"),
         "{seeded:?}"
     );
+    let l = &lab.listener;
+    let read = l.read_prompt_for_person(&person, &otto.id).await.err();
+    let listed = l.save_points_for_person(&person, &otto.id).await.err();
+    for (refused, line) in [(read, "read-prompt"), (listed, "list-save-points")] {
+        assert!(
+            matches!(&refused, Some(VerbError::OutsideCeiling { verb, .. }) if verb == line),
+            "{line}: {refused:?}"
+        );
+    }
     nothing_sent(&mut fake).await;
-    assert_eq!(
-        records(&lab, &otto.id).await[0].refusal.as_deref(),
-        Some("outside the connection's ceiling")
-    );
+    let recorded = records(&lab, &otto.id).await;
+    assert_eq!(recorded.len(), 3, "{recorded:?}");
+    for record in &recorded {
+        assert_eq!(
+            record.refusal.as_deref(),
+            Some("outside the connection's ceiling")
+        );
+        assert_eq!(record.person_id.as_deref(), Some(person.person_id.as_str()));
+    }
 
     // All carried: a person's grants decide.
     let ada = lab.register("ada").await;

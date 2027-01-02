@@ -720,7 +720,7 @@ async fn an_install_lays_the_version_its_button_named() {
 /// **The column lists the latest load's loops** (Spec 6.5, act d): with no
 /// load in the window it says so; a load naming loops is listed under its
 /// head, each loop's name, file, digest and cap; a later load naming none
-/// says its service speaks below version 10.
+/// says that none was laid.
 #[tokio::test]
 async fn the_column_lists_the_latest_loads_loops() {
     let Some(o) = rig().await else { return };

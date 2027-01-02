@@ -714,8 +714,7 @@ pub const LOOP_NOT_LOADED: &str = "not in the latest load; runs from the next lo
 /// The loops' column's head over the latest load's loops.
 pub const LATEST_LOAD_RAN: &str = "The latest load ran:";
 /// A latest load naming no loops.
-pub const LOAD_NAMES_NO_LOOPS: &str =
-    "The latest load names no loops: none was laid, or its service speaks below version 10.";
+pub const LOAD_NAMES_NO_LOOPS: &str = "The latest load names no loops: none was laid.";
 /// No load to compare with.
 pub const LOOP_NO_LOAD: &str = "the window holds no load of this agent to compare it with";
 

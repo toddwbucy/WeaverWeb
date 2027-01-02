@@ -16,7 +16,7 @@ use crate::admin_tests::{send_as, signed_in};
 use crate::agents_tests::{next_frame as next, nothing_asked};
 use crate::host;
 use crate::link::admin_service::sha256_hex;
-use crate::link::frames::{FromClient, ToClient, VerbOutcome, capability};
+use crate::link::frames::{FromClient, ToClient, VerbOutcome};
 use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::prepare_move_tests::{MOVED, disabled, laid, template};
@@ -36,7 +36,7 @@ use crate::surfaces::cycle_tables::UNLOAD_THERE;
 use crate::surfaces::prepare_move::{LAY_STALE, why};
 use crate::surfaces::schema_edit::{Fixed, NOT_GRANTED};
 use crate::surfaces::tables_refused::QUERY_FORMS;
-use crate::verbs_tests::{Operated, operated, operated_saying};
+use crate::verbs_tests::{Operated, operated};
 
 /// **A schema written for these tests**, no agent's: the move tests' node
 /// table, `routes` and their query `by_label`, then a table `note` with a
@@ -89,11 +89,7 @@ async fn rigged() -> Option<Rigged> {
 /// An operator's admin-con stating `move`, its ceiling the move's lines,
 /// the agent at rest: a lay can be asked.
 async fn rigged_to_lay() -> Option<Rigged> {
-    let o = operated_saying(
-        &["show", "seed", "lay-schema", "install-state"],
-        &[capability::PROMPT, capability::MOVE],
-    )
-    .await?;
+    let o = operated(&["show", "seed", "lay-schema", "install-state"]).await?;
     sqlx::query("UPDATE agent SET load_state = 'unloaded' WHERE agent_id = $1")
         .bind(&o.karl)
         .execute(&o.rig.store().pool)

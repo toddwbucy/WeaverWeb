@@ -680,7 +680,6 @@ async fn a_loop_goes_in_and_reads_back_through_admin_con() {
         sorted(row.ceiling.expect("the ceiling is on the row")),
         sorted(LOOP_TEN.map(String::from).to_vec())
     );
-    assert_eq!(a.lab.listener.takes_loops(&a.id), Some(true));
     let person = operator(&a.lab.store, &a.id).await;
     let read = tokio::time::timeout(SOON, a.lab.listener.read_loop_for_person(&person, &a.id))
         .await
@@ -795,7 +794,6 @@ async fn gate_con_is_enrolled_at_the_loops_install_through_admin_con() {
         sorted(row.ceiling.expect("the ceiling is on the row")),
         sorted(GATE_TWELVE.map(String::from).to_vec())
     );
-    assert_eq!(a.lab.listener.takes_gates(&a.id), Some(true));
     let person = operator(&a.lab.store, &a.id).await;
     let cfg = lab_config(&a.lab);
     let console = Console {

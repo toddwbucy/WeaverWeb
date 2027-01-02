@@ -18,12 +18,12 @@ use serde_json::json;
 use crate::admin_tests::{form, send_as, signed_in};
 use crate::chat_tests::chat_of;
 use crate::host;
-use crate::link::frames::{FromClient, ToClient, VerbOutcome, capability};
+use crate::link::frames::{FromClient, ToClient, VerbOutcome};
 use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::traceview::TraceEvent;
-use crate::verbs_tests::{Operated, operated_saying, send_hx};
+use crate::verbs_tests::{Operated, operated, send_hx};
 
 const RUN: &str = "0123456789abcdef";
 const TURN: &str = "t-7";
@@ -63,20 +63,10 @@ fn held(ste: bool) -> serde_json::Value {
     payload
 }
 
-/// karl operated, admin-con stating `hold` where `holds` says so, its
+/// karl operated, admin-con stating what a service does, its
 /// ceiling `ceiling`; bea holding `operator` on it.
-async fn operated_holding(ceiling: &[&str], holds: bool) -> Option<Operated> {
-    let mut stated = vec![
-        capability::LOOP,
-        capability::GATE,
-        capability::PROMPT,
-        capability::CHECK,
-        capability::MOVE,
-    ];
-    if holds {
-        stated.push(capability::HOLD);
-    }
-    operated_saying(ceiling, &stated).await
+async fn operated_holding(ceiling: &[&str]) -> Option<Operated> {
+    operated(ceiling).await
 }
 
 /// The hold sent, and waited for until the listener holds it.
@@ -128,7 +118,7 @@ fn button<'a>(panel: &'a str, text: &str) -> &'a str {
 /// and the sync check fails.
 #[tokio::test]
 async fn the_panel_stands_above_the_composer_while_a_hold_stands() {
-    let Some(mut o) = operated_holding(HOLD_CEILING, true).await else {
+    let Some(mut o) = operated_holding(HOLD_CEILING).await else {
         return;
     };
     let before = chat(&o, &o.bea_session).await;
@@ -221,7 +211,7 @@ async fn the_panel_stands_above_the_composer_while_a_hold_stands() {
 /// hold step's record sets no hold.
 #[tokio::test]
 async fn a_hold_shows_what_its_record_carries() {
-    let Some(mut o) = operated_holding(HOLD_CEILING, true).await else {
+    let Some(mut o) = operated_holding(HOLD_CEILING).await else {
         return;
     };
     hold_sent(&mut o, 200, held(false)).await;
@@ -283,13 +273,13 @@ async fn a_hold_shows_what_its_record_carries() {
 
 /// **Each button is disabled with why where a condition fails** (Spec
 /// 6.3): the ceiling not naming its line, apart for each; the person's
-/// grant not carrying it; admin-con not stating `hold`.
+/// grant not carrying it; admin-con away, said before both.
 ///
 /// Perturbation (measured 2026-12-16): drop the ceiling's check in
 /// `held::why_not`, and Refuse is drawn outside the ceiling.
 #[tokio::test]
 async fn each_button_is_disabled_with_why_where_a_condition_fails() {
-    let Some(mut o) = operated_holding(&["show", "release-turn"], true).await else {
+    let Some(mut o) = operated_holding(&["show", "release-turn"]).await else {
         return;
     };
     hold_sent(&mut o, 200, held(true)).await;
@@ -314,17 +304,19 @@ async fn each_button_is_disabled_with_why_where_a_condition_fails() {
         "{column}"
     );
 
-    let Some(mut o) = operated_holding(HOLD_CEILING, false).await else {
-        return;
-    };
-    hold_sent(&mut o, 200, held(true)).await;
-    let page = chat(&o, &o.bea_session).await;
-    let column = chat_of(&page);
-    assert!(button(column, "Release").contains("disabled"));
-    assert!(
-        decoded(column).contains("admin-con did not state the hold capability"),
-        "{column}"
-    );
+    drop(o.admin_con);
+    let until = tokio::time::Instant::now() + SOON;
+    while o.rig.listener.admitted(&o.karl.parse().unwrap()) {
+        assert!(tokio::time::Instant::now() < until, "still admitted");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let path = format!("/agents/{}/held", o.karl);
+    let (_, _, panel) = send_as(&o.rig.app, "GET", &path, None, &o.bea_session).await;
+    assert!(button(&panel, "Release").contains("disabled"));
+    let away = decoded(&panel)
+        .matches(crate::surfaces::ADMIN_CON_AWAY)
+        .count();
+    assert_eq!(away, 2, "each button's reason: {panel}");
 }
 
 /// **The chat re-fetches the panel, and the banners carry the hold**
@@ -336,7 +328,7 @@ async fn each_button_is_disabled_with_why_where_a_condition_fails() {
 /// re-fetch, and the banner check fails.
 #[tokio::test]
 async fn the_panel_and_the_banner_are_re_fetched() {
-    let Some(mut o) = operated_holding(HOLD_CEILING, true).await else {
+    let Some(mut o) = operated_holding(HOLD_CEILING).await else {
         return;
     };
     let uri = format!("/agents/{}/held", o.karl);
@@ -377,7 +369,7 @@ async fn the_panel_and_the_banner_are_re_fetched() {
 /// it is not refused 400.
 #[tokio::test]
 async fn a_button_posts_the_held_ask_parsed_first() {
-    let Some(mut o) = operated_holding(HOLD_CEILING, true).await else {
+    let Some(mut o) = operated_holding(HOLD_CEILING).await else {
         return;
     };
     hold_sent(&mut o, 200, held(true)).await;

@@ -16,7 +16,7 @@ use crate::agents_tests::{next_frame, nothing_asked};
 use crate::cycle_loops_tests::answer;
 use crate::host;
 use crate::link::admin_service::sha256_hex;
-use crate::link::frames::{FromClient, Plane, ToClient, capability};
+use crate::link::frames::{FromClient, Plane, ToClient};
 use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::audit::{PersonMethod, Principal, Target};
@@ -25,14 +25,14 @@ use crate::store::key::AgentId;
 use crate::store::loop_request::{Kind, Refused, STAGE_ACTION, Stage, Staged};
 use crate::store::test_rows::{saved, session_of};
 use crate::surfaces::cycle_loops::{DISMISS_NOT_GRANTED, NO_SUCH_REQUEST, NOT_THE_REQUEST, RAN_ON};
-use crate::verbs_tests::{Operated, operated_saying, operated_saying_with};
+use crate::verbs_tests::{Operated, operated, operated_with};
 
 const CEILING: [&str; 4] = ["show", "install-loop", "read-loop", "remove-loop"];
 const SESSION: &str = "0f8e3c2a-1b4d-4e5f-9a6b-7c8d9e0f1a2b";
 const TEXT: &str = "# triage\nloop = 3\n";
 
 async fn rig() -> Option<Operated> {
-    operated_saying(&CEILING, &[capability::LOOP, capability::NAMED]).await
+    operated(&CEILING).await
 }
 
 fn karl(o: &Operated) -> AgentId {
@@ -534,13 +534,7 @@ async fn a_post_off_its_request_sends_nothing() {
 /// which nobody waits for, ends the request `installed`.
 #[tokio::test]
 async fn an_install_answered_after_a_202_ends_its_request() {
-    let Some(mut o) = operated_saying_with(
-        &CEILING,
-        &[capability::LOOP, capability::NAMED],
-        std::time::Duration::from_secs(4),
-    )
-    .await
-    else {
+    let Some(mut o) = operated_with(&CEILING, std::time::Duration::from_secs(4)).await else {
         return;
     };
     on_hooks(&o).await;

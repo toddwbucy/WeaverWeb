@@ -396,7 +396,7 @@ async fn what_went_wrong_in_a_game_is_shown_whole_to_an_operator_alone() {
     let Some(_) = installed("what_went_wrong_in_a_game") else {
         return;
     };
-    let Some(o) = operated_saying(&["show"], &[]).await else {
+    let Some(o) = operated(&["show"]).await else {
         return;
     };
     let (program, _) = made(&o, 100).await;

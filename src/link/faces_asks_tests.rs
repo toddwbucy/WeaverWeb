@@ -31,25 +31,15 @@ use serde_json::json;
 
 const LAID: &str = "2026-12-01T03:00:00Z";
 
-/// admin-con with `ceiling` and `capabilities` beside the ones every
-/// version 9 service states, admitted: its admission's `show` answered and
+/// admin-con with `ceiling` and `extra` beside [`STATED`], admitted: its admission's `show` answered and
 /// landed, the replay caught up.
 async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], extra: &[&str]) -> Fake {
     let stated: Vec<&str> = STATED.iter().chain(extra).copied().collect();
     admitted_stating(lab, agent, ceiling, &stated).await
 }
 
-/// The capabilities every version 9 service states.
-const STATED: [&str; 8] = [
-    capability::FEED,
-    capability::CLOSE_SHOW,
-    capability::LOOP,
-    capability::GATE,
-    capability::PROMPT,
-    capability::CHECK,
-    capability::MOVE,
-    capability::HOLD,
-];
+/// The capabilities every service states that is asked anything here.
+const STATED: [&str; 2] = [capability::FEED, capability::CLOSE_SHOW];
 
 /// admin-con with `ceiling` and exactly `stated`, admitted as `admitted`'s.
 async fn admitted_stating(
@@ -215,139 +205,21 @@ fn listed(name: &str, cap: u64) -> ListedLoop {
     }
 }
 
-/// **The faces' asks are sent only where the capability, the ceiling and
-/// the grant carry them** (Spec 7.12, 2.13): to an admin-con that stated
-/// no `named`, a loop's install or read by name, the list and a removal
-/// are refused outside the ceiling, and to one that stated no
-/// `conversation` a channel's set is, while a read of `default` still
-/// goes; to a ceiling at version 9, which names no `remove-loop`, the
-/// removal is refused outside the ceiling; to one that stated no `hold`
-/// the tables' install is; to the seeded `observer` a removal, a set and
-/// the tables' install are refused as not granted, and the list is sent,
-/// `read-loop`'s grant carrying it. No refusal writes a first record; each
-/// is its one record, and each answers at once.
-///
-/// Perturbations (each measured 2026-12-18): drop the `named` check in the
-/// listener, and the read by name is not refused for the admin-con that
-/// stated none; drop the `conversation` check, and the set is not refused;
-/// drop the tables' install's need of `hold`, and it is not refused.
+/// **The faces' asks are sent only where the ceiling and the grant carry
+/// them** (Spec 7.12, 2.13): to a ceiling that names no `remove-loop`, the
+/// removal is refused outside the ceiling; to the seeded `observer` a
+/// removal, a set and the tables' install are refused as not granted, and the
+/// list is sent, `read-loop`'s grant carrying it. Each refusal answers at once.
 #[tokio::test]
-async fn the_faces_asks_are_sent_only_where_the_capability_the_ceiling_and_the_grant_carry_them() {
+async fn the_faces_asks_are_sent_only_where_the_ceiling_and_the_grant_carry_them() {
     let Some(lab) = Lab::open().await else { return };
     let every = admin_service::lines();
-    let lines = [
-        "install-loop",
-        "read-loop",
-        "remove-loop",
-        "set-conversation",
-    ];
-
-    let karl = lab.register("karl").await;
-    let mut fake = admitted(&lab, &karl, &every, &[]).await;
-    let operator = person_as(&lab.store, &karl.id, Some("operator")).await;
-    let refused = at_once(
-        lab.listener
-            .read_named_loop_for_person(&operator, &karl.id, "triage"),
-    )
-    .await;
-    assert!(
-        matches!(&refused, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "read-loop"),
-        "{refused:?}"
-    );
-    let refused = at_once(lab.listener.list_loops_for_person(&operator, &karl.id)).await;
-    assert!(
-        matches!(&refused, Err(VerbError::OutsideCeiling { .. })),
-        "{refused:?}"
-    );
-    let refused = at_once(
-        lab.listener
-            .remove_loop_for_person(&operator, &karl.id, "triage"),
-    )
-    .await;
-    assert!(
-        matches!(&refused, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "remove-loop"),
-        "{refused:?}"
-    );
-    let install =
-        super::listener::LoopInstall::new("lp-0000000000000001", &sha256_hex(b"x"), b"x".to_vec())
-            .unwrap()
-            .named("triage", Some(3))
-            .unwrap();
-    let refused = at_once(
-        lab.listener
-            .install_loop_for_person(&operator, &karl.id, install),
-    )
-    .await;
-    assert!(
-        matches!(&refused, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "install-loop"),
-        "{refused:?}"
-    );
-    let refused = at_once(lab.listener.set_conversation_for_person(
-        &operator,
-        &karl.id,
-        ConversationSet::new(0, Some("c-1")).unwrap(),
-    ))
-    .await;
-    assert!(
-        matches!(&refused, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "set-conversation"),
-        "{refused:?}"
-    );
-    nothing_sent(&mut fake).await;
-    let named = "admin-con did not state the named capability";
-    let conversation = "admin-con did not state the conversation capability";
-    let refusals: Vec<(String, Option<String>)> = records(&lab, &karl.id, &lines)
-        .await
-        .into_iter()
-        .map(|r| (r.1, r.4))
-        .collect();
-    assert_eq!(
-        refusals,
-        [
-            ("read-loop", named),
-            ("read-loop", named),
-            ("remove-loop", named),
-            ("install-loop", named),
-            ("set-conversation", conversation),
-        ]
-        .map(|(l, w)| (l.to_owned(), Some(w.to_owned())))
-    );
-    // The plain read of `default` still goes.
-    let read = {
-        let (listener, agent, person) = (lab.listener.clone(), karl.id.clone(), operator.clone());
-        tokio::spawn(async move { listener.read_loop_for_person(&person, &agent).await })
-    };
-    let id = match next(&mut fake).await {
-        ToClient::ReadLoop { id, name, .. } => {
-            assert_eq!(name, None);
-            id
-        }
-        other => panic!("expected the read, got {other:?}"),
-    };
-    fake.send(FromClient::Loop {
-        id,
-        laid: None,
-        none: true,
-        loops: None,
-        outcome: None,
-        error: None,
-    })
-    .await;
-    assert!(matches!(
-        tokio::time::timeout(SOON, read).await.unwrap().unwrap(),
-        Ok(LoopBack::None)
-    ));
-
-    let narrow: Vec<&str> = (admin_service::lines().into_iter())
+    let less: Vec<&str> = (every.iter().copied())
         .filter(|line| *line != "remove-loop")
         .collect();
+
     let otto = lab.register("otto").await;
-    let mut fake = admitted(
-        &lab,
-        &otto,
-        &narrow,
-        &[capability::NAMED, capability::CONVERSATION],
-    )
-    .await;
+    let mut fake = admitted(&lab, &otto, &less, &[]).await;
     let operator = person_as(&lab.store, &otto.id, Some("operator")).await;
     let refused = at_once(
         lab.listener
@@ -360,49 +232,8 @@ async fn the_faces_asks_are_sent_only_where_the_capability_the_ceiling_and_the_g
     );
     nothing_sent(&mut fake).await;
 
-    // An admin-con that stated no `hold` is asked no tables' install.
-    let hana = lab.register("hana").await;
-    let stated: Vec<&str> = STATED
-        .iter()
-        .copied()
-        .filter(|c| *c != capability::HOLD)
-        .chain([capability::NAMED, capability::CONVERSATION])
-        .collect();
-    let mut fake = admitted_stating(&lab, &hana, &every, &stated).await;
-    let operator = person_as(&lab.store, &hana.id, Some("operator")).await;
-    let routes = Routes::stored(&lab, &hana.id, &operator.person_id).await;
-    let refused = at_once(lab.listener.install_tables_for_person(
-        &operator,
-        &hana.id,
-        routes.install(),
-    ))
-    .await;
-    assert!(
-        matches!(&refused, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "install-tables"),
-        "{refused:?}"
-    );
-    nothing_sent(&mut fake).await;
-    let refusals: Vec<(String, Option<String>)> = records(&lab, &hana.id, &["install-tables"])
-        .await
-        .into_iter()
-        .map(|r| (r.1, r.4))
-        .collect();
-    assert_eq!(
-        refusals,
-        [(
-            "install-tables".to_owned(),
-            Some("admin-con did not state the hold capability".to_owned())
-        )]
-    );
-
     let ada = lab.register("ada").await;
-    let mut fake = admitted(
-        &lab,
-        &ada,
-        &every,
-        &[capability::NAMED, capability::CONVERSATION],
-    )
-    .await;
+    let mut fake = admitted(&lab, &ada, &every, &[]).await;
     let observer = person_as(&lab.store, &ada.id, Some("observer")).await;
     let refused = at_once(
         lab.listener
@@ -506,13 +337,7 @@ fn a_name_a_cap_and_a_conversation_are_judged_when_the_ask_is_made() {
 async fn a_named_install_a_read_the_list_and_a_removal_reach_admin_con_and_their_records_stand() {
     let Some(lab) = Lab::open().await else { return };
     let karl = lab.register("karl").await;
-    let mut fake = admitted(
-        &lab,
-        &karl,
-        &admin_service::lines(),
-        &[capability::NAMED, capability::CONVERSATION],
-    )
-    .await;
+    let mut fake = admitted(&lab, &karl, &admin_service::lines(), &[]).await;
     let operator = person_as(&lab.store, &karl.id, Some("operator")).await;
     let bytes = b"loop = 1\n".to_vec();
     let sha = sha256_hex(&bytes);
@@ -850,7 +675,7 @@ async fn the_loop_door_judges_a_read_and_a_list_by_the_ask() {
     ];
     for (n, (ask, answer)) in answers.into_iter().enumerate() {
         let agent = lab.register(&format!("a{n}")).await;
-        let mut fake = admitted(&lab, &agent, &admin_service::lines(), &[capability::NAMED]).await;
+        let mut fake = admitted(&lab, &agent, &admin_service::lines(), &[]).await;
         let person = person_as(&lab.store, &agent.id, Some("operator")).await;
         let install = saved_install(&lab.store, &agent.id, &person.person_id, &bytes)
             .await
@@ -954,13 +779,7 @@ async fn kept_of(lab: &Lab, agent: &AgentId) -> Vec<KeptConversation> {
 async fn a_conversation_set_reaches_admin_con_and_the_kept_value_is_the_latest_kept() {
     let Some(lab) = Lab::open().await else { return };
     let karl = lab.register("karl").await;
-    let mut fake = admitted(
-        &lab,
-        &karl,
-        &admin_service::lines(),
-        &[capability::CONVERSATION],
-    )
-    .await;
+    let mut fake = admitted(&lab, &karl, &admin_service::lines(), &[]).await;
     let operator = person_as(&lab.store, &karl.id, Some("operator")).await;
     let set = |channel: u64, conversation: Option<&'static str>| {
         let (listener, agent, person) = (lab.listener.clone(), karl.id.clone(), operator.clone());

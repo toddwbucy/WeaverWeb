@@ -21,7 +21,7 @@ use crate::verbs_tests::{Operated, answer, operated_saying, readmitted_admin};
 const LINE: &str = "keep-save-points";
 const LIST: &str = "list-save-points";
 const LINES: [&str; 3] = ["show", LIST, LINE];
-const STATES: [&str; 2] = [capability::PROMPT, capability::KEEP];
+const STATES: [&str; 1] = [capability::KEEP];
 const PACK: &str = "tp-0123456789abcdef";
 
 fn digest(of: char) -> String {
@@ -408,7 +408,7 @@ async fn a_person_sets_what_the_agent_keeps() {
 /// the buttons there; offer them to an observer; or raise an alert for a press.
 #[tokio::test]
 async fn an_agent_without_the_ask_is_asked_nothing() {
-    for (lines, states) in [(&LINES[..], &STATES[..1]), (&LINES[..2], &STATES[..])] {
+    for (lines, states) in [(&LINES[..], &STATES[..0]), (&LINES[..2], &STATES[..])] {
         let Some(mut o) = operated_saying(lines, states).await else {
             return;
         };

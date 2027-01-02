@@ -47,18 +47,15 @@ fn wire(text: &str) -> (Vec<u8>, String) {
     (bytes, sha)
 }
 
-/// admin-con with `ceiling`, stating `capabilities`, admitted: its
+/// admin-con with `ceiling`, admitted: its
 /// admission's `show` answered and landed, the replay caught up.
-async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], loops: bool) -> Fake {
+async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str]) -> Fake {
     let mut fake = lab.connect(&agent.admin).await;
     fake.feeds(&agent.name);
-    let mut capabilities = vec![
+    let capabilities = vec![
         capability::FEED.to_owned(),
         capability::CLOSE_SHOW.to_owned(),
     ];
-    if loops {
-        capabilities.push(capability::LOOP.to_owned());
-    }
     fake.send(FromClient::Hello {
         agent: agent.name.clone(),
         plane: Plane::Admin,
@@ -146,22 +143,18 @@ fn installed(agent: &str, sha256: &str, bytes: usize) -> VerbOutcome {
     }
 }
 
-/// **A loop ask is sent only where the ceiling, the capability and the
-/// grant carry it** (Spec 7.4, 8, 2.13): a connection that did not state
-/// `loop` is asked neither line though its ceiling names both; a ceiling of
-/// the eight is asked neither though the connection stated `loop`; a person
+/// **A loop ask is sent only where the ceiling and the grant carry it** (Spec
+/// 7.4, 8, 2.13): a ceiling of the eight is asked neither line; a person
 /// with no grant on the agent is refused as for an unknown agent, and an
 /// observer's install as not granted, while an observer's read is sent.
 /// Each refusal is one record naming its reason, and nothing reaches
 /// admin-con but the read.
 ///
-/// Perturbations (each measured 2026-12-01): drop the `loop` capability's
-/// check in `connection_check`, and the first connection is sent the
-/// install; let an install's grant be `read-loop`'s, and the observer's
+/// Perturbations (each measured 2026-12-01): let an install's grant be `read-loop`'s, and the observer's
 /// install is sent; leave a loop's line out of the ceiling's check, and the
-/// second connection is sent the install.
+/// first connection is sent the install.
 #[tokio::test]
-async fn a_loop_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it() {
+async fn a_loop_ask_is_sent_only_where_the_ceiling_and_the_grant_carry_it() {
     let Some(lab) = Lab::open().await else { return };
     let (bytes, sha) = wire("loop = compose()\n");
     let ask = |lab: &Lab, agent: AgentId, role: Option<&'static str>| {
@@ -185,16 +178,15 @@ async fn a_loop_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_
         }
     };
 
-    // No `loop` stated: neither line is asked, though the ceiling names both.
-    let karl = lab.register("karl").await;
-    let mut fake = admitted(&lab, &karl, &TEN, false).await;
-    assert_eq!(lab.listener.takes_loops(&karl.id), Some(false));
-    let (person, installed) = ask(&lab, karl.id.clone(), Some("operator")).await;
+    // The ceiling the eight: neither is asked.
+    let otto = lab.register("otto").await;
+    let mut fake = admitted(&lab, &otto, &TEN[..8]).await;
+    let (person, installed) = ask(&lab, otto.id.clone(), Some("operator")).await;
     assert!(
         matches!(&installed, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "install-loop"),
         "{installed:?}"
     );
-    let read = tokio::time::timeout(SOON, lab.listener.read_loop_for_person(&person, &karl.id))
+    let read = tokio::time::timeout(SOON, lab.listener.read_loop_for_person(&person, &otto.id))
         .await
         .expect("the read was answered in time");
     assert!(
@@ -202,36 +194,19 @@ async fn a_loop_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_
         "{read:?}"
     );
     nothing_sent(&mut fake).await;
-    let records = loop_records(&lab, &karl.id).await;
+    let records = loop_records(&lab, &otto.id).await;
     assert_eq!(records.len(), 2, "{records:?}");
     for record in &records {
         assert_eq!(
             record.refusal.as_deref(),
-            Some("admin-con did not state the loop capability"),
-            "{record:?}"
+            Some("outside the connection's ceiling")
         );
         assert_eq!(record.person_id.as_deref(), Some(person.person_id.as_str()));
     }
 
-    // `loop` stated, the ceiling the eight: neither is asked.
-    let otto = lab.register("otto").await;
-    let mut fake = admitted(&lab, &otto, &TEN[..8], true).await;
-    assert_eq!(lab.listener.takes_loops(&otto.id), Some(true));
-    let (_, installed) = ask(&lab, otto.id.clone(), Some("operator")).await;
-    assert!(
-        matches!(&installed, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "install-loop"),
-        "{installed:?}"
-    );
-    nothing_sent(&mut fake).await;
-    let records = loop_records(&lab, &otto.id).await;
-    assert_eq!(
-        records[0].refusal.as_deref(),
-        Some("outside the connection's ceiling")
-    );
-
     // Both carried: a person's grants decide.
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &TEN, true).await;
+    let mut fake = admitted(&lab, &ada, &TEN).await;
     let (_, installed) = ask(&lab, ada.id.clone(), None).await;
     assert!(
         matches!(installed, Err(VerbError::NoGrant)),
@@ -306,7 +281,7 @@ async fn a_loop_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_
 async fn an_install_reaches_admin_con_as_saved_and_its_record_names_digest_and_size_alone() {
     let Some(lab) = Lab::open().await else { return };
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &TEN, true).await;
+    let mut fake = admitted(&lab, &ada, &TEN).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
     let (bytes, sha) = wire("# MARKER-of-the-loops-text\nloop = compose()\n");
     let base64 = WireBytes::of(&bytes).0;
@@ -416,7 +391,7 @@ async fn an_answer_that_disagrees_with_what_was_sent_is_refused_at_the_door() {
     let (_, other) = wire("loop = 2\n");
 
     let karl = lab.register("karl").await;
-    let mut fake = admitted(&lab, &karl, &TEN, true).await;
+    let mut fake = admitted(&lab, &karl, &TEN).await;
     let person = person_as(&lab.store, &karl.id, Some("operator")).await;
     let install = saved_install(&lab.store, &karl.id, &person.person_id, &bytes).await;
     let asked = {
@@ -444,7 +419,7 @@ async fn an_answer_that_disagrees_with_what_was_sent_is_refused_at_the_door() {
     assert_eq!(records.len(), 1, "the first alone, no outcome: {records:?}");
 
     let otto = lab.register("otto").await;
-    let mut fake = admitted(&lab, &otto, &TEN, true).await;
+    let mut fake = admitted(&lab, &otto, &TEN).await;
     let person = person_as(&lab.store, &otto.id, Some("operator")).await;
     let asked = {
         let (listener, agent) = (lab.listener.clone(), otto.id.clone());
@@ -460,8 +435,8 @@ async fn an_answer_that_disagrees_with_what_was_sent_is_refused_at_the_door() {
             sha256: other.clone(),
             laid: "2026-12-01T03:00:00Z".into(),
             bytes: WireBytes::of(&bytes),
-            name: None,
-            max_decodes: None,
+            name: Some("default".into()),
+            max_decodes: Some(8),
         }),
         none: false,
         loops: None,
@@ -487,7 +462,7 @@ async fn a_read_answers_what_is_laid_or_the_refusal_audited_as_show_is() {
     let Some(lab) = Lab::open().await else { return };
     let (bytes, sha) = wire("loop = 1\n");
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &TEN, true).await;
+    let mut fake = admitted(&lab, &ada, &TEN).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
     let refusal = VerbOutcome {
         verb: "read-loop".into(),
@@ -509,8 +484,8 @@ async fn a_read_answers_what_is_laid_or_the_refusal_audited_as_show_is() {
                 sha256: sha.clone(),
                 laid: "2026-12-01T03:00:00Z".into(),
                 bytes: WireBytes::of(&bytes),
-                name: None,
-                max_decodes: None,
+                name: Some("default".into()),
+                max_decodes: Some(8),
             }),
             none: false,
             loops: None,

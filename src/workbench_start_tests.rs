@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::admin_tests::form;
 use crate::agents_tests::Connector;
 use crate::link::admin_service::sha256_hex;
-use crate::link::frames::{FromClient, ToClient, capability};
+use crate::link::frames::{FromClient, ToClient};
 use crate::link::state_install::TablesEntry;
 use crate::loop_library::LOOPS;
 use crate::page_words::decoded;
@@ -19,7 +19,7 @@ use crate::store::state_row::{RowSource, StateRow};
 use crate::store::system_prompt::shipped_default;
 use crate::surfaces::prepare_move::INSTALL_ACTION;
 use crate::template_library::TEMPLATES;
-use crate::verbs_tests::{Operated, dial_gate, operated_saying};
+use crate::verbs_tests::{Operated, dial_gate, operated};
 use crate::workbench_build_tests::read_again;
 use crate::workbench_load_tests::{
     field, laid, laid_from, looped, looped_with, nothing_asked, posted, said, started,
@@ -41,8 +41,7 @@ const SAVED: &str = "0001-20261228T140000Z.save-point";
 
 /// karl with Basic laid and the library's first loop installed.
 async fn installed() -> Option<(Operated, String, AgentId)> {
-    let states = [capability::LOOP, capability::NAMED, capability::MOVE];
-    let mut o = operated_saying(&CEILING, &states).await?;
+    let mut o = operated(&CEILING).await?;
     let (setup, karl) = laid(&mut o).await;
     looped(&mut o, &setup).await;
     Some((o, setup, karl))
@@ -454,8 +453,7 @@ async fn a_press_over_what_moved_since_writes_nothing() {
 /// karl made from the Chat template, its loop installed and gate-con
 /// connected with its number: the setup, and the first screen as drawn.
 async fn chat() -> Option<(Operated, String, AgentId, String, Connector)> {
-    let states = [capability::LOOP, capability::NAMED, capability::MOVE];
-    let mut o = operated_saying(&CEILING, &states).await?;
+    let mut o = operated(&CEILING).await?;
     let (setup, karl) = laid_from(&mut o, TEMPLATES[0].version_id).await;
     let step = page(&o, &setup).await;
     assert_eq!(open_step(&step), "Loop", "{step}");

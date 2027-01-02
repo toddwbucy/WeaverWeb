@@ -151,7 +151,7 @@ pub(super) async fn stage(
         (Some(seams), Some(row)) => prepare_move::carried(
             "lay-schema",
             &granted,
-            seams.asker.takes_moves(agent),
+            seams.asker.admitted(agent),
             &crate::surfaces::reading::live_ceiling(&row),
             row.load_state.as_deref(),
             row.in_transition_at.is_some(),

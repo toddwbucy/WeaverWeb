@@ -777,7 +777,7 @@ async fn a_talk_goes_on_only_where_it_can() {
 #[tokio::test]
 async fn a_talk_whose_save_point_is_gone_is_not_offered() {
     let lines = ["show", "replay", "unload", "load", "list-save-points"];
-    let states = [capability::REPLAY, capability::PLAY_ON, capability::PROMPT];
+    let states = [capability::REPLAY, capability::PLAY_ON];
     if installed("a_talk_whose_save_point_is_gone").is_none() {
         return;
     }

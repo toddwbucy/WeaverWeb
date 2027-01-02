@@ -15,7 +15,7 @@ use crate::admin_tests::{send_as, signed_in};
 use crate::agents_tests::{next_frame, nothing_asked};
 use crate::cycle::{Recorded, channels};
 use crate::host;
-use crate::link::frames::{FromClient, ToClient, VerbFault, VerbOutcome, capability};
+use crate::link::frames::{FromClient, ToClient, VerbFault, VerbOutcome};
 use crate::link::listener::AskPoint;
 use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
@@ -34,12 +34,12 @@ fn heading(what: &str) -> String {
     format!("<h1>{what}</h1>")
 }
 use crate::traceview::TraceEvent;
-use crate::verbs_tests::{Operated, audited, operated_saying, operated_saying_with};
+use crate::verbs_tests::{Operated, audited, operated, operated_with};
 
 const CEILING: [&str; 2] = ["show", "set-conversation"];
 
 async fn rig() -> Option<Operated> {
-    operated_saying(&CEILING, &[capability::CONVERSATION]).await
+    operated(&CEILING).await
 }
 
 /// The agent's stored `routes` rows, one per position.
@@ -860,13 +860,7 @@ async fn sent_and_not_confirmed_is_502_and_past_the_wait_202() {
     assert!(page.contains("Channel 0: sent and not confirmed"), "{page}");
     assert!(page.contains(&heading(ONE_UNANSWERED)), "{page}");
 
-    let Some(mut o) = operated_saying_with(
-        &CEILING,
-        &[capability::CONVERSATION],
-        std::time::Duration::from_secs(4),
-    )
-    .await
-    else {
+    let Some(mut o) = operated_with(&CEILING, std::time::Duration::from_secs(4)).await else {
         return;
     };
     routes(&o, &[0, 4]).await;
@@ -947,12 +941,7 @@ async fn past_the_wait(
 /// An agent of three channels, each emptied with a conversation kept
 /// before it, under a short silence bound.
 async fn three_emptied() -> Option<Operated> {
-    let o = operated_saying_with(
-        &CEILING,
-        &[capability::CONVERSATION],
-        std::time::Duration::from_secs(4),
-    )
-    .await?;
+    let o = operated_with(&CEILING, std::time::Duration::from_secs(4)).await?;
     routes(&o, &[0, 4, 5]).await;
     for (channel, conversation) in [(0, "a"), (4, "c"), (5, "y")] {
         kept_set(&o, channel, conversation).await;
@@ -1065,7 +1054,7 @@ async fn a_set_not_yet_enqueued_is_not_said_asked() {
 /// refusal says the channels were not set again (#486's review round 2).
 #[tokio::test]
 async fn a_refusal_of_set_agains_first_channel_lists_them_all() {
-    let Some(mut o) = operated_saying(&["show"], &[capability::CONVERSATION]).await else {
+    let Some(mut o) = operated(&["show"]).await else {
         return;
     };
     routes(&o, &[0, 4]).await;

@@ -503,6 +503,12 @@ async fn connected(lab: &Lab, karl: &Registered) -> Fake {
         fake.recv().await,
         Some(ToClient::HelloAnswer { .. })
     ));
+    // The hello's answer leaves before the connection takes an ask.
+    let by = tokio::time::Instant::now() + SOON;
+    while !lab.listener.admitted(&karl.id) {
+        assert!(tokio::time::Instant::now() < by, "never admitted");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
     fake
 }
 

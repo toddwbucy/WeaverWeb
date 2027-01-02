@@ -20,6 +20,7 @@ use crate::link::client::{Backoff, LinkStatus};
 use crate::link::fake_service::{FakeService, Grants};
 use crate::link::frames::capability;
 use crate::link::listener::GrantsAgain;
+use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::verbs_tests::{admission, operated_saying};
@@ -428,13 +429,23 @@ async fn reading_the_grants_again_loses_no_contact() {
     let Some((rig, laid, karl, session)) = granted(&[], true).await else {
         return;
     };
-    // The press is answered only once the connection is admitted.
     ceiling_of(&rig, &karl, 0).await;
     let (_, first) = row(&rig, &karl).await;
     laid.service
         .with(|s| s.grants = Grants::List(FIFTEEN.iter().map(|g| (*g).to_owned()).collect()));
-    let (status, _) = press(&rig, &karl, &format!("/agents/{karl}"), &session).await;
-    assert_eq!(status, StatusCode::SEE_OTHER);
+    // An ask of the server's own at the door's opening may be outstanding: the
+    // press is then refused, and says to press again once it is answered.
+    let back = format!("/agents/{karl}");
+    let until = tokio::time::Instant::now() + Duration::from_secs(5);
+    let mut pressed = press(&rig, &karl, &back, &session).await;
+    while pressed.0 == StatusCode::CONFLICT
+        && decoded(&pressed.1).contains(&GrantsAgain::Busy.to_string())
+        && tokio::time::Instant::now() < until
+    {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        pressed = press(&rig, &karl, &back, &session).await;
+    }
+    assert_eq!(pressed.0, StatusCode::SEE_OTHER, "{}", pressed.1);
     ceiling_of(&rig, &karl, 15).await;
     assert_ne!(row(&rig, &karl).await.1, first);
     // The alerts' worker applies in order: give it time to land a raise.

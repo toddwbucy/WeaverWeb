@@ -23,8 +23,8 @@ use crate::store::test_rows::wire;
 use crate::store::test_rows::{card, draw};
 use crate::store::{AgentId, Store};
 use crate::surfaces::claude_context::{
-    ADAPTER_NOT_YET, AGENT_TEXT, CALLS_SAID, ENDS_BY_WIRES_SAID, HAS_RUN, NO_STEPS, NOT_RUN,
-    STE100_NOT_YET, SYSTEM_PROMPT_DEFAULT, agent_context, steps_said, system_prompt_said,
+    AGENT_TEXT, CALLS_SAID, ENDS_BY_WIRES_SAID, HAS_RUN, NO_STEPS, NOT_RUN, STE100_NOT_YET,
+    SYSTEM_PROMPT_DEFAULT, agent_context, steps_said, system_prompt_said,
 };
 use crate::verbs_tests::operated;
 
@@ -281,54 +281,6 @@ async fn a_step_named_for_a_fixed_piece_is_said_with_why() {
     assert!(said.contains(&format!("{why}\n")), "{said}");
 }
 
-/// A declaration saved under the name `karl`: a decoder carrying an
-/// adapter, a classifier, and a store elected.
-async fn declared(s: &Store) {
-    let body = serde_json::json!({
-        "name": "karl",
-        "boxes": [{
-            "models": [
-                {"function": "decoder", "artifact": "dec.gguf", "format": "gguf",
-                 "adapter": {
-                    "artifact": "style.gguf",
-                    "sha256": "0123456789abcdef".repeat(4),
-                    "base_blake3": "f".repeat(64),
-                    "scale": 0.5,
-                 }},
-                {"function": "classifier", "artifact": "cls.gguf", "format": "gguf"},
-            ],
-            "gpu": {"card": "card-0"},
-        }],
-        "sampler": {
-            "temperature": 0.7,
-            "top_k": 40,
-            "top_p": 0.95,
-            "seed": 1,
-            "repetition_penalty": 1.1,
-            "repetition_window": 64,
-            "max_tokens_per_turn": 512,
-            "context_capacity": 4096,
-        },
-        "store": "sqlite",
-        "gate": {"tools": []},
-        "prompt": null,
-        "turn_context": "continuous",
-        "residual_readout_election": false,
-        "surprisal_election": false,
-    });
-    sqlx::query(
-        "INSERT INTO declaration (declaration_ref, name, body, corpus_commit, \
-         parent_declaration_id, lineage_root_id, version, what_moved, \
-         the_one_thing_that_moved, author) \
-         VALUES ('de-00000000000000ab', 'karl', $1, $2, NULL, NULL, 1, '{}', NULL, NULL)",
-    )
-    .bind(body)
-    .bind(crate::declaration::render::CORPUS_COMMIT)
-    .execute(&s.pool)
-    .await
-    .unwrap();
-}
-
 /// The lines under the calls' heading in `note`.
 fn calls_of(note: &str) -> Vec<&str> {
     note.lines()
@@ -338,15 +290,11 @@ fn calls_of(note: &str) -> Vec<&str> {
         .collect()
 }
 
-/// **The note says what a step can call of the SPU** (Spec 2.16 and 6.3),
-/// from the declaration saved under the agent's name: the decoder, which the
-/// decode ask calls, with its adapter; the adapter and STE100 not callable
-/// yet, each with why; the classifier and residency, which no ask names; with
-/// no declaration, the record's decoder and STE100. No line says a port is
-/// solid or dashed, or names a board.
+/// **The note says what a step can call of the SPU** (Spec 2.16 and 6.3):
+/// the decoder, which the decode ask calls; STE100, not callable yet, with
+/// why; and residency, which no ask names.
 ///
-/// Perturbations: say the adapter callable, and its line is not found; read
-/// no declaration, and the decoder is not named.
+/// Perturbation: say STE100 callable, and its line is not found.
 #[tokio::test]
 async fn the_note_says_what_a_step_can_call() {
     let Some(o) = operated(&["show"]).await else {
@@ -354,45 +302,20 @@ async fn the_note_says_what_a_step_can_call() {
     };
     let s = o.rig.store().clone();
     let karl: AgentId = o.karl.parse().unwrap();
-    let residency = format!(
-        "- residency, no ask reaches it: {}.",
-        crate::surfaces::loop_parts::RESIDENCY_AT_LOAD
-    );
-    let ste100 = format!("- STE100, not callable yet: {STE100_NOT_YET}.");
     let said = whole(&s, &karl).await;
     assert_eq!(
         calls_of(&said),
         [
-            "- the decoder: the decode ask calls it. No declaration is read under the agent's name, so it is the decoder the record names.",
-            ste100.as_str(),
-            residency.as_str(),
-        ],
-        "{said}"
-    );
-
-    declared(&s).await;
-    let said = whole(&s, &karl).await;
-    assert_eq!(
-        calls_of(&said),
-        [
-            "- the decoder dec.gguf: the decode ask calls it, under its adapter style.gguf.",
-            format!("- the adapter style.gguf, not callable yet: {ADAPTER_NOT_YET}.").as_str(),
-            ste100.as_str(),
+            "- the decoder: the decode ask calls it.",
+            format!("- STE100, not callable yet: {STE100_NOT_YET}.").as_str(),
             format!(
-                "- the classifier cls.gguf, no ask reaches it: {}.",
-                crate::surfaces::loop_parts::CLASSIFIER_SCORING
+                "- residency, no ask reaches it: {}.",
+                crate::surfaces::loop_parts::RESIDENCY_AT_LOAD
             )
             .as_str(),
-            residency.as_str(),
         ],
         "{said}"
     );
-    for gone in ["solid", "dashed", "board", "port"] {
-        assert!(
-            !calls_of(&said).iter().any(|l| l.contains(gone)),
-            "{gone}: {said}"
-        );
-    }
 }
 
 /// **The note says where the agent has run** (Spec 2.16; the Planner's

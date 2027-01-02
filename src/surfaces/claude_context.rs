@@ -9,7 +9,7 @@
 //! line) says what never changes; this note says what this agent is today, from
 //! the store alone: its name, its confirmed deployment record (decoder,
 //! adapter, context length), what it last reported loaded and its load
-//! state, its state declaration, its saved loop and what it was assembled
+//! state, its saved loop and what it was assembled
 //! from, its system prompt saved in Weaver Web by version and digest (the
 //! operator's word of 2026-12-08), what a step can call of the SPU, whether
 //! the agent has run and, where it has, the order to name what a change
@@ -30,7 +30,7 @@
 //! the selection's line goes first, then the steps with no code from the last
 //! by name, then the objects from the last by name, then whether the agent
 //! has run and what a step can call, then the system prompt's line and the
-//! loop, the prepared state, the state declaration, the record and the
+//! loop, the prepared state, the record and the
 //! agent's name last of all. The prepared state is written whole, at most 32
 //! entries of one line each, their held changes and one sentence of at most
 //! 4,096 bytes, so a cut that reaches it has already taken everything after
@@ -46,6 +46,7 @@ use crate::store::Store;
 use crate::store::claude_conversation::TurnPage;
 use crate::store::loop_diagram::{Wire, WireKind, kind_of};
 use crate::store::loop_object::{Card, check_step_name};
+use crate::surfaces::loop_parts::RESIDENCY_AT_LOAD;
 use crate::surfaces::reading::when;
 
 /// **A step's ends in words**: "from to to" where it writes both,
@@ -112,10 +113,6 @@ pub const NO_STEPS: &str = "It has no step without code.";
 /// **What heads what a step can call of the SPU** (Spec 6.3's table).
 pub const CALLS_SAID: &str =
     "What a step can call of the SPU, as WeaverAgent's contracts allow it:";
-
-/// **Why an adapter is not callable yet** (the loop contract's "A
-/// step's adapter").
-pub const ADAPTER_NOT_YET: &str = "a decode naming an adapter is refused until WeaverAgent lands per-decode adapter selection, so a decode runs under the load's adapter, or the base where none is declared (weaver-harness-loop-contract section 2.2)";
 
 /// **Why STE100 is not callable yet**.
 pub const STE100_NOT_YET: &str = "its caller is the compiled loop WeaverAgent has retired, and no ask of the loop contract reaches it (weaver-harness-spu-ste100-contract section 0)";
@@ -229,21 +226,6 @@ pub async fn agent_context(
         None => text.push_str("What it last reported loaded: nothing reported yet.\n"),
     }
     text.push('\n');
-    let named = store.declaration_named(&row.name).await?;
-    match &named {
-        Some(saved) => {
-            let _ = writeln!(
-                text,
-                "State: a state declaration is saved under the agent's name ({}).",
-                saved.de
-            );
-        }
-        None => text.push_str("State: no state declaration is saved under the agent's name.\n"),
-    }
-    let declared = named
-        .as_ref()
-        .and_then(|saved| crate::declaration::Document::read_saved(&saved.body).ok());
-    text.push('\n');
     // **The prepared state** (Spec 6.4), whole and early, so the tail's
     // cut takes it only after everything below.
     text.push_str(&prepared_said(store, id).await?);
@@ -287,9 +269,8 @@ pub async fn agent_context(
     ));
     text.push('\n');
     text.push('\n');
-    // **What a step can call of the SPU** (Spec 6.3's table), from the
-    // declaration saved under the agent's name.
-    text.push_str(&calls_said(declared.as_ref()));
+    // **What a step can call of the SPU** (Spec 6.3's table).
+    text.push_str(&calls_said());
     text.push('\n');
     // **Where the agent has run**: the register's row has seen it loaded,
     // a load's loop or a tuple written by a load.
@@ -488,55 +469,16 @@ pub fn has_run(load_landed: bool, tuple_reported: bool) -> bool {
     load_landed || tuple_reported
 }
 
-/// **What a step can call of the SPU, in words** (Spec 6.3's table): each
-/// declared decoder, which the decode ask calls, its adapter named; each
-/// declared adapter and STE100, not callable yet, each with why; a declared
-/// classifier and residency, which no ask names. With no declaration read,
-/// the decoder and STE100.
-pub fn calls_said(declared: Option<&crate::declaration::Document>) -> String {
-    use crate::declaration::Function;
-    use crate::surfaces::loop_parts::{CLASSIFIER_SCORING, RESIDENCY_AT_LOAD};
-    let mut text = format!("{CALLS_SAID}\n");
-    let models: Vec<&crate::declaration::Model> = declared
-        .map(|d| d.boxes.iter().flat_map(|b| b.models.iter()).collect())
-        .unwrap_or_default();
-    let decoders: Vec<_> = models
-        .iter()
-        .filter(|m| m.function == Function::Decoder)
-        .collect();
-    if declared.is_none() {
-        text.push_str("- the decoder: the decode ask calls it. No declaration is read under the agent's name, so it is the decoder the record names.\n");
-    }
-    for m in &decoders {
-        let _ = writeln!(
-            text,
-            "- the decoder {}: the decode ask calls it{}.",
-            m.artifact,
-            match &m.adapter {
-                Some(a) => format!(", under its adapter {}", a.artifact),
-                None => String::new(),
-            }
-        );
-    }
-    for m in &models {
-        if let Some(a) = &m.adapter {
-            let _ = writeln!(
-                text,
-                "- the adapter {}, not callable yet: {ADAPTER_NOT_YET}.",
-                a.artifact
-            );
-        }
-    }
-    let _ = writeln!(text, "- STE100, not callable yet: {STE100_NOT_YET}.");
-    for m in models.iter().filter(|m| m.function == Function::Classifier) {
-        let _ = writeln!(
-            text,
-            "- the classifier {}, no ask reaches it: {CLASSIFIER_SCORING}.",
-            m.artifact
-        );
-    }
-    let _ = writeln!(text, "- residency, no ask reaches it: {RESIDENCY_AT_LOAD}.");
-    text
+/// **What a step can call of the SPU, in words** (Spec 6.3's table): the
+/// decoder, which the decode ask calls; STE100, not callable yet, with why;
+/// and residency, which no ask names.
+pub fn calls_said() -> String {
+    format!(
+        "{CALLS_SAID}\n\
+         - the decoder: the decode ask calls it.\n\
+         - STE100, not callable yet: {STE100_NOT_YET}.\n\
+         - residency, no ask reaches it: {RESIDENCY_AT_LOAD}.\n"
+    )
 }
 
 /// **The asks a card names, each once in leg order, with where each

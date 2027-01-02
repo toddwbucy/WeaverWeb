@@ -82,8 +82,7 @@ pub const DRAFT_REFUSED_ACTION: &str = "loop save from a draft";
 /// **Which loop a `composer` names, by allow-list** (Spec 2.12): the
 /// member the register row keeps as `loop_ran`. One reading for both the
 /// live load event's `composer` and a `show` answer's `load.composer`, which
-/// carry the same three members (`binary`, `file`, `sha256`; the dated copy
-/// `src/declaration/reported-5ec7ecf8.md`). A `composer` holding `file`
+/// carry the same three members (`binary`, `file`, `sha256`). A `composer` holding `file`
 /// names the wires by `sha256`, 64 lowercase hex, and only then; one holding
 /// no `file` is the compiled loop. Anything else, an absent `composer`, one
 /// not an object, a `binary` not a string, or a `file` with no digest of

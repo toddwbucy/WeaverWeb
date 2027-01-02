@@ -5,7 +5,7 @@
 //! conforms: web-the-agent-page-leads-on-to-record-and-links-no-retired-screen
 //! conforms: web-the-agents-list-is-the-agents-tabs-one-page
 //!
-//! The bar and the path (Spec 2.8, 2.13 and 6.1; the operator's words of
+//! The bar and the path (Spec 2.8 and 2.13; the operator's words of
 //! 2026-11-13): the bar stands in two rows, four tabs on top (Agents,
 //! Analysis, Operations, IAM) with the status at the right and the page's tab's
 //! sub-tabs beneath, the Agents tab's two, an admin's sub-tabs absent for
@@ -17,7 +17,6 @@ use axum::http::StatusCode;
 
 use crate::admin_tests::{admin, form, send_as, signed_in};
 use crate::agents_tests::rig;
-use crate::declarations_tests::{posted, save};
 use crate::host;
 use crate::passkeys_tests::authenticator;
 use crate::reading_tests::rail;
@@ -798,33 +797,6 @@ async fn every_page_declares_its_tab_and_sub_tab() {
     assert!(seen >= 16, "the scan read the surfaces' pages ({seen})");
 }
 
-/// **The register's form fills a name of the register's grammar alone**,
-/// from its `name` query, and leaves the field empty otherwise.
-#[tokio::test]
-async fn the_registers_form_fills_a_name_of_its_grammar_alone() {
-    let Some(rig) = rig().await else {
-        return;
-    };
-    let s = rig.store();
-    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-
-    for (uri, filled) in [
-        ("/admin/agents?name=karl", "karl"),
-        ("/admin/agents?name=box-a%2Fkarl", ""),
-        ("/admin/agents?name=", ""),
-        ("/admin/agents", ""),
-    ] {
-        let (status, _, page) = send_as(&rig.app, "GET", uri, None, &ada).await;
-        assert_eq!(status, StatusCode::OK, "{uri}: {page}");
-        assert!(
-            page.contains(&format!(
-                r#"<input id="name" type="text" name="name" value="{filled}""#
-            )),
-            "{uri}: the name field holds {filled:?}: {page}"
-        );
-    }
-}
-
 /// The hand-over page's way forward, its text.
 fn way_forward(page: &str) -> String {
     let next = &page[page.find(r#"<p class="next">"#).expect("a way forward")..];
@@ -910,9 +882,7 @@ fn paragraph(page: &str, class: &str) -> Option<String> {
 
 /// **The agent page leads on to The Record, and links no retired screen**:
 /// The Record for every reader, saying it is the whole record and not this
-/// agent's. No screen writes a declaration now (the Planner's brief of
-/// 2026-11-28, part 5), so no way back to one stands, whether a declaration
-/// is saved under the name or not. No mark of the rail is a link, an
+/// agent's. No mark of the rail is a link, an
 /// admin's page no other: the register is named Register and nothing else
 /// (the operator's word of 2026-12-31).
 #[tokio::test]
@@ -949,33 +919,11 @@ async fn the_agent_page_leads_on_to_record_and_links_no_retired_screen() {
     assert!(rail_links(&page).is_empty(), "{page}");
     assert_eq!(rail(&page).len(), 8, "{page}");
 
-    let admins = async || {
-        let page = page_of(&ada).await;
-        assert!(paragraph(&page, "next").is_some(), "{page}");
-        assert!(paragraph(&page, "back").is_none(), "{page}");
-        assert!(rail_links(&page).is_empty(), "no stage is a screen: {page}");
-        assert_eq!(rail(&page).len(), 8, "{page}");
-        assert!(!page.contains("/declarations"), "{page}");
-        page
-    };
-    admins().await;
-
-    // Two versions of karl's lineage and another lineage: the pane names
-    // the head, and still nothing links a retired screen.
-    let first = save(rig.store(), &ada, None, posted(&[], &[])).await;
-    save(
-        rig.store(),
-        &ada,
-        Some(&first),
-        posted(&[("sampler.seed", "7")], &[]),
-    )
-    .await;
-    save(rig.store(), &ada, None, posted(&[("name", "jane")], &[])).await;
-    let page = admins().await;
-    assert!(
-        page.contains("The declaration saved under the name karl: version 2"),
-        "{page}"
-    );
+    let page = page_of(&ada).await;
+    assert!(paragraph(&page, "next").is_some(), "{page}");
+    assert!(paragraph(&page, "back").is_none(), "{page}");
+    assert!(rail_links(&page).is_empty(), "no stage is a screen: {page}");
+    assert_eq!(rail(&page).len(), 8, "{page}");
 }
 
 /// A theme post with the headers htmx sends, or without them.

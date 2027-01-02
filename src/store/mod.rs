@@ -20,7 +20,6 @@ pub mod claude_conversation;
 pub mod claude_mode;
 pub(crate) mod commit;
 pub mod cycle;
-pub mod declarations;
 pub mod draft_write;
 pub mod experiment;
 pub mod faces;
@@ -32,6 +31,8 @@ pub mod identity;
 #[cfg(test)]
 mod identity_tests;
 pub mod keeping;
+#[cfg(test)]
+mod kept_tables_tests;
 pub mod key;
 pub mod loop_assembly;
 #[cfg(all(test, feature = "passkeys"))]

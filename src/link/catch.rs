@@ -1096,7 +1096,7 @@ impl Catch {
             }
             let feed = state.feed.as_ref()?;
             let run = feed.run.as_ref()?;
-            run_file(&self.inner.dir, id.as_str(), &feed.feed_id, run.run_n)
+            run_file(&self.inner.cfg.dir, id.as_str(), &feed.feed_id, run.run_n)
         };
         let read = tokio::task::spawn_blocking(move || last_path(&path)).await;
         match read.map_err(std::io::Error::other).and_then(|read| read) {

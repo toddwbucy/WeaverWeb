@@ -23,10 +23,8 @@ use chrono::{DateTime, Utc};
 
 use crate::link::register::Agent;
 
-/// **The WeaverAgent commit the contract's state table was read at**. A
-/// test holds it to the build's pin,
-/// [`crate::declaration::render::CORPUS_COMMIT`], so the pin does not move
-/// until the table is reread at the new commit and this module with it.
+/// **The WeaverAgent commit the contract's state table was read at**, which
+/// the page names.
 pub const STATE_TABLE_READ_AT: &str = "5ec7ecf8fe9cb37a45e2d65298a02fc395aa4291";
 
 /// What the agent row last read of the agent's state.
@@ -193,11 +191,11 @@ pub fn who_reads(read: CloseRead, it: &str) -> String {
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{Reading, STATE_TABLE_READ_AT, refused};
+    use super::{Reading, refused};
 
     /// The contract's section 4.1 table and the two paragraphs beneath it,
     /// lines 282 to 327 of `weaver-admin-operator-contract.md` at
-    /// [`STATE_TABLE_READ_AT`], byte for byte.
+    /// `STATE_TABLE_READ_AT`, byte for byte.
     const READ: &str = include_str!("admin-table-5ec7ecf8.md");
 
     /// The verbs the table gives a column, in the header's order after
@@ -606,18 +604,6 @@ mod tests {
                 assert_eq!(refused(verb, reading), None, "{verb} read {reading:?}");
             }
         }
-    }
-
-    /// **The pin moves only with a reread**: the table was read at the
-    /// commit the build pins.
-    #[test]
-    fn the_state_table_was_read_at_the_builds_pin() {
-        assert_eq!(
-            STATE_TABLE_READ_AT,
-            crate::declaration::render::CORPUS_COMMIT,
-            "the build's pin moved: reread the contract's section 4.1 at the new commit, \
-             refresh admin-table-<commit>.md and this module, then move STATE_TABLE_READ_AT"
-        );
     }
 
     /// **A state by event stands under a closed door where the door closed

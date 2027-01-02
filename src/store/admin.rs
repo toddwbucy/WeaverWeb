@@ -81,14 +81,6 @@ pub enum Refusal {
     NotEnrolled,
     /// A paired agent takes no rotation (`link::register::Paired`).
     Paired,
-    /// No such declaration row.
-    NoSuchDeclaration,
-    /// The row saved from is not its lineage's head (Spec 2.4).
-    NotHead,
-    /// Another lineage holds the name (Spec 2.4).
-    NameHeld(String),
-    /// A save would change its lineage's name (Spec 2.4).
-    NameChanged(String),
     /// No Hugging Face account is connected (Spec 2.15).
     NotConnected,
     /// Hugging Face refused the token (Spec 2.15).
@@ -105,8 +97,8 @@ pub enum Refusal {
     /// An open setup holds the name, and one holds a name at a time (Spec
     /// 6.2).
     SetupNameHeld(String),
-    /// An open setup whose box is not paired holds the name: the Pair step
-    /// lists it with a link to its own Pair page.
+    /// An open setup whose box was never paired holds the name; no page
+    /// pairs it.
     SetupNameHeldUnpaired(String),
     /// No such setup (Spec 6.2).
     NoSuchSetup,
@@ -225,19 +217,6 @@ impl std::fmt::Display for Refusal {
                 f,
                 "not_enrolled: the gate plane is not enrolled; gate-con is created at the loop's install"
             ),
-            Refusal::NoSuchDeclaration => write!(f, "no such declaration"),
-            Refusal::NotHead => write!(
-                f,
-                "that version is not its lineage's latest; open the latest and save from it"
-            ),
-            Refusal::NameHeld(name) => write!(
-                f,
-                "another declaration is named {name}; no two lineages share a name"
-            ),
-            Refusal::NameChanged(name) => write!(
-                f,
-                "this lineage is named {name}, and a lineage keeps its name; a new name is a new declaration"
-            ),
             Refusal::Retired => write!(
                 f,
                 "that agent's row holds no live credential; register the agent again rather than rotating it"
@@ -278,7 +257,7 @@ impl std::fmt::Display for Refusal {
             ),
             Refusal::SetupNameHeldUnpaired(name) => write!(
                 f,
-                "an open setup holds the name {name}, and one setup holds a name at a time; its appliance is not paired, so choose another name, or pair it on its own Pair page, listed under Begun before and not paired"
+                "an open setup holds the name {name}, and one setup holds a name at a time; it was never paired, so choose another name"
             ),
             Refusal::NoSuchSetup => write!(f, "no such setup"),
             Refusal::NoSuchModel => write!(
@@ -308,7 +287,7 @@ impl std::fmt::Display for Refusal {
             }
             Refusal::SetupUnpaired => write!(
                 f,
-                "the setup's box is not paired, and its declaration opens once it is: pair it on its own Pair page, which the Workbench's Pair step lists"
+                "no appliance was ever paired with this setup, so its model, its placement and its build stay closed: pair one on the Workbench's Pair step, which makes a new agent"
             ),
             Refusal::NoAdapterPicked => write!(
                 f,

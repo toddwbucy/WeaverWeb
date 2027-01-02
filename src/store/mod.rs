@@ -1,10 +1,8 @@
 //! The store: the Postgres pool, the migrations, and the reads of
 //! `weaver-web-Spec` section 4 over the tables of its section 2.
 //!
-//! **All six of that section's reads are served here** as of 2026-09-11.
-//! The fifth landed with The Record and the sixth with the plan's schema, which
-//! is where section 4 said that one was owed. The Experiments list's read
-//! is the one still owed, at the act that builds it.
+//! **Each read of that section is served here**, in `read`. The reads of plans
+//! and of staged experiments left on 2027-01-02, no page having called them.
 
 pub mod access;
 pub mod admin;
@@ -20,9 +18,7 @@ pub mod claude_conversation;
 pub mod claude_mode;
 pub(crate) mod commit;
 pub mod cycle;
-pub mod declarations;
 pub mod draft_write;
-pub mod experiment;
 pub mod faces;
 pub mod grants;
 pub mod held_answer;
@@ -32,24 +28,12 @@ pub mod identity;
 #[cfg(test)]
 mod identity_tests;
 pub mod keeping;
+#[cfg(test)]
+mod kept_tables_tests;
 pub mod key;
-pub mod loop_assembly;
-#[cfg(all(test, feature = "passkeys"))]
-pub(crate) mod loop_assembly_tests;
-pub mod loop_diagram;
-#[cfg(all(test, feature = "passkeys"))]
-pub(crate) mod loop_diagram_tests;
 pub mod loop_install;
-pub mod loop_object;
-#[cfg(all(test, feature = "passkeys"))]
-pub(crate) mod loop_object_tests;
-#[cfg(all(test, feature = "passkeys"))]
-pub(crate) mod loop_place_tests;
 pub mod loop_proposal;
 pub mod loop_request;
-pub mod loop_sketch;
-#[cfg(all(test, feature = "passkeys"))]
-pub(crate) mod loop_sketch_tests;
 pub mod loop_text;
 #[cfg(all(test, feature = "passkeys"))]
 mod loop_text_tests;
@@ -57,7 +41,6 @@ pub mod mark_ahead;
 pub mod model_check;
 pub mod model_pull;
 pub mod pack;
-pub mod plan;
 pub mod program_messages;
 pub mod programs;
 pub mod prompt_record;
@@ -86,17 +69,8 @@ pub mod trace_setting;
 pub mod transfer;
 pub mod tuple;
 
-pub use experiment::{Arm, Experiment, ExperimentState, Registered, StagedExperiment, Sweep};
-pub use key::{AgentId, ArmId, PlanId, PositionKey, RunId, TurnId};
-// **`plan::Arm` is not re-exported and `experiment::Arm` is**, and the path
-// is the point rather than a collision worked around. They are one thing at
-// two resolutions: the arm as the plan composes it, and the arm as the
-// frozen sweep fans it, one row per value with the run it produced. A front
-// door that exported both bare would flatten the resolution out of the
-// name, so the plan's stays qualified and reads `plan::Arm` where it is
-// used.
-pub use plan::{Disposition, Entry, Plan, Registration};
-pub use read::{Alternatives, Chip, Cursor, PositionPoint, RunPage, RunTuple};
+pub use key::{AgentId, RunId};
+pub use read::{Chip, Cursor, RunPage, RunTuple};
 
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;

@@ -157,24 +157,15 @@ pub struct Setup {
     pub devices: Option<Vec<i32>>,
     pub version: i64,
     /// **The pairing's link** (Spec 6.2, 8.2): the register row the
-    /// exchange wrote or whose box it set, and which write it was, `pair`
-    /// or `replace box`. None while the setup is in its pairing step.
+    /// exchange wrote, and the word it was kept under, `pair`, or on an
+    /// older setup `replace box`. None on a setup that was never paired.
     pub paired: Option<(String, String)>,
-    /// The code field's misses since it last opened, under five.
-    pub code_misses: i16,
-    /// Until when the code field is closed, five misses having closed it.
-    pub code_closed_until: Option<DateTime<Utc>>,
 }
 
 impl Setup {
     /// **In its pairing step** (Spec 8.2): open, and no pairing linked.
     pub fn in_pairing_step(&self) -> bool {
         self.state == "open" && self.paired.is_none()
-    }
-
-    /// The code field is closed at `now`, five misses having closed it.
-    pub fn code_closed(&self, now: DateTime<Utc>) -> bool {
-        self.code_closed_until.is_some_and(|until| until > now)
     }
 }
 
@@ -193,28 +184,15 @@ fn setup_of(r: &sqlx::postgres::PgRow) -> Setup {
         paired: r
             .get::<Option<String>, _>("agent_id")
             .zip(r.get::<Option<String>, _>("paired_as")),
-        code_misses: r.get("code_misses"),
-        code_closed_until: r.get("code_closed_until"),
     }
 }
 
 const SELECT: &str = "SELECT s.setup_id, s.name, s.virtual_machine, p.name AS begun_by, \
      s.begun_at, s.state, s.context_length, s.turn_context, s.devices, s.version, \
-     s.agent_id, s.paired_as, s.code_misses, s.code_closed_until \
+     s.agent_id, s.paired_as \
      FROM agent_setup s JOIN person p ON p.person_id = s.begun_by";
 
 impl Store {
-    /// **The setups left open**, the oldest first, for the start page and
-    /// The Pair step.
-    pub async fn open_setups(&self) -> anyhow::Result<Vec<Setup>> {
-        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "{SELECT} WHERE s.state = 'open' ORDER BY s.begun_at, s.setup_id"
-        )))
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows.iter().map(setup_of).collect())
-    }
-
     /// **The setups paired and not yet built** (Spec 6.6), the oldest first:
     /// an open one, or a confirmed one whose tuple's latest check did not
     /// pass, or none was made, with no schema laid. An agent set up before
@@ -265,7 +243,7 @@ impl Store {
     /// paired**, for the Pair step's entry (Spec 8.2): one setup holds a name at
     /// a time, and the exchange's insert decides a race past this read.
     /// `None` where no open setup holds it, else `Some(paired)`, a setup
-    /// begun the old way and never paired answering `Some(false)`.
+    /// never paired answering `Some(false)`.
     pub async fn open_setup_named(&self, name: &str) -> anyhow::Result<Option<bool>> {
         Ok(sqlx::query_scalar(
             "SELECT agent_id IS NOT NULL AND paired_as IS NOT NULL \
@@ -276,8 +254,8 @@ impl Store {
         .await?)
     }
 
-    /// **The setup paired to `agent`**, the latest begun, or `None`: the
-    /// Loop page's rail, which shows the setup as it stands now (Spec 6.3).
+    /// **The setup paired to `agent`**, the latest begun, or `None`:
+    /// the setup as it stands now.
     pub async fn setup_of_agent(&self, agent: &str) -> anyhow::Result<Option<Setup>> {
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "{SELECT} WHERE s.agent_id = $1 ORDER BY s.begun_at DESC, s.setup_id DESC LIMIT 1"
@@ -289,7 +267,7 @@ impl Store {
     }
 
     /// **The confirmed setup paired to `agent`**, the latest begun, or
-    /// `None`: the Loop page's deployment record (Spec 6.3). A `replace
+    /// `None`: the agent's deployment record (Spec 6.2). A `replace
     /// box` pairs an open setup to an agent whose confirmed one still
     /// stands, so the record is read from the confirmed one, never from
     /// whichever setup was begun last.
@@ -313,42 +291,6 @@ impl Store {
         .fetch_optional(&self.pool)
         .await?;
         Ok(row.as_ref().map(setup_of))
-    }
-
-    /// **An admin's new setup of `name`**, already held to the start page's
-    /// rule. Refused where an open setup holds the name, the one-open index
-    /// deciding under concurrency.
-    pub async fn begin_setup(
-        &self,
-        admin: &str,
-        session_id: i64,
-        first: &str,
-        setup_id: &str,
-        name: &str,
-    ) -> anyhow::Result<Result<(), Refusal>> {
-        let mut tx = self.identity_transaction().await?;
-        if let Err(refusal) = authorized(&mut tx, session_id, admin).await? {
-            return Ok(Err(refusal));
-        }
-        // **The Pair page's checkbox starts checked** (the operator's
-        // ruling of 2026-11-24): a new setup names the box a virtual
-        // machine. The column's default, a merged migration's, is not
-        // edited, and a setup saved unchecked keeps its value.
-        let written = sqlx::query(
-            "INSERT INTO agent_setup (setup_id, name, begun_by, virtual_machine) \
-             VALUES ($1, $2, $3, TRUE) \
-             ON CONFLICT (name) WHERE state = 'open' DO NOTHING",
-        )
-        .bind(setup_id)
-        .bind(name)
-        .bind(admin)
-        .execute(&mut *tx)
-        .await?;
-        if written.rows_affected() != 1 {
-            return Ok(Err(Refusal::SetupNameHeld(name.to_owned())));
-        }
-        commit_with_outcome(tx, "setup begin", self, first).await?;
-        Ok(Ok(()))
     }
 
     /// **The Pair page's checkbox**, over the open setup read at
@@ -718,110 +660,6 @@ impl Store {
         }
         commit_with_outcome(tx, "setup drop", self, first).await?;
         Ok(Ok(()))
-    }
-}
-
-/// **Misses that close the code field** (Spec 8.2): five on one setup.
-pub const CODE_MISSES: i16 = 5;
-
-/// **How long five misses close the field** (Spec 8.2): ten minutes from
-/// the fifth, the life of a waiting connection.
-pub const CODE_CLOSED_SECS: i64 = 600;
-
-/// **The code field as an entry finds it under the setup row's lock**
-/// (Spec 8.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Field {
-    /// The setup has left its pairing step: confirmed, or its pairing
-    /// linked.
-    NotInStep,
-    /// Five misses closed the field, and its ten minutes have not passed.
-    Closed,
-    Open,
-}
-
-/// **The code field's exclusion** (Spec 8.2): the setup row held `FOR
-/// UPDATE` in a transaction of its own from the field's check through the
-/// comparison to the miss's count, so entries for one setup are compared
-/// one at a time, each against the field as the last left it, and none
-/// compares once five misses have closed it. A row lock rather than a
-/// lock in memory, so two console processes on one store hold it alike.
-/// The comparison between the check and the count reads no store: a
-/// waiting connection writes nothing before its code matches.
-pub struct FieldLock {
-    tx: sqlx::Transaction<'static, sqlx::Postgres>,
-    setup_id: String,
-}
-
-impl Store {
-    /// **The setup's code field, locked** (Spec 8.2): the row taken `FOR
-    /// UPDATE`, then its field read under the lock against the store's clock
-    /// at that read. **A read in the locking statement would be taken before
-    /// its wait**, since the store computes a locking select's columns before
-    /// it waits for the row, and `now()` is the transaction's start, so a
-    /// closure that ended while the entry waited would read as standing. An
-    /// unknown setup reads as out of its pairing step.
-    pub async fn code_field(&self, setup_id: &str) -> anyhow::Result<(FieldLock, Field)> {
-        let mut tx = self.begin().await?;
-        sqlx::query("SELECT 1 FROM agent_setup WHERE setup_id = $1 FOR UPDATE")
-            .bind(setup_id)
-            .execute(&mut *tx)
-            .await?;
-        let row = sqlx::query(
-            "SELECT state = 'open' AND agent_id IS NULL AS in_step, \
-             COALESCE(code_closed_until > clock_timestamp(), false) AS closed \
-             FROM agent_setup WHERE setup_id = $1",
-        )
-        .bind(setup_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let field = match row {
-            Some(row) if !row.get::<bool, _>("in_step") => Field::NotInStep,
-            None => Field::NotInStep,
-            Some(row) if row.get::<bool, _>("closed") => Field::Closed,
-            Some(_) => Field::Open,
-        };
-        Ok((
-            FieldLock {
-                tx,
-                setup_id: setup_id.to_owned(),
-            },
-            field,
-        ))
-    }
-}
-
-impl FieldLock {
-    /// **One miss of the code field** (Spec 8.2), counted under the lock and
-    /// committed, kept on the setup row so a restart does not reset it: the
-    /// fifth closes the field for ten minutes from the store's clock at the
-    /// miss, never from the transaction's start, which is before the lock's
-    /// wait and the comparison, and starts the count again.
-    /// Answers whether this miss closed it. Not the operator's content, so
-    /// the setup's version stands.
-    pub async fn missed(mut self) -> anyhow::Result<bool> {
-        let closed: Option<bool> = sqlx::query_scalar(
-            "UPDATE agent_setup SET \
-               code_misses = CASE WHEN code_misses + 1 >= $2 THEN 0 ELSE code_misses + 1 END, \
-               code_closed_until = CASE WHEN code_misses + 1 >= $2 \
-                 THEN clock_timestamp() + make_interval(secs => $3) ELSE code_closed_until END \
-             WHERE setup_id = $1 AND state = 'open' \
-             RETURNING code_misses = 0",
-        )
-        .bind(&self.setup_id)
-        .bind(CODE_MISSES)
-        .bind(CODE_CLOSED_SECS as f64)
-        .fetch_optional(&mut *self.tx)
-        .await?;
-        self.tx.commit().await?;
-        Ok(closed.unwrap_or(false))
-    }
-
-    /// The lock given back with nothing written: a match, or a field not
-    /// open.
-    pub async fn release(self) -> anyhow::Result<()> {
-        self.tx.rollback().await?;
-        Ok(())
     }
 }
 

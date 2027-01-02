@@ -61,9 +61,8 @@ async fn wire(
 /// one keeping 2, the second agent's 1 and 2; `loop_wire` holds the same
 /// rows; a call, the tee's wire and a read are then admitted by the
 /// widened checks, and a dashed port's end, a call's port as a from-end
-/// and turn in as a to-end refused. The checks hold the ends' shapes; the
-/// pairs a kind admits, and `spu` and `harness`, which fit a name's shape,
-/// are `store::loop_diagram`'s to refuse.
+/// and turn in as a to-end refused. The checks hold the ends' shapes
+/// alone.
 ///
 /// Perturbations: number by the wire's identity rather than `seq`, and the
 /// first agent's numbers do not follow the order laid; leave out removed

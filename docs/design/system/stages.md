@@ -13,9 +13,7 @@ Declare is the Workbench's steps from Pair to Build, with the Adapter page and a
 beside them, on the operator's rulings of 2026-11-16 (setup pages) and their addendum, of 2026-11-23
 and of 2026-12-31, when the older way to build an agent left the site (Spec 6.2 and 6.6). Each part
 is live or held. The agent is named where its box is paired, on the Pair step, the first of this
-stage. The declaration starts at the model, and runs Model, Adapter, Place and Build. The
-declaration screen of the rulings of 2026-11-11, in the second table, retired on 2026-11-28; the
-rows it saved stay.
+stage. The declaration starts at the model, and runs Model, Adapter, Place and Build.
 
 | pane | shows | source | backing |
 | --- | --- | --- | --- |
@@ -43,20 +41,6 @@ pages stand below.
 | Pair step | the steps at the appliance with this server's management address and port and a warning where no appliance can reach it; the appliances waiting, each by the name typed in its setup script; the fingerprint and its tick; the agent's name, its rule in one line, the one place an agent is named; the code. A miss makes no setup. Setups not yet built or not paired are listed beside it | this server's config, the waiting connections and the form | built |
 | Pair page | once paired, the box's survey report at the pairing stage, read only, or the cause it was refused, the directories as mounted with their judgments, and the way on to the Workbench; for a setup begun by a name alone before 2026-11-25 and not yet paired, its pairing as built | the register and the box over its enrollment connection | built |
 
-The declaration screen of the rulings of 2026-11-11, as built:
-
-| pane | shows | source | backing |
-| --- | --- | --- | --- |
-| Agent | the name, which names the lineage and never changes within it | the saved declaration | built |
-| SPU box | one per box: its models, each with its function from the roster the framework charters (decoder, exactly one; classifier, optional), artifact, format (GGUF offered, the rest named as later) and a decoder's adapter; the box's GPU requirement, a card, a class (a family or a list of models) or a pair, which start satisfies or refuses, never substituting | the saved declaration; the compute-capability table for the warning | built |
-| Sampler | the eight tunable values a serving load requires, each required: the six sampler defaults every generation carries and the session's two parameters; what else is fixed at load read-only once an agent reports it, and until then what that waits on | the saved declaration | partly: nothing else fixed at load is shown, since no agent reports it yet |
-| Store and gate | the store (`none` or `sqlite`) and the gate's tool election | the saved declaration | built |
-| Prompt | the system prompt, its own field, written into declared state by the declaration act | the saved declaration | built |
-| agent.toml | the file the declaration becomes, derived at the pinned corpus commit and never edited; what the screen does not declare as comments naming what fills it, what the grammar has no place for as a trailing block | derived from the saved declaration | built |
-| Version | the row's version, last save and author, and whether it is its lineage's head | the store (Spec 2.4) | built |
-| Refusals and warning | what the form refuses on its own (a missing required field, a requirement that names nothing, a field out of its shape), each naming the field; the warning where a class spans more than one compute capability; per field, what it waits on | the form | built |
-| Declaration, on the agent page, only where one is saved under its name | the declaration saved under the agent's name, the head of that lineage: its version, last save and author; its parts, each the agent reports set beside the agent's report (equal, differs, or not in this report) and each it never reports marked so; the prompt by its length, its digest to an admin alone; the other live register rows of the name | the saved declaration; the register row's tuple and its source | partly: which saved version the agent's file was derived from is not known until Provision writes the file and records its digest |
-
 ## 2 Provision, partly
 
 Provision holds registration and the steps on the box. The pairing, where the agent is named, is the
@@ -68,7 +52,7 @@ Workbench's Pair step, the first of stage 1 (section 1).
 | Kernel account | the agent's user and the connectors' service users; creating them is the operator's work on the box, and the pane shows what is done and what remains | nothing yet | unbuilt |
 | Register | box and name, the row minted with two credentials | `POST /admin/agents/register` | built |
 | Handover | the two client configs, offered once, five minutes, this session only | `agents::Handover` | built |
-| Declaration | the operator installs the file derived from the declaration Declare saved, since no console verb installs one yet; validate reads the installed declaration, never a draft (Spec 7.2, WeaverAgent #59) | nothing yet | unbuilt |
+| Declaration | the operator installs the agent's declaration file, since no console verb installs one yet; validate reads the installed declaration, never a draft (Spec 7.2, WeaverAgent #59) | nothing yet | unbuilt |
 | Validate | closes Provision and gates Run: asks admin whether every element the installed declaration names that admin holds custody of is on the box; a refusal names the field; a clean answer is acceptance for filing: nothing admin holds custody of stands in the way of a load, and what only the organ can judge is answered at admission; it is not a promise the load succeeds | admin through admin-con | unbuilt as a step; the verb itself is built on the agent page |
 
 ## 3 Run, built

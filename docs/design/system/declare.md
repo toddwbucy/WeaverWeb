@@ -4,8 +4,7 @@ Declare is the Workbench's steps from Pair to Build, with the Adapter page and a
 beside them. They stand on the operator's rulings of 2026-11-16 (setup pages) and their addendum, of
 2026-11-23 to 2026-11-25, and of 2026-12-31, when the older way to build an agent left the site and
 its addresses began to lead to the Workbench. Spec sections 6.2 and 6.6 carry the rules in full, and
-`stages.md` lists the parts with their backing. The declaration screen of the rulings of 2026-11-11
-retired on 2026-11-28; the rows it saved stay.
+`stages.md` lists the parts with their backing.
 
 ## The steps
 

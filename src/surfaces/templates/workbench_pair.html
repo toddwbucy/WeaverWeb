@@ -24,14 +24,6 @@
       {%- endfor %}
     </ul>
     {%- endif %}
-    {%- if !first.unpaired.is_empty() %}
-    <h3>Begun before and not paired</h3>
-    <ul>
-      {%- for u in first.unpaired %}
-      <li><a href="{{ u.href }}">{{ u.name }}</a></li>
-      {%- endfor %}
-    </ul>
-    {%- endif %}
   </div>
   <form id="bench-form" class="bench-box" method="post" action="/workbench/make" hx-post="/workbench/make" hx-target="#refusal" hx-swap="innerHTML" hx-disabled-elt="#bench-go button" hx-disinherit="*">
     <fieldset>

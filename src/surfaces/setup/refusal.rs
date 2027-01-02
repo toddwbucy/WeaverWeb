@@ -10,13 +10,13 @@
 //!   `HX-Redirect`, so the browser loads the page as before;
 //! - **a refusal answered as bare text**, the store's refusal, a malformed
 //!   form, the admin gate, the write's bound or a fault, is drawn in the
-//!   design system's notice, the `note` the Pair page's own refusals use. To
+//!   design system's notice, the `note` the Pair step's own refusals use. To
 //!   an htmx post the notice alone is the answer, swapped into the page's
 //!   notice region, so the page and its fields stand as they were. To a
 //!   plain post the page the form was posted from is drawn again with the
 //!   notice in that region, at the refusal's own status;
-//! - **an answer that is already a page**, as the Pair page's exchange and
-//!   the Pair step's Finalize draw their own refusals, stands as it is.
+//! - **an answer that is already a page**, as the Pair step's
+//!   Finalize draws its own refusals, stands as it is.
 //!
 //! Where the page cannot be drawn, the notice stands on a page of its own
 //! with the way back to it, so no refusal is ever a bare body.

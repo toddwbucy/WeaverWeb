@@ -2,7 +2,7 @@
 //! 2.13; migration `0051`): a seed's digest and length in bytes, and the
 //! save point a named restore asked for, each written after the ask's first
 //! record and before its frame. Never the prompt's text, which the agent
-//! keeps and the Loop page reads back from it.
+//! keeps and the prompt box reads back from it.
 
 use crate::store::Store;
 use crate::store::key::AgentId;

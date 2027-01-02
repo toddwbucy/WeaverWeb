@@ -1,4 +1,4 @@
-//! conforms: web-setup-describe-answers-replacement-true-after-a-replace-box-write-alone
+//! conforms: web-setup-describe-answers-replacement-false-always
 //! conforms: web-the-setup-keeps-the-latest-report-of-each-stage-verbatim
 //! conforms: web-describes-laying-names-an-adapter-only-where-the-tuple-holds-one
 //! conforms: web-setup-describe-sends-ssh-keys-always-empty
@@ -7,8 +7,8 @@
 //! **The setup connection's three asks at the store** (Spec 8.3): what `admin-con
 //! setup describe` is answered, where `admin-con setup report` lands, and which
 //! blob `admin-con setup pull` may be served. Each
-//! serves the setup the row's pairing linked, the latest where a replacement
-//! linked a second, and each re-reads the asking credential as live inside its
+//! serves the setup the row's pairing linked, the latest where a box's
+//! replacement before 2027-01-02 linked a second, and each re-reads the asking credential as live inside its
 //! transaction, so a credential revoked since the connection's lookup is
 //! refused at the act as at the door.
 //!
@@ -39,11 +39,11 @@ pub struct Servable {
 }
 
 /// The setup a row's pairing linked, the latest of them.
-const LINKED_SETUP: &str = "SELECT setup_id, state, paired_as FROM agent_setup WHERE agent_id = $1 \
+const LINKED_SETUP: &str = "SELECT setup_id, state FROM agent_setup WHERE agent_id = $1 \
      ORDER BY paired_at DESC, setup_id LIMIT 1";
 
 /// The same, its row held shared.
-const LINKED_SETUP_SHARED: &str = "SELECT setup_id, state, paired_as FROM agent_setup \
+const LINKED_SETUP_SHARED: &str = "SELECT setup_id, state FROM agent_setup \
      WHERE agent_id = $1 ORDER BY paired_at DESC, setup_id LIMIT 1 FOR SHARE";
 
 /// Whether the row's admin credential is the one asking and live, read under
@@ -128,8 +128,6 @@ impl Store {
             return Ok(Err(Refusal::NoSetup));
         };
         let setup_id: String = setup.get("setup_id");
-        let replacement =
-            setup.get::<Option<String>, _>("paired_as").as_deref() == Some("replace box");
 
         let picks = sqlx::query(
             "SELECT m.role, m.repository, m.commit_id, m.choice, m.pull_id, mp.state \
@@ -226,7 +224,9 @@ impl Store {
         Ok(Ok(Described {
             agent,
             agent_id: agent_id.as_str().to_owned(),
-            replacement,
+            // **Always false** (Spec 8.3): every pairing makes a new agent, and
+            // the member stays since the appliance's programs read it.
+            replacement: false,
             models: (!models.is_empty()).then_some(models),
             bytes,
             laying,

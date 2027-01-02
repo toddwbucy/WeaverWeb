@@ -387,8 +387,7 @@ async fn a_context_length_below_the_boxs_max_tokens_per_turn_is_refused() {
     // A decoder whose maximum is below the bound: no length fits.
     let pull = pull_of(s, &setup, "decoder").await;
     assert_eq!(ended(s, &pull).await, "verified");
-    let (_, _, short) = begin(rig.store(), &ada, "otto").await;
-    let short = short.expect("a second setup");
+    let short = begin(rig.store(), &ada, "otto").await;
     crate::setup_tests::paired(s, &short).await;
     let (status, body) = post_pick(
         &rig,
@@ -1169,9 +1168,8 @@ pub(crate) async fn to_confirm(
     laid: bool,
 ) -> (String, i64) {
     let s = rig.store();
-    let (status, body, setup) = begin(rig.store(), ada, name).await;
-    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    let (ada, setup) = (ada.to_owned(), setup.unwrap());
+    let setup = begin(rig.store(), ada, name).await;
+    let ada = ada.to_owned();
     crate::setup_tests::paired(s, &setup).await;
     decoder_picked(rig, &ada, &setup, "1").await;
     assert_eq!(

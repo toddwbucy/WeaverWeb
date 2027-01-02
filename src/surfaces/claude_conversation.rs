@@ -1,7 +1,7 @@
 //! conforms: web-claude-code-conversation-is-drawn-from-the-store
 //!
-//! **An agent's conversation with Claude Code on its Loop page** (Spec 6.3,
-//! 2.16; act of 2026-12-05, child 5c): the Claude column is a log of turns
+//! **An agent's conversation with Claude Code on its Claude Code page** (Spec 2.16;
+//! act of 2026-12-05, child 5c): the Claude column is a log of turns
 //! and one composer.
 //!
 //! - **The log is drawn from the store** (`Store::claude_transcript`), which
@@ -29,9 +29,7 @@
 //!   agent. Writing it takes the admin grant, which the core checks.
 //! - **One panel** (act of 2026-12-11, child 1): the column is
 //!   [`ClaudePanel`], drawn by `claude_panel.html`, which a page includes
-//!   from its member `claude`, and filled by [`conversation_of`]. The Loop
-//!   page includes it in its strip, which keeps the tabs and Talk to the
-//!   agent's tab.
+//!   from its member `claude`, and filled by [`conversation_of`].
 //! - **Its own page**, `GET /admin/claude-code/agents/{agent}`: the panel
 //!   alone, read and written by the same people, with no tie.
 
@@ -472,7 +470,7 @@ pub enum Said {
     Error(String),
 }
 
-/// **A turn's reply as its box shows it** (Spec 6.3; the operator's walk of
+/// **A turn's reply as its box shows it** (Spec 2.16; the operator's walk of
 /// 2026-12-10): Claude's text as markdown in the reading font, and each run
 /// of tool calls set apart, folded as one under a line naming its tools,
 /// each call folded again inside it.
@@ -782,7 +780,7 @@ pub struct TurnBox {
     /// Whether the reader may stop the run and read its files: the admin
     /// grant.
     pub writes: bool,
-    /// **What became of the proposal file the run wrote** (Spec 6.3; the
+    /// **What became of the proposal file the run wrote** (Spec 2.16; the
     /// operator's walk of 2026-12-10, item 8): its status word and hue and
     /// its words, none where the run wrote none.
     pub proposal: Option<(&'static str, &'static str, String)>,
@@ -1037,8 +1035,8 @@ pub(crate) fn talk_href(agent: &str) -> String {
     TALK.replace("{agent}", agent)
 }
 
-/// **The panel's rule on the agent's Claude Code page** (Spec 6.3).
-const TALK_RULES: &str = "Edits the files of this agent's loop. Changes reach the agent only through Assemble, Install and Reload.";
+/// **The panel's rule on the agent's Claude Code page** (Spec 2.16).
+const TALK_RULES: &str = "Edits the files of this agent's loop. Nothing reaches the agent until you save a version of the loop, install it and load the agent.";
 
 #[derive(Template)]
 #[template(path = "claude_talk.html")]
@@ -1052,7 +1050,7 @@ struct TalkPage {
     claude: ClaudePanel,
 }
 
-/// **The talk page**, read as the Loop page is: a grant on the agent reads
+/// **The talk page**, read as the agent page is: a grant on the agent reads
 /// it, the admin grant writes, and a load asks weaver-claude nothing. It is
 /// mounted only where the switch is on.
 async fn talk(store: Store, seams: &Seams, headers: HeaderMap, agent: String) -> Response {
@@ -1113,7 +1111,7 @@ async fn talk(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
     }
 }
 
-/// **The Claude Code panel** (Spec 6.3, 2.16): one component, drawn by
+/// **The Claude Code panel** (Spec 2.16): one component, drawn by
 /// `claude_panel.html` on each page that includes it from a member named
 /// `claude`. It is the agent's one conversation with Claude Code: the head
 /// with the page's rule and the mode line, the log, the composer and the
@@ -1152,8 +1150,8 @@ pub(crate) struct ClaudePanel {
     pub(crate) label: Option<&'static str>,
 }
 
-/// **What Claude Code edits**, said on the Claude Code tab on the Loop page
-/// and in the panel's head on the Prepare state page (the operator's
+/// **What Claude Code edits**, said in the panel's head on the Prepare
+/// state page (the operator's
 /// answer of 2026-12-11).
 pub const EDITS: &str = "edits the loop and the state";
 
@@ -1475,8 +1473,9 @@ pub(super) struct TurnForm {
     message: String,
     #[serde(default)]
     context: String,
-    /// **The page the composer stands on** (migration `0070`): `loop` or
-    /// `prepare`, the Loop page's where a form names none.
+    /// **The page the composer stands on** (migration `0070`): `loop`,
+    /// the agent's Claude Code page, or `prepare`; `loop` where a form names
+    /// none.
     #[serde(default)]
     page: String,
     /// **The state entry the send is tied to**, on the Prepare state page,
@@ -1532,8 +1531,7 @@ pub const RELOAD_FIRST: &str =
 pub const SEND_AGAIN: &str = "Claude Code lost its memory of this conversation's session. The next message begins a new session: send it again.";
 
 /// **A turn posted**: the core's send naming the agent; its answer the new
-/// turn's box through htmx, else the page it was asked from, the talk page
-/// standing for the Loop page.
+/// turn's box through htmx, else the page it was asked from.
 async fn post_turn(
     store: Store,
     seams: &Seams,
@@ -1551,7 +1549,7 @@ async fn post_turn(
     let htmx = super::reading::in_place(&headers);
     let ask = match form {
         Ok(Form(f)) => asked_from(&f).and_then(|from| {
-            super::claude_code_pages::send_ask(f.message, &f.context, Some(agent.clone()))
+            super::claude_code_pages::send_ask(f.message, &f.context, agent.clone())
                 .map(|ask| (ask, from))
         }),
         Err(_) => Err(super::claude_code_pages::NOT_OF_THE_FORM),
@@ -1776,7 +1774,7 @@ mod tests {
     }
 
     /// **A run of tool calls is set apart and folded as one, and the text
-    /// between runs is markdown** (Spec 6.3; the operator's walk of
+    /// between runs is markdown** (Spec 2.16; the operator's walk of
     /// 2026-12-10): two calls with nothing written between them are one
     /// run naming each tool once, its error marked where any call erred;
     /// the text after them is another part, drawn by the markdown writer.
@@ -1823,7 +1821,7 @@ mod tests {
     }
 
     /// **The message's field grows with the message and can be drawn
-    /// taller** (Spec 6.3; the operator's walk of 2026-12-10): the
+    /// taller** (Spec 2.16; the operator's walk of 2026-12-10): the
     /// composer's rule sizes the field by its content and keeps it
     /// resizable: up to a third of the strip's height, so the log keeps its
     /// rows (CodeRabbit on #411), and up to a third of the window beside the

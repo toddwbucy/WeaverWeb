@@ -326,8 +326,7 @@ async fn a_pairing_refused_stays_on_the_pair_page() {
     };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(s, &ada, "karl").await;
-    let setup = setup.unwrap();
+    let setup = begin(s, &ada, "karl").await;
     let uri = format!("/pair/{setup}");
     let (status, headers, body) = send_htmx(
         &rig.app,
@@ -349,30 +348,6 @@ async fn a_pairing_refused_stays_on_the_pair_page() {
     );
     let (status, headers, body) = send_htmx(&rig.app, &uri, stale(), &ada).await;
     in_place(status, &headers, &body, "reload it");
-}
-
-/// **The Pair page's code refused** for a code of the wrong shape: the
-/// Pair page again, its notice.
-#[cfg(feature = "enrollment")]
-#[tokio::test]
-async fn a_code_refused_stays_on_the_pair_page() {
-    let Some(rig) = rig().await else {
-        return;
-    };
-    let s = rig.store();
-    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(s, &ada, "karl").await;
-    let setup = setup.unwrap();
-    let uri = format!("/pair/{setup}/code");
-    let entry = form(&[("compared", "on"), ("code", "x")]);
-    let (status, _, body) = send_as(&rig.app, "POST", &uri, Some(entry), &ada).await;
-    on_its_page(
-        status,
-        &body,
-        StatusCode::BAD_REQUEST,
-        "<h1>Pair karl</h1>",
-        "the code is ten characters",
-    );
 }
 
 /// **The Pair step's Finalize refused** where the console serves no pairing:

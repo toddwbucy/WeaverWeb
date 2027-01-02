@@ -1,5 +1,3 @@
-//! conforms: web-the-pairing-page-reads-an-entry-in-crockfords-form-and-a-malformed-entry-is-no-miss
-//! conforms: web-on-unknown-the-pairing-page-shows-what-the-write-made
 //! conforms: web-a-code-that-matches-another-waiting-appliance-and-not-the-chosen-one-is-a-miss-one-refusal-record-and-writes-no-setup
 //! conforms: web-a-name-an-open-setup-holds-is-refused-at-pairing-before-any-code-is-compared
 //! conforms: web-a-pairings-entry-runs-from-its-comparison-to-its-outcome-in-a-task-the-request-cannot-cancel
@@ -7,29 +5,15 @@
 //! conforms: web-a-malformed-entry-on-the-pair-step-is-drawn-back-into-it-with-no-record
 //! conforms: web-on-an-unknown-outcome-the-pair-step-draws-the-registers-live-rows-holding-the-name
 //!
-//! **The Pair page's waiting box and the code's entry** (Spec 8.2, 6.2).
-//! The pane lists the boxes waiting, each by the name it claims, its peer
-//! address and its wait, marked as the box's claim, beside the console's
-//! fingerprint in four rows of four groups, as the appliance's setup script
-//! shows it, the fingerprint's confirmation and the code's field, and
-//! the register's live rows holding the setup's name, each by its box and
-//! its live credentials' fingerprints as the register keeps them. **Those
-//! rows are what a pairing's write made**, whether its answer was lost or
-//! not, so the page never shows the answer's fingerprints in their place.
+//! **The Pair step's entry** (Spec 8.2, 6.6), the one way an appliance
+//! pairs, and what the pages draw of it: the console's fingerprint in four
+//! rows of four groups, as the appliance's setup script shows it, and the
+//! register's live rows holding a name, each by its box and its live
+//! credentials' fingerprints as the register keeps them. **Those rows are
+//! what a pairing's write made**, whether its answer was lost or not, so a
+//! page never shows the answer's fingerprints in their place.
 //!
-//! **The entry takes the admin writes' order** (Spec 2.13): the setup's
-//! identity and the code read to their shapes, an entry that is not ten
-//! characters of the code's alphabet answered as malformed with no record
-//! and no miss, and the confirmation required; then the admin gate with
-//! its one refusal record; the setup and a replaced row resolved, unknown
-//! answered as not found with no record; then the setup in its pairing
-//! step and its field open, each refusal one record; then the code
-//! compared with each waiting connection's, **a miss one refusal record
-//! naming the setup and never the code**, counted on the setup row; and on
-//! a match the first record of `pair` or `replace box`, whose target is the
-//! agent row, and the exchange in a task a dropped request cannot cut.
-//!
-//! **The Pair step's entry takes the same order** (Spec 8.2, 2.13; the brief of
+//! **The entry takes the admin writes' order** (Spec 2.13; the brief of
 //! 2026-11-25): the name to the start page's rule, the appliance's handle,
 //! the code and the confirmation read to their shapes, refused with no
 //! record; the admin gate with its one refusal record; the name free of an
@@ -44,16 +28,11 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
-
 use crate::link::authority::Authority;
 use crate::link::listener::Listener;
 use crate::link::pair_code::grouped;
 use crate::link::register::Agent;
 use crate::store::Store;
-use crate::store::setup::Setup;
-
-use super::Seams;
 
 /// **The enrollment's seams** (Spec 8.2): the link's listener, whose boxes
 /// wait and whose waiting connections an entry is compared with, and the
@@ -63,17 +42,6 @@ use super::Seams;
 pub struct Enrollment {
     pub listener: Listener,
     pub authority: Arc<Authority>,
-}
-
-/// A waiting box as the page lists it, marked as the box's claim.
-pub(super) struct WaitingView {
-    pub claim: String,
-    pub peer: String,
-    pub waited: String,
-    /// The box dialed from a loopback address, the console's own machine,
-    /// and the checkbox says virtual machine: the page warns and never
-    /// refuses (Spec 8.2).
-    pub loopback: bool,
 }
 
 /// A live register row holding the setup's name, as the page draws it.
@@ -116,33 +84,10 @@ pub(super) async fn said_of(store: &Store, name: &str, r#box: &str) -> anyhow::R
     Ok(taken(store, name, r#box).await?.unwrap_or_default())
 }
 
-/// The answer to a code's entry, drawn above the page.
+/// What a post to the Pair step came to, drawn above its form.
 pub(super) struct Entered {
     pub status: &'static str,
     pub words: String,
-    /// The box was refused `box_and_name_live`, so the register's retire
-    /// is offered (Spec 8.2, step 1).
-    pub retire: bool,
-}
-
-/// **The waiting box's pane** as drawn.
-pub(super) struct PairPane {
-    /// The enrollment is served: false draws the pane held.
-    pub live: bool,
-    pub status: &'static str,
-    /// The console's fingerprint, the authority's, in four rows of four
-    /// groups of four, as the appliance's setup script shows it, so the two
-    /// are compared row by row.
-    pub fingerprint: Vec<String>,
-    pub waiting: Vec<WaitingView>,
-    /// The setup is in its pairing step, so the field is drawn.
-    pub in_step: bool,
-    /// The row the pairing linked and which write it was.
-    pub paired: Option<(String, String)>,
-    /// Until when five misses close the field.
-    pub closed_until: Option<String>,
-    pub rows: Vec<RowView>,
-    pub entered: Option<Entered>,
 }
 
 fn credential(c: &crate::link::register::Credential) -> String {
@@ -179,149 +124,37 @@ pub(super) fn fingerprint_rows(fingerprint: &str) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn waited(d: std::time::Duration) -> String {
-    let secs = d.as_secs();
-    format!("{} min {} s", secs / 60, secs % 60)
-}
-
-/// **The pane for `setup`**, read from the listener, the authority and the
-/// store.
-pub(super) async fn pane(
-    store: &Store,
-    seams: &Seams,
-    setup: &Setup,
-    entered: Option<Entered>,
-) -> anyhow::Result<PairPane> {
-    let rows = rows_of(&store.live_rows_named(&setup.name).await?);
-    let now = Utc::now();
-    let closed_until = setup
-        .code_closed_until
-        .filter(|_| setup.code_closed(now))
-        .map(|t| t.format("%Y-%m-%d %H:%M:%S UTC").to_string());
-    let Some(enrollment) = seams.enrollment.as_ref() else {
-        return Ok(PairPane {
-            live: false,
-            status: "hold",
-            fingerprint: Vec::new(),
-            waiting: Vec::new(),
-            in_step: setup.in_pairing_step(),
-            paired: setup.paired.clone(),
-            closed_until,
-            rows,
-            entered,
-        });
-    };
-    let waiting: Vec<WaitingView> = enrollment
-        .listener
-        .waiting()
-        .into_iter()
-        .map(|w| WaitingView {
-            claim: w.r#box,
-            peer: w.peer.to_string(),
-            waited: waited(w.waited),
-            loopback: w.peer.is_loopback() && setup.virtual_machine,
-        })
-        .collect();
-    let status = if waiting.iter().any(|w| w.loopback) {
-        "fail"
-    } else {
-        "ok"
-    };
-    Ok(PairPane {
-        live: cfg!(feature = "enrollment"),
-        status,
-        fingerprint: fingerprint_rows(&enrollment.authority.fingerprint()),
-        waiting,
-        in_step: setup.in_pairing_step(),
-        paired: setup.paired.clone(),
-        closed_until,
-        rows,
-        entered,
-    })
-}
-
 #[cfg(feature = "enrollment")]
-pub(super) use entry::{FinalizeAsk, finalize, route};
+pub(super) use entry::{FinalizeAsk, finalize};
 
 #[cfg(feature = "enrollment")]
 mod entry {
     use std::sync::Arc;
 
-    use axum::extract::rejection::FormRejection;
-    use axum::extract::{Form, Path, State};
     use axum::http::{HeaderMap, StatusCode, header};
-    use axum::response::{Html, IntoResponse, Response};
+    use axum::response::{IntoResponse, Response};
     use serde::Deserialize;
 
-    use super::{Entered, pane, taken, taken_said};
+    use super::{Entered, taken, taken_said};
     use crate::config::ServerConfig;
     use crate::link::exchange::{self, Ended, Exchange, Outcome};
     use crate::link::frames::{PairToBox, pair_reason};
     use crate::link::pair_code::Code;
     use crate::link::pairing::close_with;
-    use crate::link::register::{AdminWrite, PairingAct, PairingRefusal};
+    use crate::link::register::{AdminWrite, PAIR, PairingRefusal};
     use crate::store::Store;
     use crate::store::admin::Refusal;
     use crate::store::audit::{PersonMethod, Principal, Target};
-    use crate::store::identity::is_setup_id;
     use crate::store::key::AgentId;
-    use crate::store::setup::Field;
-    use crate::surfaces::admin::{
-        NOT_AN_ADMIN, admin_session, fault, first_of, refused, settled, writer,
-    };
+    use crate::surfaces::admin::{NOT_AN_ADMIN, admin_session, fault, first_of, settled, writer};
     use crate::surfaces::gate::Session;
 
-    use super::super::refusal::{Here, on_the_page};
     use super::super::workbench::pair_answer;
-    use super::super::{Kept, MALFORMED_SETUP, Seams, pair_href, pairing_page, pairing_report};
+    use super::super::{Kept, Seams, pair_href};
     use crate::link::pairing::{Chosen, Taken, is_handle};
     use crate::store::setup::agent_name;
 
-    /// What an entry posts: the code as typed, the confirmation that the
-    /// fingerprints were compared, and, for a setup whose name a live row
-    /// holds, the row whose box the pairing replaces.
-    #[derive(Deserialize)]
-    pub struct PairAsk {
-        #[serde(default)]
-        code: String,
-        #[serde(default)]
-        compared: Option<String>,
-        #[serde(default)]
-        replace: Option<String>,
-    }
-
     const ACTION: &str = "pair";
-
-    /// **What the comparison found**, under the setup row's lock.
-    enum Compared {
-        NotInStep,
-        Closed,
-        Missed { closed: bool },
-        Matched(Box<crate::link::pairing::Taken>),
-    }
-
-    /// The answer to an entry that is not a code.
-    const MALFORMED_CODE: &str = "the code is ten characters of 0-9 and A-Z without I, L, O and U, as the box shows it: check it and type it again";
-
-    pub(in super::super) fn route(seams: Seams) -> axum::routing::MethodRouter<Store> {
-        axum::routing::post(
-            move |State(store): State<Store>,
-                  headers: HeaderMap,
-                  Path(setup): Path<String>,
-                  ask: Result<Form<PairAsk>, FormRejection>| {
-                let seams = seams.clone();
-                async move {
-                    let answer = match ask {
-                        Ok(Form(ask)) => {
-                            enter(store.clone(), &seams, headers.clone(), &setup, ask).await
-                        }
-                        Err(rejected) => rejected.into_response(),
-                    };
-                    on_the_page(store, &seams, headers, &setup, Here::Pair, answer).await
-                }
-            },
-        )
-    }
 
     async fn record_refusal(
         store: &Store,
@@ -340,178 +173,8 @@ mod entry {
             .map_err(fault)
     }
 
-    /// **A code's entry** (Spec 8.2), in the admin writes' order.
-    async fn enter(
-        store: Store,
-        seams: &Seams,
-        headers: HeaderMap,
-        setup_id: &str,
-        ask: PairAsk,
-    ) -> Response {
-        if !is_setup_id(setup_id) {
-            return (StatusCode::BAD_REQUEST, MALFORMED_SETUP).into_response();
-        }
-        // **Read in Crockford's form, a malformed entry no miss**: no
-        // record, no count.
-        let Ok(code) = Code::read(&ask.code) else {
-            return (StatusCode::BAD_REQUEST, MALFORMED_CODE).into_response();
-        };
-        // **The comparison is never skipped** (Spec 8.2): the code alone
-        // does not stop a party between the box and the console.
-        if ask.compared.as_deref() != Some("on") {
-            return (
-                StatusCode::BAD_REQUEST,
-                "compare the fingerprint the box shows with Weaver Web's, row by row and group for group, and confirm it before the code",
-            )
-                .into_response();
-        }
-        let replace = match ask.replace.as_deref() {
-            None | Some("") => None,
-            Some(spec) => match spec.parse::<AgentId>() {
-                Ok(id) => Some(id),
-                Err(_) => {
-                    return (
-                        StatusCode::BAD_REQUEST,
-                        "an agent's identity is ag- and sixteen lowercase hex",
-                    )
-                        .into_response();
-                }
-            },
-        };
-        let session = match writer(
-            &store,
-            &seams.policy,
-            &headers,
-            Target::Setup(setup_id),
-            ACTION,
-        )
-        .await
-        {
-            Ok(session) => session,
-            Err(answer) => return answer,
-        };
-        // **A console that serves no pairing says so past the admin gate**,
-        // as every system refusal does once the person's grant stands, so
-        // the gate is the first thing a person without it meets.
-        let Some(enrollment) = seams.enrollment.clone() else {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "this build of Weaver Web serves no pairing",
-            )
-                .into_response();
-        };
-        let setup = match store.setup(setup_id).await {
-            Ok(Some(setup)) => setup,
-            Ok(None) => return refused(&Refusal::NoSuchSetup),
-            Err(e) => return fault(e),
-        };
-        if let Some(id) = &replace {
-            match store.agent(id).await {
-                Ok(Some(row))
-                    if row.name == setup.name
-                        && (row.gate.state == crate::link::register::CredentialState::Live
-                            || row.admin.state == crate::link::register::CredentialState::Live) => {
-                }
-                Ok(_) => return refused(&Refusal::NoSuchAgent),
-                Err(e) => return fault(e),
-            }
-        }
-        // **One task from the field's lock through the outcome's record**
-        // (Spec 8.2), which a dropped request cannot cut: the request awaits
-        // what the task ended with and renders it.
-        let continued = tokio::spawn(continue_entry(Entry {
-            store: store.clone(),
-            cfg: seams.cfg.clone(),
-            enrollment,
-            session: session.clone(),
-            setup_id: setup_id.to_owned(),
-            name: setup.name.clone(),
-            code,
-            replace,
-        }));
-        match continued.await {
-            Ok(Ok(ended)) => answer(&store, seams, &session, setup_id, &setup.name, ended).await,
-            Ok(Err(early)) => early,
-            Err(e) => fault(anyhow::Error::new(e)),
-        }
-    }
-
-    /// **What an entry's task owns**, so it runs apart from the request.
-    struct Entry {
-        store: Store,
-        cfg: Arc<ServerConfig>,
-        enrollment: super::Enrollment,
-        session: Session,
-        setup_id: String,
-        name: String,
-        code: Code,
-        replace: Option<AgentId>,
-    }
-
-    /// **An entry from the field's lock through the outcome's record**
-    /// (Spec 8.2), run in a task a dropped request cannot cut: what the
-    /// exchange ended with, or the answer that ended the entry sooner. A
-    /// match goes on in the same task to its first record, the exchange and
-    /// its outcome, so a box whose code matched is answered and the act
-    /// recorded with the request gone.
-    async fn continue_entry(entry: Entry) -> Result<Ended, Response> {
-        let Entry {
-            store,
-            cfg,
-            enrollment,
-            session,
-            setup_id,
-            name,
-            code,
-            replace,
-        } = entry;
-        let compared = compare(&store, &enrollment, &session, &setup_id, &code)
-            .await
-            .map_err(fault)?;
-        let taken = match compared {
-            Compared::Matched(taken) => *taken,
-            Compared::NotInStep => {
-                record_refusal(&store, &session, &setup_id, "setup_closed").await?;
-                return Err((
-                    StatusCode::CONFLICT,
-                    PairingRefusal::SetupClosed.to_string(),
-                )
-                    .into_response());
-            }
-            Compared::Closed => {
-                record_refusal(&store, &session, &setup_id, "the code field is closed").await?;
-                return Err((
-                    StatusCode::CONFLICT,
-                    "five misses closed the code field for ten minutes from the fifth",
-                )
-                    .into_response());
-            }
-            Compared::Missed { closed } => {
-                let words = if closed {
-                    "the code matches no waiting box, and five misses close the code field for ten minutes"
-                } else {
-                    "the code matches no waiting box: check it against the box and enter it again"
-                };
-                return Err((StatusCode::CONFLICT, words).into_response());
-            }
-        };
-        exchange_matched(Matched {
-            store,
-            cfg,
-            enrollment,
-            session,
-            setup_id,
-            name,
-            replace,
-            begun: false,
-            taken,
-        })
-        .await
-    }
-
-    /// **What a matched entry carries on with**: the setup, the agent's
-    /// name, the replaced row where one is, whether the exchange makes the
-    /// setup (the Pair step's), and the taken connection.
+    /// **What a matched entry carries on with**: the setup the exchange makes,
+    /// the agent's name, and the taken connection.
     struct Matched {
         store: Store,
         cfg: Arc<ServerConfig>,
@@ -519,8 +182,6 @@ mod entry {
         session: Session,
         setup_id: String,
         name: String,
-        replace: Option<AgentId>,
-        begun: bool,
         taken: Taken,
     }
 
@@ -536,27 +197,14 @@ mod entry {
             session,
             setup_id,
             name,
-            replace,
-            begun,
             taken,
         } = matched;
-        let act = match replace {
-            Some(id) => PairingAct::Replace(id),
-            None => PairingAct::Pair(
-                store
-                    .mint_key("ag")
-                    .await
-                    .and_then(|id| id.parse().map_err(anyhow::Error::msg))
-                    .map_err(fault)?,
-            ),
-        };
-        let first = first_of(
-            &store,
-            &session,
-            Target::Agent(act.agent_id().as_str()),
-            act.action(),
-        )
-        .await?;
+        let agent_id: AgentId = store
+            .mint_key("ag")
+            .await
+            .and_then(|id| id.parse().map_err(anyhow::Error::msg))
+            .map_err(fault)?;
+        let first = first_of(&store, &session, Target::Agent(agent_id.as_str()), PAIR).await?;
         // **The exchange in a task of its own**, so a panic in it still
         // reaches the outcome's record below, as an unknown.
         let task = {
@@ -600,7 +248,7 @@ mod entry {
                             authority: &enrollment.authority,
                             setup_id: &setup_id,
                             name: &name,
-                            act: &act,
+                            agent_id: &agent_id,
                             admin: AdminWrite {
                                 session_id,
                                 person: &person,
@@ -608,7 +256,7 @@ mod entry {
                                 store: &store,
                                 asked,
                             },
-                            begun_by: begun.then_some(person.as_str()),
+                            begun_by: &person,
                         },
                         taken,
                     )
@@ -645,146 +293,6 @@ mod entry {
             );
         }
         Ok(ended)
-    }
-
-    /// **The comparison** (Spec 8.2). One exclusion per setup spans the
-    /// field's check, the comparison and the miss: the setup row's lock, so
-    /// entries for one setup compare one at a time against the field as the
-    /// last left it, none compares once five misses have closed it, and a
-    /// miss is counted and recorded whatever the request does.
-    async fn compare(
-        store: &Store,
-        enrollment: &super::Enrollment,
-        session: &Session,
-        setup_id: &str,
-        code: &Code,
-    ) -> anyhow::Result<Compared> {
-        let (field, state) = store.code_field(setup_id).await?;
-        Ok(match state {
-            Field::NotInStep => {
-                field.release().await?;
-                Compared::NotInStep
-            }
-            Field::Closed => {
-                field.release().await?;
-                Compared::Closed
-            }
-            Field::Open => match enrollment.listener.take_pairing(code).await {
-                Some(taken) => {
-                    field.release().await?;
-                    Compared::Matched(Box::new(taken))
-                }
-                // **A miss**: counted on the setup row under the lock, then
-                // one refusal record naming the setup and never the code.
-                None => {
-                    let closed = field.missed().await?;
-                    let principal = Principal::Person {
-                        person_id: &session.person_id,
-                        method: PersonMethod::Session,
-                    };
-                    store
-                        .audit_refusal(
-                            principal,
-                            Target::Setup(setup_id),
-                            ACTION,
-                            "the code matches no waiting box",
-                        )
-                        .await?;
-                    Compared::Missed { closed }
-                }
-            },
-        })
-    }
-
-    /// **The entry's answer**: back to the Pair page where the row stands,
-    /// its way on the declaration, else the Pair page with what happened
-    /// above it and, below, the rows the register holds for the name, which
-    /// is what the write made.
-    async fn answer(
-        store: &Store,
-        seams: &Seams,
-        session: &Session,
-        setup_id: &str,
-        name: &str,
-        ended: Ended,
-    ) -> Response {
-        let (status, entered_status, words) = match &ended.outcome {
-            Outcome::Paired { .. } => {
-                return (StatusCode::SEE_OTHER, [(header::LOCATION, pair_href(setup_id))])
-                    .into_response();
-            }
-            Outcome::Refused(refusal) => (
-                StatusCode::CONFLICT,
-                "fail",
-                format!("refused, the box told {}: {refusal}", refusal.reason()),
-            ),
-            Outcome::Request(why) => (
-                StatusCode::CONFLICT,
-                "fail",
-                format!("refused, the box told request_refused: {why}"),
-            ),
-            Outcome::BoxGone => (
-                StatusCode::CONFLICT,
-                "fail",
-                "the box's connection ended before its answer, so nothing was written: pair the box again".to_owned(),
-            ),
-            Outcome::Busy => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "fail",
-                "another register write held Weaver Web past the box's ten minutes, so the box was refused busy and nothing was written: pair the box again".to_owned(),
-            ),
-            Outcome::LostWord => (
-                StatusCode::CONFLICT,
-                "fail",
-                format!(
-                    "the box did not say it wrote the answer within {} s, so nothing was written: pair the box again",
-                    crate::link::listener::HANDSHAKE_SECS
-                ),
-            ),
-            Outcome::AuthorityGone => (
-                StatusCode::FORBIDDEN,
-                "fail",
-                "the session or the admin grant that entered the code ended before the write, so nothing was written: pair the box again".to_owned(),
-            ),
-            Outcome::Unknown(_) => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "fail",
-                format!(
-                    "unknown: whether the pairing's write landed cannot be said. The rows below are what the register holds for {name}: compare their admin fingerprint with the one the box's unknown line shows, and adopt only where it matches"
-                ),
-            ),
-        };
-        let setup = match store.setup(setup_id).await {
-            Ok(Some(setup)) => setup,
-            Ok(None) => return refused(&Refusal::NoSuchSetup),
-            Err(e) => return fault(e),
-        };
-        let chrome =
-            match crate::surfaces::Chrome::for_setup(store, &session.person_id, &setup).await {
-                Ok(chrome) => chrome,
-                Err(e) => return fault(e),
-            };
-        let entered = Entered {
-            status: entered_status,
-            words,
-            retire: matches!(
-                ended.outcome,
-                Outcome::Refused(PairingRefusal::BoxAndNameLive)
-            ),
-        };
-        let pair = match pane(store, seams, &setup, Some(entered)).await {
-            Ok(pair) => pair,
-            Err(e) => return fault(e),
-        };
-        let report = match pairing_report(store, seams, &setup).await {
-            Ok(report) => report,
-            Err(e) => return fault(e),
-        };
-        let page = pairing_page(seams, session.name.clone(), chrome, &setup, pair, report);
-        match askama::Template::render(&page) {
-            Ok(html) => (status, Html(html)).into_response(),
-            Err(e) => fault(e),
-        }
     }
 
     /// What the Pair step's form posts: the agent's name, the appliance chosen
@@ -853,7 +361,6 @@ mod entry {
             entered: Some(Entered {
                 status: "fail",
                 words,
-                retire: false,
             }),
             rows: None,
             beside: String::new(),
@@ -924,8 +431,8 @@ mod entry {
                 {
                     return answer;
                 }
-                // **A holder never paired is pointed to its own Pair page**,
-                // which the Pair step lists below the form.
+                // **A holder never paired is said to be one**: nothing pairs
+                // it any more.
                 let (refusal, words) = if paired {
                     ("name held", Refusal::SetupNameHeld(name.clone()))
                 } else {
@@ -1196,8 +703,6 @@ mod entry {
             session,
             setup_id,
             name,
-            replace: None,
-            begun: true,
             taken,
         })
         .await

@@ -655,16 +655,9 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
             }),
         ));
     // **Claude Code beside the console** (Spec 2.16): its column mounted
-    // only where the config's `claude_code` is on, the drafts' paths
-    // wherever both sockets are named; with neither, every path of the
-    // section answers 404 and the server never dials either socket.
+    // only where the config's `claude_code` is on; off, every path of the
+    // section answers 404.
     let instrument = match weaver_web::surfaces::claude_code::routes_for(&cfg, policy.clone())? {
-        // **The drafts' paths alone** (the operator's ruling 2 of
-        // 2026-12-12): a person works a draft by hand with the column off.
-        Some(drafts) if !cfg.claude_code => {
-            tracing::info!("the drafts' paths are mounted, Claude Code's column off");
-            instrument.merge(weaver_web::surfaces::script_policy(drafts))
-        }
         Some(claude_code) => {
             tracing::info!("Claude Code beside the console is on (claude_code)");
             weaver_web::surfaces::claude_code::mark_mounted();
@@ -684,14 +677,7 @@ async fn serve(cfg: Arc<ServerConfig>) -> anyhow::Result<()> {
             }
             instrument.merge(weaver_web::surfaces::script_policy(claude_code))
         }
-        None => {
-            if cfg.claude_socket.is_some() || cfg.wire_test_socket.is_some() {
-                tracing::warn!(
-                    "a drafts socket is named, but not both of them absolute: the drafts' paths are not mounted"
-                );
-            }
-            instrument
-        }
+        None => instrument,
     };
     // **Each agent's folder set from the path the store holds** (Spec 2.17,
     // #511), since a stop in the middle of a switch leaves it otherwise. What

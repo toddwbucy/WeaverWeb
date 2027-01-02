@@ -227,7 +227,7 @@ async fn audited(rig: &Rig, karl: &str) -> (i64, i64, i64) {
 /// admitted on an empty ceiling, the service granting since then every line
 /// this connection can carry; the press is a first record, the close and its outcome, answered
 /// by a 303 to the page it came from, here the agent's database, where the
-/// prompt box and Seed draw the form (Spec 6.3), and admin-con's next hello declares
+/// prompt box and Seed draw the form (Spec 6.4), and admin-con's next hello declares
 /// them, written on the row at that admission. Pressed again with every
 /// granted verb this connection can carry inside the ceiling, it is refused
 /// 403 with one record, and nothing closes.

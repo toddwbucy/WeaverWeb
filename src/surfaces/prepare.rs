@@ -9,7 +9,7 @@
 //! as every reading page is, no grant answered exactly as an unknown agent,
 //! and the old address `GET /agents/{agent}/prepare` answers 303 there:
 //!
-//! - **The system prompt box**, moved whole from the Loop page with its
+//! - **The system prompt box**, moved whole from the old Loop page with its
 //!   routes under `/agents/{agent}/prepare/...` (`surfaces::prompt_box`),
 //!   loaded through htmx from its own address, a plain link drawing it on a
 //!   page of its own without script.
@@ -106,9 +106,8 @@ fn entry_of(query: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// **The loop's address**, read here and written by `surfaces::loop_page`: its
-/// `database=open` is the database's own address, which stays when the board
-/// goes.
+/// **The loop's old address**: its `database=open` leads to the database's
+/// page, and any other of its queries to the data cycle.
 pub const LOOP_ADDRESS: &str = "/agents/{agent}/loop";
 /// Declaring an entry's address.
 pub const DECLARE_PATH: &str = "/agents/{agent}/prepare/entries";
@@ -150,6 +149,11 @@ pub const SEED_REPLACES: &str = "A seed replaces all of the agent's state: its s
 /// A write's outcome where the page could not be read again after it.
 pub const NOT_READ_AGAIN: &str = "The entries could not be read again; read the page again.";
 
+/// **The old Loop page's addresses**, kept for a bookmark alone: its panes,
+/// its drafts and every answer its buttons drew. Each leads to the data cycle,
+/// the loop open in it, where a loop is saved and installed.
+const RETIRED_LOOP_PATH: &str = "/agents/{agent}/loop/{*rest}";
+
 /// The page's routes and the system prompt box's, merged into the reading
 /// surface's.
 pub fn routes(seams: Seams) -> Router<Store> {
@@ -158,6 +162,7 @@ pub fn routes(seams: Seams) -> Router<Store> {
     let (prompt_seams, seed_seams, restore_seams) = (seams.clone(), seams.clone(), seams.clone());
     let (prompt_save_seams, loop_seams) = (seams.clone(), seams);
     Router::new()
+        .route(RETIRED_LOOP_PATH, axum::routing::get(to_the_loop))
         .route(
             LOOP_ADDRESS,
             axum::routing::get(
@@ -284,6 +289,23 @@ pub fn routes(seams: Seams) -> Router<Store> {
                 },
             ),
         )
+}
+
+/// **A retired address of the old Loop page leads to the data cycle**, the
+/// loop open in it, the agent's identity parsed first (400) and nothing read.
+async fn to_the_loop(Path(at): Path<std::collections::HashMap<String, String>>) -> Response {
+    match at
+        .get("agent")
+        .filter(|a| crate::store::identity::is_agent_id(a))
+    {
+        Some(agent) => axum::response::Redirect::to(&format!("/agents/{agent}/cycle?open=loop"))
+            .into_response(),
+        None => (
+            StatusCode::BAD_REQUEST,
+            "the agent asked for is not of its identity's shape",
+        )
+            .into_response(),
+    }
 }
 
 /// **The fields of a form**, each named in `names` and given at most once,
@@ -666,7 +688,8 @@ struct Page {
     label: String,
     roles: String,
     steps: Vec<RailStep>,
-    /// **The Claude Code panel** (Spec 6.3, 6.4), shared with the Loop page.
+    /// **The Claude Code panel** (Spec 6.3, 6.4), shared with the agent's Claude
+    /// Code page.
     claude: ClaudePanel,
     s: seed::SeedView,
     e: EntriesView,
@@ -1015,7 +1038,7 @@ pub async fn database(
 }
 
 /// **The rule under Claude Code's title on this page** (Spec 6.4).
-pub const CLAUDE_RULES: &str = "Prepares this agent's state and edits its loop's files: a change of state lands as the entry's next draft or is held here for you. Nothing reaches the agent until Seed, or Assemble, Install and Reload.";
+pub const CLAUDE_RULES: &str = "Prepares this agent's state and edits its loop's files: a change of state lands as the entry's next draft or is held here for you. Nothing reaches the agent until you press Seed, or save a version of the loop, install it and load the agent.";
 
 /// **The page, or the entries' box where htmx asked, read for a reader**
 /// at `status` with `said`: a person without a grant meets the unknown
@@ -1090,8 +1113,7 @@ async fn answered(
     }
     let read = async {
         let chrome = super::Chrome::of(store, &reader.person).await?;
-        // **The rail shows the setup as it stands now**, for an admin, as
-        // the Loop page's does.
+        // **The rail shows the setup as it stands now**, for an admin.
         let setup = if admin {
             store.setup_of_agent(reader.id.as_str()).await?
         } else {

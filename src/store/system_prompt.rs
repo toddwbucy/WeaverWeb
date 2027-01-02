@@ -1,6 +1,6 @@
 //! conforms: web-the-system-prompt-is-saved-in-weaver-web
 //!
-//! **The system prompt's saved versions** (Spec 6.3, 7.5; migration
+//! **The system prompt's saved versions** (Spec 6.4, 7.5; migration
 //! `0064`; the operator's word of 2026-12-08): the System prompt box takes
 //! text on every agent, and Save keeps it in this store, versioned per
 //! agent, with the person, the time and the SHA-256. A later save is a new

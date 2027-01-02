@@ -444,19 +444,11 @@ pub(crate) async fn rig_boxed(
     Some((rig, fake, base, cache))
 }
 
-/// An admin and a setup begun by them, its box not paired.
-pub(crate) async fn setup_unpaired_of(rig: &Rig, name: &str) -> (String, String) {
-    let (_, ada) = admin(&rig.app, rig.store(), &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, name).await;
-    (ada, setup.unwrap())
-}
-
 /// An admin and a setup begun by them, its box paired, so its declaration
 /// is open.
 pub(crate) async fn setup_of(rig: &Rig, name: &str) -> (String, String) {
     let (_, ada) = admin(&rig.app, rig.store(), &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, name).await;
-    let setup = setup.unwrap();
+    let setup = begin(rig.store(), &ada, name).await;
     crate::setup_tests::paired(rig.store(), &setup).await;
     (ada, setup)
 }

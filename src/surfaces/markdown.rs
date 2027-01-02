@@ -1,4 +1,4 @@
-//! **Claude Code's reply read as markdown** (Spec 6.3; the operator's walk
+//! **Claude Code's reply read as markdown** (Spec 2.16; the operator's walk
 //! of 2026-12-10, which found the column's reply and its tool lines read as
 //! one block of monospaced text; the Planner's answer D4 of the same day).
 //!
@@ -68,7 +68,7 @@ mod tests {
     use super::*;
 
     /// **A reply's markdown is drawn, and nothing in it is markup of its
-    /// own** (Spec 6.3): headings, emphasis, lists, a table and code are
+    /// own** (Spec 2.16): headings, emphasis, lists, a table and code are
     /// drawn as such; raw HTML, inline or a block, is escaped text; a link
     /// is its words and its address in code, an image its alternative text
     /// and its address, with no `<a>`, no `<img>` and no element a reply

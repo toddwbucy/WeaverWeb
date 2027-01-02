@@ -1,9 +1,7 @@
-//! conforms: web-the-pairing-page-reads-an-entry-in-crockfords-form-and-a-malformed-entry-is-no-miss
 //! conforms: web-a-pairing-naming-a-live-box-and-name-is-refused-and-retires-nothing
 //! conforms: web-a-lost-word-writes-no-row
-//! conforms: web-on-unknown-the-pairing-page-shows-what-the-write-made
-//! conforms: web-a-rows-box-changes-only-through-the-replace-box-write
-//! conforms: web-setup-describe-answers-replacement-true-after-a-replace-box-write-alone
+//! conforms: web-every-pairing-writes-a-new-row-and-no-write-moves-a-rows-box
+//! conforms: web-setup-describe-answers-replacement-false-always
 //! conforms: web-a-setup-ask-is-refused-while-its-credentials-connection-stands-and-counts-for-nothing-in-presence
 //! conforms: web-the-setup-keeps-the-latest-report-of-each-stage-verbatim
 //! conforms: web-an-adopted-pair-connects
@@ -11,7 +9,7 @@
 //! conforms: web-describes-laying-names-an-adapter-only-where-the-tuple-holds-one
 //!
 //! **An appliance's enrollment, the exchange** (Spec 8.2): a code's entry on
-//! the pairing page, against the real listener, with the box's half
+//! the Pair step, against the real listener, with the box's half
 //! (`link::pair_client`) as the box and an admin's session as the operator,
 //! and the commands on the box (`link::box_commands`) end to end, with the
 //! setup connection's two asks (Spec 8.3) under the config `adopt` completed.
@@ -224,26 +222,26 @@ impl Enrolling for crate::setup_tests::Rig {
     }
 }
 
-/// The code's entry as the page posts it, the comparison confirmed.
+/// `code` entered on the Pair step for the one appliance that waits, its
+/// agent named `name`, the comparison confirmed.
 async fn enter(
     rig: &impl Enrolling,
     session: &str,
-    setup: &str,
+    name: &str,
     code: &str,
-    replace: Option<&AgentId>,
 ) -> (StatusCode, axum::http::HeaderMap, String) {
-    let mut fields = vec![("compared", "on"), ("code", code)];
-    if let Some(id) = replace {
-        fields.push(("replace", id.as_str()));
-    }
-    send_as(
-        rig.app(),
-        "POST",
-        &format!("/pair/{setup}/code"),
-        Some(form(&fields)),
-        session,
-    )
-    .await
+    let waiting = rig.listener().waiting();
+    assert_eq!(waiting.len(), 1, "one appliance waits");
+    finalize(rig, session, name, &waiting[0].handle, code).await
+}
+
+/// The setup a pairing of `name` made.
+pub(crate) async fn setup_made(s: &Store, name: &str) -> String {
+    sqlx::query_scalar("SELECT setup_id FROM agent_setup WHERE name = $1")
+        .bind(name)
+        .fetch_one(&s.pool)
+        .await
+        .expect("the pairing made one setup")
 }
 
 /// **What the box does with the answer**: the box's word, then the last
@@ -254,8 +252,6 @@ pub(crate) enum Box {
     Whole,
     /// Close before the word.
     NoWord,
-    /// Send the word and close, reading no last word: the box's unknown.
-    WordThenGone,
 }
 
 /// The box's side of one exchange, run beside the entry: what it heard,
@@ -269,10 +265,6 @@ pub(crate) async fn the_box(mut dialed: Dialed, does: Box) -> (Heard, Option<Las
     }
     match does {
         Box::NoWord => (heard, None),
-        Box::WordThenGone => {
-            dialed.written().await.unwrap();
-            (heard, None)
-        }
         Box::Whole => {
             dialed.written().await.unwrap();
             let last = dialed.last_word().await;
@@ -346,68 +338,6 @@ async fn rows_named(s: &Store, name: &str) -> i64 {
         .unwrap()
 }
 
-/// **The Pair page shows Weaver Web's fingerprint in four rows of four
-/// groups**, as the appliance's setup script shows it, so the two are
-/// compared row by row: the sixteen groups the box's `waiting` line
-/// carries, four to a row, in order.
-#[tokio::test]
-async fn the_pair_page_shows_the_fingerprint_in_four_rows_of_four_groups() {
-    let Some(rig) = rig().await else { return };
-    let s = rig.store();
-    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let pairing = page(&rig.app, &format!("/pair/{}", setup.unwrap()), &ada).await;
-    let grouped = grouped(&rig.authority.fingerprint());
-    let groups: Vec<&str> = grouped.split(' ').collect();
-    assert_eq!(groups.len(), 16);
-    let rows: Vec<String> = groups.chunks(4).map(|row| row.join(" ")).collect();
-    assert!(
-        pairing.contains(&format!(
-            r#"<tr><th>Weaver Web's fingerprint</th><td class="mono">{}</td></tr>"#,
-            rows.join("<br>")
-        )),
-        "{pairing}"
-    );
-    assert!(!pairing.contains(&grouped), "not one line: {pairing}");
-}
-
-/// **The Pair page lists the waiting box as it claims**: with none
-/// waiting, it says so and draws no table; with a box dialed, a row of the
-/// name the box claims, its peer address and its wait, under the table's
-/// three headings, and the code's field beside it.
-#[tokio::test]
-async fn the_pair_page_lists_the_waiting_box_as_it_claims() {
-    let Some(rig) = rig().await else { return };
-    let s = rig.store();
-    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let uri = format!("/pair/{}", setup.unwrap());
-    let none = page(&rig.app, &uri, &ada).await;
-    assert!(
-        none.contains("<p>No box is waiting. The appliance's setup script dials Weaver Web's address, above, and shows a short code and Weaver Web's fingerprint.</p>"),
-        "{none}"
-    );
-    assert!(!none.contains("<th>Peer address</th>"), "{none}");
-    let keys = box_keys("box-a");
-    let dialed = dial(&rig, &keys.claim).await;
-    let waiting = page(&rig.app, &uri, &ada).await;
-    assert!(
-        waiting.contains(
-            "<thead><tr><th>Box, as it claims</th><th>Peer address</th><th>Waited</th></tr></thead>"
-        ),
-        "{waiting}"
-    );
-    assert!(
-        waiting.contains(
-            r#"<tr><td class="mono">box-a</td><td class="mono">127.0.0.1</td><td>0 min "#
-        ),
-        "{waiting}"
-    );
-    assert!(!waiting.contains("No box is waiting"), "{waiting}");
-    assert!(waiting.contains(r#"name="code""#), "{waiting}");
-    drop(dialed);
-}
-
 /// **A pairing issues one certificate and leaves the gate not enrolled**
 /// (Spec 2.12, 8.2): the row's admin plane live, signed over the box's own
 /// key, its gate plane `none` with no fingerprint and no authority, its
@@ -431,15 +361,17 @@ async fn a_pairing_issues_one_certificate_and_leaves_the_gate_not_enrolled() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (ada_id, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
     let keys = box_keys("box-a");
     let dialed = dial(&rig, &keys.claim).await;
     let code = dialed.code().to_string();
     let the_box = tokio::spawn(the_box(dialed, Box::Whole));
-    let (status, headers, body) = enter(&rig, &ada, &setup, &code, None).await;
+    let (status, headers, body) = enter(&rig, &ada, "karl", &code).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    assert_eq!(headers[header::LOCATION], format!("/pair/{setup}"));
+    let setup = setup_made(s, "karl").await;
+    assert_eq!(
+        headers[header::LOCATION],
+        format!("/workbench/make/{setup}")
+    );
     let (heard, last) = the_box.await.unwrap();
     assert_eq!(last, Some(LastWord::Paired));
     let answer = answer_of(&heard);
@@ -491,7 +423,7 @@ async fn a_pairing_issues_one_certificate_and_leaves_the_gate_not_enrolled() {
     );
     assert!(
         pairing.contains(&format!(
-            r#"<p>Paired: <span class="mono">{}</span>, by pair. The appliance's setup script now lays the agent's account and its folder under this name, then finishes the box's side.</p>"#,
+            r#"<p>Paired: <span class="mono">{}</span>. The appliance's setup script laid the agent's account and its folder under this name.</p>"#,
             id.as_str()
         )),
         "{pairing}"
@@ -566,85 +498,6 @@ async fn a_pairing_issues_one_certificate_and_leaves_the_gate_not_enrolled() {
     assert!(register.contains("<td>not enrolled</td>"), "{register}");
 }
 
-/// **The page reads an entry in Crockford's form, and a malformed entry is
-/// no miss** (Spec 8.2): answered as malformed, no record and no count. A
-/// well-formed code that matches no waiting box is one refusal record
-/// naming the setup and never the code, and a miss; five close the field,
-/// kept on the setup row, so the right code is refused while it is closed.
-///
-/// Perturbation: count a malformed entry as a miss, and the count moves.
-#[tokio::test]
-async fn a_malformed_entry_is_no_miss_and_five_misses_close_the_field() {
-    let Some(rig) = rig().await else { return };
-    let s = rig.store();
-    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
-
-    let (status, _, body) = enter(&rig, &ada, &setup, "HWX5U0F74A", None).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(
-        pair_audit(s, "pair").await,
-        (0, 0, 0),
-        "a malformed entry wrote a record"
-    );
-    assert_eq!(s.setup(&setup).await.unwrap().unwrap().code_misses, 0);
-
-    // No confirmation of the fingerprints: refused before anything.
-    let (status, _, _) = send_as(
-        &rig.app,
-        "POST",
-        &format!("/pair/{setup}/code"),
-        Some(form(&[("code", "HWX5R 0F74A")])),
-        &ada,
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(pair_audit(s, "pair").await, (0, 0, 0));
-
-    let keys = box_keys("box-a");
-    let dialed = dial(&rig, &keys.claim).await;
-    let right = dialed.code().to_string();
-    let wrong = if right.starts_with('0') {
-        "1111111111"
-    } else {
-        "0000000000"
-    };
-    for miss in 1..=5 {
-        let (status, _, body) = enter(&rig, &ada, &setup, wrong, None).await;
-        assert_eq!(status, StatusCode::CONFLICT, "{body}");
-        assert_eq!(
-            pair_audit(s, "pair").await,
-            (0, 0, miss),
-            "one refusal record per miss"
-        );
-    }
-    let refusals: Vec<String> = sqlx::query_scalar(
-        "SELECT refusal FROM audit WHERE action = 'pair' AND refusal IS NOT NULL",
-    )
-    .fetch_all(&s.pool)
-    .await
-    .unwrap();
-    assert!(refusals.iter().all(|r| !r.contains(wrong)), "{refusals:?}");
-    let closed = s.setup(&setup).await.unwrap().unwrap();
-    assert!(
-        closed.code_closed(chrono::Utc::now()),
-        "five misses close the field"
-    );
-    assert_eq!(closed.code_misses, 0, "the count starts again");
-    let (status, _, body) = enter(&rig, &ada, &setup, &right, None).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert!(body.contains("five misses"), "{body}");
-    assert_eq!(rows_named(s, "karl").await, 0);
-    let pairing = page(&rig.app, &format!("/pair/{setup}"), &ada).await;
-    assert!(
-        pairing.contains("Five misses closed the code field"),
-        "{pairing}"
-    );
-    assert!(!pairing.contains(r#"name="code""#), "{pairing}");
-    drop(dialed);
-}
-
 /// Whether the authority lock is free, taken and given back at once on
 /// one connection.
 async fn authority_lock_free(s: &Store) -> bool {
@@ -677,8 +530,6 @@ async fn the_authority_lock_is_held_across_the_boxs_word() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
     let keys = box_keys("box-a");
     let mut dialed = dial(&rig, &keys.claim).await;
     let code = dialed.code().to_string();
@@ -689,7 +540,7 @@ async fn the_authority_lock_is_held_across_the_boxs_word() {
         (heard, free, dialed.last_word().await)
     };
     let ((status, _, body), (heard, free, last)) =
-        tokio::join!(enter(&rig, &ada, &setup, &code, None), the_box);
+        tokio::join!(enter(&rig, &ada, "karl", &code), the_box);
     assert!(matches!(heard, Heard::Answer(_)), "{heard:?}");
     assert!(!free, "the lock was free while the box held its answer");
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
@@ -704,110 +555,6 @@ async fn the_authority_lock_is_held_across_the_boxs_word() {
     }
 }
 
-/// **Entries at once for one setup compare one at a time, and none past
-/// the fifth miss** (Spec 8.2): twelve wrong entries sent together count
-/// exactly five misses, each one record, and close the field; the seven
-/// after the fifth find it closed and compare nothing; and the box's own
-/// code is then refused while the field is closed.
-///
-/// Perturbation: read the field without the setup row's lock, and every
-/// entry compares, so the count runs past five.
-#[tokio::test]
-async fn entries_at_once_count_five_misses_and_compare_none_past_them() {
-    let Some(rig) = rig().await else { return };
-    let s = rig.store();
-    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
-    let keys = box_keys("box-a");
-    let dialed = dial(&rig, &keys.claim).await;
-    let right = dialed.code().to_string();
-    let wrong = if right.starts_with('0') {
-        "1111111111"
-    } else {
-        "0000000000"
-    };
-    let mut entries = tokio::task::JoinSet::new();
-    for _ in 0..12 {
-        let (app, ada, setup) = (rig.app.clone(), ada.clone(), setup.clone());
-        entries.spawn(async move {
-            send_as(
-                &app,
-                "POST",
-                &format!("/pair/{setup}/code"),
-                Some(form(&[("compared", "on"), ("code", wrong)])),
-                &ada,
-            )
-            .await
-        });
-    }
-    while let Some(answer) = entries.join_next().await {
-        let (status, _, body) = answer.unwrap();
-        assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    }
-    let refusals = |why: &'static str| async move {
-        sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM audit WHERE action = 'pair' AND refusal = $1",
-        )
-        .bind(why)
-        .fetch_one(&s.pool)
-        .await
-        .unwrap()
-    };
-    assert_eq!(
-        refusals("the code matches no waiting box").await,
-        5,
-        "exactly five misses compare"
-    );
-    assert_eq!(refusals("the code field is closed").await, 7);
-    let closed = s.setup(&setup).await.unwrap().unwrap();
-    assert!(closed.code_closed(chrono::Utc::now()));
-    assert_eq!(closed.code_misses, 0, "the count runs past five");
-    let (status, _, body) = enter(&rig, &ada, &setup, &right, None).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert!(body.contains("five misses"), "{body}");
-    assert_eq!(rows_named(s, "karl").await, 0);
-    drop(dialed);
-}
-
-/// **The exchange's first step refuses a field five misses closed**
-/// (Spec 8.2), a second guard beside the entry's lock: the box would read
-/// `setup_closed`.
-///
-/// Perturbation: drop the field from step 1's check, and the pairing
-/// stands.
-#[tokio::test]
-async fn the_first_step_refuses_a_closed_field() {
-    let Some(rig) = rig().await else { return };
-    let s = rig.store();
-    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
-    let id: AgentId = s.mint_key("ag").await.unwrap().parse().unwrap();
-    let act = crate::link::register::PairingAct::Pair(id);
-    let pairing = crate::link::register::Pairing {
-        setup_id: &setup,
-        act: &act,
-        r#box: "box-a",
-        name: "karl",
-        begun_by: None,
-    };
-    let mut conn = s.pool.acquire().await.unwrap();
-    let open = Store::pairing_check_on(&mut conn, &pairing).await.unwrap();
-    assert_eq!(open, Ok(()));
-    sqlx::query("UPDATE agent_setup SET code_closed_until = now() + interval '10 minutes' WHERE setup_id = $1")
-        .bind(&setup)
-        .execute(&s.pool)
-        .await
-        .unwrap();
-    let closed = Store::pairing_check_on(&mut conn, &pairing).await.unwrap();
-    assert_eq!(
-        closed,
-        Err(crate::link::register::PairingRefusal::FieldClosed)
-    );
-    assert_eq!(closed.unwrap_err().reason(), "setup_closed");
-}
-
 /// **A matched box hears heartbeats while its exchange waits on the
 /// authority lock, and pairs once the lock is free** (Spec 8.2): another
 /// write holds the lock past four of the box's cadences, the box's silence.
@@ -819,14 +566,12 @@ async fn a_box_whose_exchange_waits_on_the_authority_lock_hears_heartbeats() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
     let keys = box_keys("box-a");
     let dialed = dial(&rig, &keys.claim).await;
     let code = dialed.code().to_string();
     let the_box = tokio::spawn(the_box(dialed, Box::Whole));
     let held = s.authority_lock().await.unwrap();
-    let ((status, _, body), ()) = tokio::join!(enter(&rig, &ada, &setup, &code, None), async {
+    let ((status, _, body), ()) = tokio::join!(enter(&rig, &ada, "karl", &code), async {
         // Past four cadences of the box's, the silence bound itself.
         tokio::time::sleep(SILENCE + Duration::from_secs(2)).await;
         drop(held);
@@ -854,14 +599,12 @@ async fn a_box_whose_exchange_waits_past_its_life_is_refused_busy() {
             ..Default::default()
         });
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
     let keys = box_keys("box-a");
     let dialed = dial(&rig, &keys.claim).await;
     let code = dialed.code().to_string();
     let the_box = tokio::spawn(the_box(dialed, Box::Whole));
     let held = s.authority_lock().await.unwrap();
-    let entered = tokio::time::timeout(SOON, enter(&rig, &ada, &setup, &code, None)).await;
+    let entered = tokio::time::timeout(SOON, enter(&rig, &ada, "karl", &code)).await;
     drop(held);
     let (status, _, body) = entered.expect("the entry is answered within the box's life");
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
@@ -872,7 +615,7 @@ async fn a_box_whose_exchange_waits_past_its_life_is_refused_busy() {
         "the box heard {heard:?}"
     );
     assert_eq!(rows_named(s, "karl").await, 0);
-    assert!(s.setup(&setup).await.unwrap().unwrap().in_pairing_step());
+    assert_eq!(setups_named(s, "karl").await, 0);
 }
 
 /// **The box hears heartbeats while the pairing's write runs** (Spec 8.2,
@@ -885,20 +628,19 @@ async fn a_box_whose_exchange_waits_past_its_life_is_refused_busy() {
 async fn a_box_whose_pairings_write_waits_hears_heartbeats_and_paired() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
-    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
+    let (ada_id, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
     let keys = box_keys("box-a");
     let mut dialed = dial(&rig, &keys.claim).await;
     let code = dialed.code().to_string();
     let the_box = async {
         let heard = tokio::time::timeout(SOON, dialed.next()).await.unwrap();
         assert!(matches!(heard, Heard::Answer(_)), "the box heard {heard:?}");
-        // Step 6 reads the setup's row under its lock, so it waits on this
-        // one.
+        // Step 6 writes an open setup of the name, one alone, so it waits on
+        // this one until it is given up.
         let mut held = s.pool.begin().await.unwrap();
-        sqlx::query("SELECT 1 FROM agent_setup WHERE setup_id = $1 FOR UPDATE")
-            .bind(&setup)
+        sqlx::query("INSERT INTO agent_setup (setup_id, name, begun_by) VALUES ($1, 'karl', $2)")
+            .bind(s.mint_key("st").await.unwrap())
+            .bind(&ada_id)
             .execute(&mut *held)
             .await
             .unwrap();
@@ -909,51 +651,9 @@ async fn a_box_whose_pairings_write_waits_hears_heartbeats_and_paired() {
         });
         last
     };
-    let ((status, _, body), last) = tokio::join!(enter(&rig, &ada, &setup, &code, None), the_box);
+    let ((status, _, body), last) = tokio::join!(enter(&rig, &ada, "karl", &code), the_box);
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     assert_eq!(last, LastWord::Paired);
-}
-
-/// **A pairing naming a live box and name is refused and retires
-/// nothing** (Spec 8.2, step 1): the box hears `box_and_name_live`, the
-/// live row keeps its credentials and its version, and no row is added.
-///
-/// Perturbation: write the pairing's row through registration's insert,
-/// which retires the live row of the same box and name.
-#[tokio::test]
-async fn a_pairing_naming_a_live_box_and_name_is_refused_and_retires_nothing() {
-    let Some(rig) = rig().await else { return };
-    let s = rig.store();
-    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let live = registered(s, "box-a", "karl", &rig.authority).await;
-    let before = s.agent(&live).await.unwrap().unwrap();
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
-    let keys = box_keys("box-a");
-    let dialed = dial(&rig, &keys.claim).await;
-    let code = dialed.code().to_string();
-    let the_box = tokio::spawn(the_box(dialed, Box::Whole));
-    let (status, _, body) = enter(&rig, &ada, &setup, &code, None).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert!(
-        body.contains(r#"retire it on <a href="/admin/agents">the register</a>"#),
-        "the register's retire is offered: {body}"
-    );
-    let (heard, _) = the_box.await.unwrap();
-    assert!(
-        matches!(&heard, Heard::Refused(reason) if reason == "box_and_name_live"),
-        "{heard:?}"
-    );
-    let after = s.agent(&live).await.unwrap().unwrap();
-    assert_eq!(
-        after.gate.state,
-        CredentialState::Live,
-        "the live row was retired"
-    );
-    assert_eq!(after.admin.state, CredentialState::Live);
-    assert_eq!(after.version, before.version);
-    assert_eq!(rows_named(s, "karl").await, 1);
-    assert!(s.setup(&setup).await.unwrap().unwrap().paired.is_none());
 }
 
 /// **A certificate is signed only over a request whose own signature
@@ -968,14 +668,12 @@ async fn a_request_whose_signature_is_another_keys_is_refused_at_the_exchange() 
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
     let mut keys = box_keys("box-a");
     keys.claim.admin_request = crate::link::request::tests::signed_by_another_key(&keys.admin);
     let dialed = dial(&rig, &keys.claim).await;
     let code = dialed.code().to_string();
     let the_box = tokio::spawn(the_box(dialed, Box::Whole));
-    let (status, _, body) = enter(&rig, &ada, &setup, &code, None).await;
+    let (status, _, body) = enter(&rig, &ada, "karl", &code).await;
     let (heard, _) = the_box.await.unwrap();
     assert!(
         matches!(&heard, Heard::Refused(reason) if reason == "request_refused"),
@@ -995,15 +693,13 @@ async fn a_request_of_another_kind_is_refused_at_the_exchange() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
     let mut keys = box_keys("box-a");
     keys.claim.admin_request =
         request_of(&KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).unwrap());
     let dialed = dial(&rig, &keys.claim).await;
     let code = dialed.code().to_string();
     let the_box = tokio::spawn(the_box(dialed, Box::Whole));
-    let (status, _, body) = enter(&rig, &ada, &setup, &code, None).await;
+    let (status, _, body) = enter(&rig, &ada, "karl", &code).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     let (heard, _) = the_box.await.unwrap();
     assert!(
@@ -1024,13 +720,11 @@ async fn a_lost_word_writes_no_row() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
     let keys = box_keys("box-a");
     let dialed = dial(&rig, &keys.claim).await;
     let code = dialed.code().to_string();
     let the_box = tokio::spawn(the_box(dialed, Box::NoWord));
-    let (status, _, body) = enter(&rig, &ada, &setup, &code, None).await;
+    let (status, _, body) = enter(&rig, &ada, "karl", &code).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.contains("nothing was written"), "{body}");
     assert!(
@@ -1044,9 +738,13 @@ async fn a_lost_word_writes_no_row() {
         0,
         "a row stands for an answer no box adopted"
     );
-    assert!(s.setup(&setup).await.unwrap().unwrap().paired.is_none());
-    assert!(
-        s.setup_reports(&setup).await.unwrap().is_empty(),
+    assert_eq!(setups_named(s, "karl").await, 0, "a setup stands");
+    let reports: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_setup_report")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        reports, 0,
         "a report stands for a pairing that wrote no row"
     );
     let failed: i64 = sqlx::query_scalar(
@@ -1058,139 +756,41 @@ async fn a_lost_word_writes_no_row() {
     assert_eq!(failed, 1);
 }
 
-/// **On unknown the pairing page shows what the write made** (Spec 8.2):
-/// after a committed `replace box` whose last word the box never read, the
-/// page shows the row's new box and the new certificates' fingerprints;
-/// after a write that did not commit, the old box and its credentials, and
-/// never the answer's fingerprints, which the box's unknown line carries
-/// whether the write committed or not.
+/// **A reset appliance is a new agent, and no write moves a row's box**
+/// (Spec 2.12, 8.2; the operator's ruling of 2026-11-27): an appliance pairs
+/// again under the name of a live agent, as a reset one does, its box
+/// another; the pairing writes a row of its own and leaves the first as it
+/// was, and the schema refuses an update that moves a row's box.
 ///
-/// Perturbation: draw the answer's fingerprints in the rows' place.
+/// Perturbation: retire the live row of the name as the new one lands, and
+/// the first is not as it was (measured 2027-01-02).
 #[tokio::test]
-async fn on_unknown_the_pairing_page_shows_what_the_write_made() {
-    let Some(rig) = rig().await else { return };
-    let s = rig.store();
-    let mut key = authenticator();
-    let (ada_id, ada) = admin(&rig.app, s, &mut key, "ada").await;
-
-    // A write that does not commit: the admin's session ends between the
-    // answer and the box's word, so step 6's re-check refuses.
-    let karl = registered(s, "box-old", "karl", &rig.authority).await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
-    let keys = box_keys("box-new");
-    let mut dialed = dial(&rig, &keys.claim).await;
-    let code = dialed.code().to_string();
-    let store = s.clone();
-    let person = ada_id.clone();
-    let lost = tokio::spawn(async move {
-        let heard = tokio::time::timeout(SOON, dialed.next()).await.unwrap();
-        sqlx::query(
-            "UPDATE session SET closed_at = now() WHERE person_id = $1 AND closed_at IS NULL",
-        )
-        .bind(&person)
-        .execute(&store.pool)
-        .await
-        .unwrap();
-        dialed.written().await.unwrap();
-        (heard, dialed.last_word().await)
-    });
-    let (status, _, body) = enter(&rig, &ada, &setup, &code, Some(&karl)).await;
-    let (heard, last) = lost.await.unwrap();
-    assert_eq!(last, LastWord::Unknown, "the box heard a last word");
-    let answer = answer_of(&heard);
-    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert!(body.contains("nothing was written"), "{body}");
-    assert!(
-        body.contains(&grouped(&"1".repeat(64))),
-        "the old box's credential: {body}"
-    );
-    assert!(body.contains("box-old"), "{body}");
-    assert!(
-        !body.contains(&grouped(&fingerprint_of(&answer.admin))),
-        "the page shows the answer's fingerprint: {body}"
-    );
-    let row = s.agent(&karl).await.unwrap().unwrap();
-    assert_eq!(row.r#box, "box-old");
-
-    // A committed replacement whose last word the box never read.
-    let (status, headers, _) = crate::sign_in_tests::sign_in(&rig.app, &mut key, "ada").await;
-    assert_eq!(status, StatusCode::OK);
-    let ada = crate::sign_in_tests::bearer(&headers);
-    let keys = box_keys("box-new");
-    let dialed = dial(&rig, &keys.claim).await;
-    let code = dialed.code().to_string();
-    let the_box = tokio::spawn(the_box(dialed, Box::WordThenGone));
-    let (status, _, body) = enter(&rig, &ada, &setup, &code, Some(&karl)).await;
-    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    let (heard, _) = the_box.await.unwrap();
-    let answer = answer_of(&heard);
-    let pairing = page(&rig.app, &format!("/pair/{setup}"), &ada).await;
-    assert!(
-        pairing.contains(&grouped(&fingerprint_of(&answer.admin))),
-        "{pairing}"
-    );
-    assert!(pairing.contains("box-new"), "{pairing}");
-    assert!(!pairing.contains(&grouped(&"1".repeat(64))), "{pairing}");
-}
-
-/// **A row's box changes only through the replace-box write, and the row
-/// keeps the box it held** (Spec 2.12, 8.2): the replacement keeps the
-/// row's identity, sets its box, revokes the old box's credentials and
-/// keeps the old box in the history; any other write moving a box is
-/// refused by the schema.
-///
-/// Perturbation: write the new box without the history's row, and the old
-/// box leaves the record.
-#[tokio::test]
-async fn a_replacement_keeps_the_box_the_row_held() {
+async fn a_reset_appliance_is_a_new_agent_and_no_rows_box_moves() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
     let karl = registered(s, "box-old", "karl", &rig.authority).await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
-    let pairing = page(&rig.app, &format!("/pair/{setup}"), &ada).await;
-    assert!(
-        pairing.contains(&format!(r#"name="replace" value="{}""#, karl.as_str())),
-        "the page asks whether to replace the live row's box: {pairing}"
-    );
-    assert!(pairing.contains("that box's credentials end"), "{pairing}");
-    let keys = box_keys("box-new");
-    let dialed = dial(&rig, &keys.claim).await;
+    let before = s.agent(&karl).await.unwrap().unwrap();
+    let dialed = dial(&rig, &box_keys("box-new").claim).await;
     let code = dialed.code().to_string();
     let the_box = tokio::spawn(the_box(dialed, Box::Whole));
-    let (status, _, body) = enter(&rig, &ada, &setup, &code, Some(&karl)).await;
+    let (status, _, body) = enter(&rig, &ada, "karl", &code).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     let (heard, last) = the_box.await.unwrap();
     assert_eq!(last, Some(LastWord::Paired));
-    let answer = answer_of(&heard);
-    assert_eq!(answer.agent_id, karl.as_str(), "the row keeps its identity");
-    let row = s.agent(&karl).await.unwrap().unwrap();
-    assert_eq!(row.r#box, "box-new");
+    assert_ne!(answer_of(&heard).agent_id, karl.as_str(), "a new identity");
+    assert_eq!(rows_named(s, "karl").await, 2);
+    let after = s.agent(&karl).await.unwrap().unwrap();
     assert_eq!(
-        row.admin.fingerprint.as_deref(),
-        Some(fingerprint_of(&answer.admin).as_str())
+        (after.r#box.as_str(), after.version),
+        ("box-old", before.version)
     );
-    assert_eq!(row.gate.state, CredentialState::None);
-    assert!(row.setup_running);
-    let held = s.boxes_held(&karl).await.unwrap();
-    assert_eq!(
-        held.iter().map(|(b, _)| b.as_str()).collect::<Vec<_>>(),
-        ["box-old"],
-        "the old box left the record"
-    );
-    assert_eq!(rows_named(s, "karl").await, 1);
-    assert_eq!(
-        s.setup(&setup).await.unwrap().unwrap().paired,
-        Some((karl.as_str().to_owned(), "replace box".to_owned()))
-    );
-    assert_eq!(pair_audit(s, "replace box").await, (1, 1, 0));
+    assert_eq!(after.admin.state, CredentialState::Live);
     let moved = sqlx::query("UPDATE agent SET box = 'box-other' WHERE agent_id = $1")
         .bind(karl.as_str())
         .execute(&s.pool)
         .await;
-    assert!(moved.is_err(), "a box moved outside the replace-box write");
+    assert!(moved.is_err(), "a write moved a row's box");
 }
 
 // ---------------------------------------------------------------------------
@@ -1247,28 +847,25 @@ fn outcome_of(p: Printer<Vec<u8>, Vec<u8>>) -> (serde_json::Value, String) {
 
 /// **The box's three steps**, in `dir`: `admin-con request`, `pair`
 /// against the rig's listener with its code entered through the page, and
-/// `admin-con adopt`. Answers the answer `pair` wrote.
+/// `admin-con adopt`. Answers the answer `pair`
+/// wrote and the setup the pairing made.
 pub(crate) async fn enrolled_on_box(
     rig: &impl Enrolling,
     session: &str,
-    setup: &str,
     dir: &std::path::Path,
     r#box: &str,
-    replace: Option<&AgentId>,
-) -> AnswerFile {
-    enrolled_on_box_as(rig, session, setup, dir, r#box, replace, "karl").await
+) -> (AnswerFile, String) {
+    enrolled_on_box_as(rig, session, dir, r#box, "karl").await
 }
 
-/// `enrolled_on_box` for a setup whose agent is named `agent`.
+/// `enrolled_on_box` for an agent named `agent`.
 pub(crate) async fn enrolled_on_box_as(
     rig: &impl Enrolling,
     session: &str,
-    setup: &str,
     dir: &std::path::Path,
     r#box: &str,
-    replace: Option<&AgentId>,
     agent: &str,
-) -> AnswerFile {
+) -> (AnswerFile, String) {
     let mut p = captured();
     let config = dir.join("admin-con.toml");
     assert_eq!(
@@ -1313,8 +910,14 @@ pub(crate) async fn enrolled_on_box_as(
     );
     assert!(waiting["expires_in_secs"].as_u64().unwrap() > 0);
     let code = waiting["code"].as_str().unwrap().to_owned();
-    let (status, _, body) = enter(rig, session, setup, &code, replace).await;
+    let (status, headers, body) = enter(rig, session, agent, &code).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let setup = headers[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .strip_prefix("/workbench/make/")
+        .unwrap()
+        .to_owned();
     let ended = tokio::time::timeout(SOON, pair).await.unwrap().unwrap();
     assert_eq!(ended, Status::Done);
     let paired: serde_json::Value = serde_json::from_str(&heard.recv().await.unwrap()).unwrap();
@@ -1350,7 +953,7 @@ pub(crate) async fn enrolled_on_box_as(
     // Laid as the install's root program lays it: the connector's group,
     // 0640 (the test's own group standing for it).
     std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o640)).unwrap();
-    answer
+    (answer, setup)
 }
 
 /// `request`'s arguments for a key file at `key_file`, in the test's own
@@ -1446,10 +1049,8 @@ async fn an_adopted_admin_con_connects_and_its_row_reads_admin_alone() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
     let on_box = crate::test_dir::tempdir().unwrap();
-    let answer = enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None).await;
+    let (answer, _) = enrolled_on_box(&rig, &ada, on_box.path(), "box-a").await;
     let id: AgentId = answer.agent_id.parse().unwrap();
     let link = link_of(&on_box.path().join("admin-con.toml"));
     let connection = match link.connect(hello(Plane::Admin)).await {
@@ -1490,24 +1091,22 @@ async fn an_adopted_admin_con_connects_and_its_row_reads_admin_alone() {
     connection.close().await;
 }
 
-/// **`setup describe` answers `replacement` true after a replace-box
-/// write alone** (Spec 8.3): false after a `pair` and true after a
-/// `replace box`, under the replacement's own credential, and the replaced
-/// box's credential is refused. The drive setup reads no `replacement`
-/// (the operator's ruling of 2026-11-24).
+/// **`setup describe` answers `replacement` false always** (Spec 8.3; the
+/// operator's ruling of 2026-11-27, no pairing replaces a box): after a
+/// pairing, and under a row that an older setup's record says was paired as
+/// `replace box`.
 ///
-/// Perturbation: answer false after a replacement, and the test fails.
+/// Perturbation: read the member from the setup's record again, and the older
+/// record's describe answers true.
 #[tokio::test]
-async fn setup_describe_answers_replacement_after_replace_box_alone() {
+async fn setup_describe_answers_replacement_false_always() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
-    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, first) = begin(rig.store(), &ada, "karl").await;
-    let first = first.unwrap();
-    let old_box = crate::test_dir::tempdir().unwrap();
-    let answer = enrolled_on_box(&rig, &ada, &first, old_box.path(), "box-a", None).await;
-    let old_admin = old_box.path().join("admin-con.toml");
-    let (status, described) = describe(&old_admin).await;
+    let (ada_id, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    let on_box = crate::test_dir::tempdir().unwrap();
+    let (answer, first) = enrolled_on_box(&rig, &ada, on_box.path(), "box-a").await;
+    let config = on_box.path().join("admin-con.toml");
+    let (status, described) = describe(&config).await;
     assert_eq!(status, Status::Done, "{described}");
     assert_eq!(described["event"], "described");
     assert_eq!(described["replacement"], false);
@@ -1518,20 +1117,19 @@ async fn setup_describe_answers_replacement_after_replace_box_alone() {
     assert!(described.get("laying").is_none(), "{described}");
 
     confirmed_at_the_schema(s, &first).await;
-    let (_, _, second) = begin(rig.store(), &ada, "karl").await;
-    let second = second.unwrap();
-    let karl: AgentId = answer.agent_id.parse().unwrap();
-    let new_box = crate::test_dir::tempdir().unwrap();
-    let replaced = enrolled_on_box(&rig, &ada, &second, new_box.path(), "box-b", Some(&karl)).await;
-    assert_eq!(
-        replaced.agent_id, answer.agent_id,
-        "the row keeps its identity"
-    );
-    let (status, described) = describe(&new_box.path().join("admin-con.toml")).await;
+    sqlx::query(
+        "INSERT INTO agent_setup (setup_id, name, begun_by, agent_id, paired_as, paired_at) \
+         VALUES ($1, 'karl', $2, $3, 'replace box', now())",
+    )
+    .bind(s.mint_key("st").await.unwrap())
+    .bind(&ada_id)
+    .bind(&answer.agent_id)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let (status, described) = describe(&config).await;
     assert_eq!(status, Status::Done, "{described}");
-    assert_eq!(described["replacement"], true);
-    let (status, refused) = describe(&old_admin).await;
-    assert_eq!(status, Status::Refused, "{refused}");
+    assert_eq!(described["replacement"], false);
 }
 
 /// **A setup ask is refused while its credential's connection stands, but
@@ -1551,10 +1149,8 @@ async fn a_setup_ask_beside_a_standing_connection_is_refused_but_a_describe_and_
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
     let on_box = crate::test_dir::tempdir().unwrap();
-    let answer = enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None).await;
+    let (answer, setup) = enrolled_on_box(&rig, &ada, on_box.path(), "box-a").await;
     let id: AgentId = answer.agent_id.parse().unwrap();
     let admin_config = on_box.path().join("admin-con.toml");
     for _ in 0..2 {
@@ -1646,10 +1242,8 @@ async fn a_describe_is_one_per_row_and_never_holds_admin_con_off() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
     let on_box = crate::test_dir::tempdir().unwrap();
-    let answer = enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None).await;
+    let (answer, _) = enrolled_on_box(&rig, &ada, on_box.path(), "box-a").await;
     let id: AgentId = answer.agent_id.parse().unwrap();
     let admin_config = on_box.path().join("admin-con.toml");
     rig.listener.set_setup_answer_bound(Duration::from_secs(3));
@@ -1726,10 +1320,8 @@ async fn the_setup_keeps_its_one_report_verbatim_a_second_run_replacing_it() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
     let on_box = crate::test_dir::tempdir().unwrap();
-    let answer = enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None).await;
+    let (answer, setup) = enrolled_on_box(&rig, &ada, on_box.path(), "box-a").await;
     let admin_config = on_box.path().join("admin-con.toml");
     let first = "{ \"cards\" : [1,  2] }\n";
     let again = "{\"cards\":[],\"disks\":[{\"model\":\"\\u00e9\"}]}";
@@ -1877,130 +1469,6 @@ async fn a_pair_whose_waiting_line_is_not_delivered_ends_at_once() {
     }
 }
 
-/// **The fifth miss closes the field for ten minutes from the miss** (Spec
-/// 8.2), not from the moment its entry began waiting: an entry that holds
-/// the field two seconds before its miss still leaves the field closed ten
-/// minutes past the store's clock at the miss.
-///
-/// Perturbation: take the transaction's start, `now()`, as the miss's
-/// time, and the closure ends two seconds short.
-#[tokio::test]
-async fn the_fifth_miss_closes_the_field_for_ten_minutes_from_the_miss() {
-    let Some(rig) = rig().await else { return };
-    let s = rig.store();
-    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
-    sqlx::query("UPDATE agent_setup SET code_misses = 4 WHERE setup_id = $1")
-        .bind(&setup)
-        .execute(&s.pool)
-        .await
-        .unwrap();
-    let (field, state) = s.code_field(&setup).await.unwrap();
-    assert!(matches!(state, crate::store::setup::Field::Open));
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    let at_the_miss: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
-        .fetch_one(&s.pool)
-        .await
-        .unwrap();
-    assert!(
-        field.missed().await.unwrap(),
-        "the fifth miss closes the field"
-    );
-    let until: chrono::DateTime<chrono::Utc> =
-        sqlx::query_scalar("SELECT code_closed_until FROM agent_setup WHERE setup_id = $1")
-            .bind(&setup)
-            .fetch_one(&s.pool)
-            .await
-            .unwrap();
-    assert!(
-        until >= at_the_miss + chrono::Duration::minutes(10),
-        "closed until {until}, the miss at {at_the_miss}"
-    );
-}
-
-/// **The field is read as it stands once its lock is held**: a closure
-/// that ends while another transaction holds the setup's row reads as open
-/// to the entry that waited for it. The test waits until the entry's
-/// transaction is seen waiting on the row's lock, reads that it began
-/// before the closure ended, and lets the row go once the closure has
-/// passed, so the transaction's start falls inside the closure.
-///
-/// Perturbation: read the closure against the transaction's start, `now()`,
-/// and the waiting entry reads the field closed.
-#[tokio::test]
-async fn a_closure_that_ends_while_the_entry_waits_reads_open() {
-    let Some(rig) = rig().await else { return };
-    let s = rig.store();
-    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
-    let mut holder = s.pool.begin().await.unwrap();
-    sqlx::query(
-        "UPDATE agent_setup SET code_closed_until = clock_timestamp() + interval '2 seconds' \
-         WHERE setup_id = $1",
-    )
-    .bind(&setup)
-    .execute(&mut *holder)
-    .await
-    .unwrap();
-    holder.commit().await.unwrap();
-    let mut holder = s.pool.begin().await.unwrap();
-    sqlx::query("SELECT 1 FROM agent_setup WHERE setup_id = $1 FOR UPDATE")
-        .bind(&setup)
-        .execute(&mut *holder)
-        .await
-        .unwrap();
-    let waiting = {
-        let (s, setup) = (s.clone(), setup.clone());
-        tokio::spawn(async move { s.code_field(&setup).await.unwrap() })
-    };
-    let began_inside = tokio::time::timeout(SOON, async {
-        loop {
-            let began: Option<bool> = sqlx::query_scalar(
-                "SELECT a.xact_start < s.code_closed_until \
-                 FROM pg_stat_activity a, agent_setup s \
-                 WHERE a.datname = current_database() AND a.wait_event_type = 'Lock' \
-                 AND s.setup_id = $1",
-            )
-            .bind(&setup)
-            .fetch_optional(&s.pool)
-            .await
-            .unwrap();
-            if let Some(began) = began {
-                return began;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("the entry waits on the setup's row");
-    assert!(
-        began_inside,
-        "the entry's transaction began after the closure ended"
-    );
-    loop {
-        let passed: bool = sqlx::query_scalar(
-            "SELECT clock_timestamp() > code_closed_until FROM agent_setup WHERE setup_id = $1",
-        )
-        .bind(&setup)
-        .fetch_one(&s.pool)
-        .await
-        .unwrap();
-        if passed {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    holder.rollback().await.unwrap();
-    let (field, state) = tokio::time::timeout(SOON, waiting).await.unwrap().unwrap();
-    assert!(
-        matches!(state, crate::store::setup::Field::Open),
-        "the closure ended while the entry waited"
-    );
-    field.release().await.unwrap();
-}
-
 /// **The authority lock is waited for by the box's end alone** (Spec 8.2):
 /// one deadline spans the pool's checkout and the store's wait, so an end
 /// already past answers no lock though the lock is free, and the box is
@@ -2100,10 +1568,8 @@ async fn a_setup_ask_the_store_holds_past_the_bound_is_refused_and_lets_its_clai
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
     let on_box = crate::test_dir::tempdir().unwrap();
-    enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None).await;
+    let (_, setup) = enrolled_on_box(&rig, &ada, on_box.path(), "box-a").await;
     // A row paired before the report crossed with the pairing: its setup
     // holds none, so the held report is the only one that could land.
     sqlx::query("DELETE FROM agent_setup_report WHERE setup_id = $1")
@@ -2173,51 +1639,6 @@ async fn a_setup_ask_the_store_holds_past_the_bound_is_refused_and_lets_its_clai
     );
 }
 
-/// **An entry whose request is dropped once its code matched still pairs
-/// the box** (Spec 8.2): the match, its first record, the exchange and the
-/// outcome run in one task a dropped request cannot cut. The request is
-/// dropped while its first record is held, and the box still hears its
-/// answer and `paired`, one row standing for the name.
-///
-/// Perturbation: run the continuation from the match in the request's own
-/// future, and the dropped request takes the box's connection with it.
-#[tokio::test]
-async fn an_entry_dropped_once_its_code_matched_still_pairs_the_box() {
-    let Some(rig) = rig().await else { return };
-    let s = rig.store();
-    let (person, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
-    let keys = box_keys("box-a");
-    let dialed = dial(&rig, &keys.claim).await;
-    let code = dialed.code().to_string();
-    let the_box = tokio::spawn(the_box(dialed, Box::Whole));
-    let (read, release) = crate::admin_tests::hold(&crate::surfaces::admin::READ_HOLD, &person);
-    let entry = {
-        let (app, session, setup) = (rig.app.clone(), ada.clone(), setup.clone());
-        tokio::spawn(async move {
-            send_as(
-                &app,
-                "POST",
-                &format!("/pair/{setup}/code"),
-                Some(form(&[("compared", "on"), ("code", &code)])),
-                &session,
-            )
-            .await
-        })
-    };
-    tokio::time::timeout(SOON, read.notified())
-        .await
-        .expect("the entry matched and reached its first record");
-    entry.abort();
-    assert!(entry.await.unwrap_err().is_cancelled());
-    release.notify_one();
-    let (heard, last) = tokio::time::timeout(SOON, the_box).await.unwrap().unwrap();
-    assert!(matches!(heard, Heard::Answer(_)), "{heard:?}");
-    assert!(matches!(last, Some(LastWord::Paired)), "{last:?}");
-    assert_eq!(rows_named(s, "karl").await, 1);
-}
-
 /// **One deadline from the setup frame spans the admission and the store's
 /// answer, at the silence bound or `SETUP_ANSWER_SECS`, whichever is
 /// shorter** (Spec 8.3), so the box hears the refusal before it gives the
@@ -2234,10 +1655,8 @@ async fn a_setup_ask_whose_admission_waits_is_refused_within_the_boxs_bound() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
     let on_box = crate::test_dir::tempdir().unwrap();
-    let answer = enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None).await;
+    let (answer, _) = enrolled_on_box(&rig, &ada, on_box.path(), "box-a").await;
     let config = on_box.path().join("admin-con.toml");
     rig.listener.set_setup_answer_bound(Duration::from_secs(1));
     let the_box = SILENCE / 2;
@@ -2297,10 +1716,8 @@ async fn a_setup_ask_whose_lookup_waits_is_refused_within_the_boxs_bound() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
     let on_box = crate::test_dir::tempdir().unwrap();
-    enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None).await;
+    enrolled_on_box(&rig, &ada, on_box.path(), "box-a").await;
     let config = on_box.path().join("admin-con.toml");
     rig.listener.set_setup_answer_bound(Duration::from_secs(1));
     let the_box = SILENCE / 2;
@@ -2347,10 +1764,8 @@ async fn a_setup_ask_whose_lookup_and_admission_wait_is_refused_within_the_boxs_
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
     let on_box = crate::test_dir::tempdir().unwrap();
-    let answer = enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None).await;
+    let (answer, _) = enrolled_on_box(&rig, &ada, on_box.path(), "box-a").await;
     let config = on_box.path().join("admin-con.toml");
     rig.listener.set_setup_answer_bound(Duration::from_secs(1));
     let the_box = Duration::from_millis(1400);
@@ -2401,10 +1816,8 @@ async fn a_setup_ask_whose_lookup_fails_is_refused_store_unavailable() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
     let on_box = crate::test_dir::tempdir().unwrap();
-    enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None).await;
+    enrolled_on_box(&rig, &ada, on_box.path(), "box-a").await;
     let config = on_box.path().join("admin-con.toml");
 
     rig.listener.fail_next_lookup();
@@ -2444,8 +1857,6 @@ async fn an_entry_dropped_once_matched_still_logs_what_the_box_was_answered() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (person, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
     let keys = box_keys("box-a");
     let dialed = dial(&rig, &keys.claim).await;
     let code = dialed.code().to_string();
@@ -2453,13 +1864,19 @@ async fn an_entry_dropped_once_matched_still_logs_what_the_box_was_answered() {
     let the_box = tokio::spawn(the_box(dialed, Box::NoWord));
     let (read, release) = crate::admin_tests::hold(&crate::surfaces::admin::READ_HOLD, &person);
     let entry = {
-        let (app, session, setup) = (rig.app.clone(), ada.clone(), setup.clone());
+        let (app, session) = (rig.app.clone(), ada.clone());
+        let handle = handle_of(&rig, "box-a").await;
         tokio::spawn(async move {
             send_as(
                 &app,
                 "POST",
-                &format!("/pair/{setup}/code"),
-                Some(form(&[("compared", "on"), ("code", &code)])),
+                "/workbench/make",
+                Some(form(&[
+                    ("compared", "on"),
+                    ("name", "karl"),
+                    ("appliance", &handle),
+                    ("code", &code),
+                ])),
                 &session,
             )
             .await
@@ -2477,7 +1894,7 @@ async fn an_entry_dropped_once_matched_still_logs_what_the_box_was_answered() {
         logs.logged(
             mark,
             &[
-                setup.as_str(),
+                "the pairing of st-",
                 "ended with no row confirmed",
                 "the box was answered admin"
             ],
@@ -2542,9 +1959,15 @@ async fn the_reports_a_box_sends_feed_placement_and_confirm() {
         rig.puller.cache().clone(),
         rig.puller.verified(),
     );
-    let (ada, setup) = crate::setup_models_tests::setup_unpaired_of(&rig, "karl").await;
+    let (_, ada) = crate::admin_tests::admin(
+        &rig.app,
+        rig.store(),
+        &mut crate::passkeys_tests::authenticator(),
+        "ada",
+    )
+    .await;
     let on_box = crate::test_dir::tempdir().unwrap();
-    enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None).await;
+    let (_, setup) = enrolled_on_box(&rig, &ada, on_box.path(), "box-a").await;
     let admin_config = on_box.path().join("admin-con.toml");
     let placement = format!("/workbench/make/{setup}?step=place");
     let build = format!("/workbench/make/{setup}?step=build");
@@ -2834,9 +2257,15 @@ async fn a_setup_with_no_adapter_confirms_a_tuple_with_none() {
         rig.puller.cache().clone(),
         rig.puller.verified(),
     );
-    let (ada, setup) = crate::setup_models_tests::setup_unpaired_of(&rig, "karl").await;
+    let (_, ada) = crate::admin_tests::admin(
+        &rig.app,
+        rig.store(),
+        &mut crate::passkeys_tests::authenticator(),
+        "ada",
+    )
+    .await;
     let on_box = crate::test_dir::tempdir().unwrap();
-    enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None).await;
+    let (_, setup) = enrolled_on_box(&rig, &ada, on_box.path(), "box-a").await;
     let admin_config = on_box.path().join("admin-con.toml");
     sent(
         &admin_config,
@@ -2980,10 +2409,8 @@ async fn a_refused_reports_arrival_is_logged_once_with_its_detail_escaped() {
     );
     let Some(rig) = rig().await else { return };
     let (_, ada) = admin(&rig.app, rig.store(), &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
     let on_box = crate::test_dir::tempdir().unwrap();
-    enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None).await;
+    let (_, setup) = enrolled_on_box(&rig, &ada, on_box.path(), "box-a").await;
     let config = on_box.path().join("admin-con.toml");
     let mark = logs.mark();
 
@@ -3057,9 +2484,15 @@ async fn the_panes_are_served_in_each_status_as_the_box_reports() {
     else {
         return;
     };
-    let (ada, setup) = crate::setup_models_tests::setup_unpaired_of(&rig, "karl").await;
+    let (_, ada) = crate::admin_tests::admin(
+        &rig.app,
+        rig.store(),
+        &mut crate::passkeys_tests::authenticator(),
+        "ada",
+    )
+    .await;
     let on_box = crate::test_dir::tempdir().unwrap();
-    enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None).await;
+    let (_, setup) = enrolled_on_box(&rig, &ada, on_box.path(), "box-a").await;
     // A row paired before the report crossed with the pairing: its setup
     // holds none, which is the pane's waiting state.
     sqlx::query("DELETE FROM agent_setup_report WHERE setup_id = $1")
@@ -3106,8 +2539,6 @@ async fn the_panes_are_served_in_each_status_as_the_box_reports() {
     );
     assert!(!shown.contains(device), "{shown}");
 
-    // Weaver Web's own address, stated as information for the box to dial
-    // (the operator's walk of 2026-11-19), its data the same table.
     let shown = page_of("pair").await;
     assert!(
         pane(&shown, pairing).contains(
@@ -3115,13 +2546,6 @@ async fn the_panes_are_served_in_each_status_as_the_box_reports() {
         ),
         "{shown}"
     );
-    let address = pane(&shown, "Weaver Web's address");
-    assert!(
-        address.contains("<p>This is Weaver Web's own address, for the box to dial. It is never the box's address, and nothing here is filled in.</p>"),
-        "{address}"
-    );
-    assert!(address.contains("<tr><th>Address</th>"), "{address}");
-    assert!(!shown.contains("The console's link"), "{shown}");
 
     let refused = r#"{"format":"weaver-survey/9"}"#;
     sent(&config, Stage::Pairing, refused).await;
@@ -3223,8 +2647,6 @@ async fn the_report_lands_with_the_row_in_one_transaction() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
     let mut keys = box_keys("box-a");
     let pairing = "{ \"format\": \"weaver-survey/2\", \"cards\" : [1,  2], \"disks\":[{\"model\":\"\\u00e9\"}] }\n";
     keys.claim.reports = vec![crate::link::frames::PairReport {
@@ -3234,10 +2656,11 @@ async fn the_report_lands_with_the_row_in_one_transaction() {
     let dialed = dial(&rig, &keys.claim).await;
     let code = dialed.code().to_string();
     let the_box = tokio::spawn(the_box(dialed, Box::Whole));
-    let (status, _, body) = enter(&rig, &ada, &setup, &code, None).await;
+    let (status, _, body) = enter(&rig, &ada, "karl", &code).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     let (_, last) = the_box.await.unwrap();
     assert_eq!(last, Some(LastWord::Paired));
+    let setup = setup_made(s, "karl").await;
     let kept: Vec<(String, String)> = s
         .setup_reports(&setup)
         .await
@@ -3255,19 +2678,17 @@ async fn the_report_lands_with_the_row_in_one_transaction() {
 
 /// **Nothing of a report is drawn before the code matches** (Spec 6.2,
 /// 8.2, section 9): while two boxes wait, each with a `pairing` stage
-/// report naming it, neither the Pair step nor the agent's Pair page,
-/// which lists the waiting boxes, draws a member of either.
+/// report naming it, the Pair step lists both and draws no member of
+/// either.
 ///
 /// Perturbation: draw a waiting box's report on its row (its report's text
-/// joined to the name it claims as its slot is listed), and the Pair page
-/// carries its member (measured 2026-11-25).
+/// joined to the name it claims as its slot is listed), and the step
+/// carries its member.
 #[tokio::test]
 async fn nothing_of_a_report_is_drawn_before_the_code_matches() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
     let first = dial(&rig, &box_keys("box-a").claim).await;
     let second = dial(&rig, &box_keys("box-b").claim).await;
     let until = tokio::time::Instant::now() + SOON;
@@ -3275,20 +2696,12 @@ async fn nothing_of_a_report_is_drawn_before_the_code_matches() {
         assert!(tokio::time::Instant::now() < until, "both boxes wait");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    for uri in ["/workbench/make".to_owned(), format!("/pair/{setup}")] {
-        let shown = page(&rig.app, &uri, &ada).await;
-        for r#box in ["box-a", "box-b"] {
-            assert!(
-                !shown.contains(&format!("report-of-{box}")),
-                "{uri} draws {box}'s report: {shown}"
-            );
-        }
-    }
-    for uri in ["/workbench/make".to_owned(), format!("/pair/{setup}")] {
-        let pair = page(&rig.app, &uri, &ada).await;
+    let shown = page(&rig.app, "/workbench/make", &ada).await;
+    for r#box in ["box-a", "box-b"] {
+        assert!(shown.contains(r#box), "the step lists {box}: {shown}");
         assert!(
-            pair.contains("box-a") && pair.contains("box-b"),
-            "{uri} lists both appliances: {pair}"
+            !shown.contains(&format!("report-of-{box}")),
+            "the step draws {box}'s report: {shown}"
         );
     }
     drop((first, second));
@@ -3617,7 +3030,7 @@ async fn a_miss_compared_as_its_connection_ends_still_leaves_its_record() {
 /// pairing's COMMIT outlasts the read-back's bound, so whether its write
 /// landed cannot be said; the page says "the rows below" and draws the
 /// live row already holding the name, its agent, its box and its admin
-/// fingerprint, as the old Pair page does, each as read when the page was
+/// fingerprint, each as read when the page was
 /// drawn, since a row this write makes may land a moment later. The commit
 /// then completes on its own. With no earlier row of the name, the page
 /// says the register held none when it was drawn, that the write may still
@@ -4097,22 +3510,16 @@ async fn a_name_an_open_setup_holds_is_refused_before_any_code_is_compared() {
     let Some(rig) = rig().await else { return };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, held) = begin(rig.store(), &ada, "karl").await;
-    held.unwrap();
+    begin(rig.store(), &ada, "karl").await;
     let dialed = dial(&rig, &box_keys("box-a").claim).await;
     let code = dialed.code().to_string();
     let handle = handle_of(&rig, "box-a").await;
     let (status, _, body) = finalize(&rig, &ada, "karl", &handle, &code).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.contains("an open setup holds the name karl"), "{body}");
-    // **A holder never paired is pointed to its own Pair page**, listed on
-    // the step (the review of pull request 214, findings 5 and 6).
+    // **A holder never paired is said to be one**, since nothing pairs it.
     assert!(
-        body.contains("its appliance is not paired, so choose another name, or pair it on its own Pair page, listed under Begun before and not paired"),
-        "{body}"
-    );
-    assert!(
-        body.contains("<h3>Begun before and not paired</h3>"),
+        body.contains("it was never paired, so choose another name"),
         "{body}"
     );
     assert!(body.contains("<h1>Make an agent</h1>"), "{body}");
@@ -4134,7 +3541,7 @@ async fn a_name_an_open_setup_holds_is_refused_before_any_code_is_compared() {
         body.contains("so choose another name, or continue that agent from the Agents list</p>"),
         "{body}"
     );
-    assert!(!body.contains("its appliance is not paired"), "{body}");
+    assert!(!body.contains("it was never paired"), "{body}");
     drop(dialed);
 }
 

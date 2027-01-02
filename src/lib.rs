@@ -69,11 +69,6 @@ mod cycle_schema_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod cycle_tables_tests;
 pub(crate) mod deadline;
-pub mod declaration;
-#[cfg(all(test, feature = "passkeys"))]
-mod declarations_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod declare_pane_tests;
 #[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
 mod enrollment_tests;
 #[cfg(all(test, feature = "passkeys"))]
@@ -118,23 +113,9 @@ pub mod link;
 pub mod listen;
 #[cfg(test)]
 mod listen_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_assemble_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_draft_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_hand_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_install_tests;
 pub mod loop_library;
 #[cfg(all(test, feature = "passkeys"))]
-mod loop_object_surface_tests;
-#[cfg(all(test, feature = "passkeys"))]
 mod loop_proposal_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_tie_tests;
 pub mod marks;
 #[cfg(test)]
 mod marks_tests;

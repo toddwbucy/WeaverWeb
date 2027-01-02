@@ -68,22 +68,10 @@ pub fn action(sha256: &str, bytes: usize) -> String {
     format!("loop save sha256 {sha256} bytes {bytes}")
 }
 
-/// **A draft's save's audit action** (Spec 7.4): [`action`]'s, and the
-/// Claude Code ask that read the draft, by its `ca-` identity, whose row
-/// names the draft's path. Never the text.
-pub fn draft_action(sha256: &str, bytes: usize, ask_id: &str) -> String {
-    format!("{} from the draft read by {ask_id}", action(sha256, bytes))
-}
-
-/// **A draft's save refused before the draft is read**: its digest is not
-/// yet known, so the action names the kind of save alone.
-pub const DRAFT_REFUSED_ACTION: &str = "loop save from a draft";
-
 /// **Which loop a `composer` names, by allow-list** (Spec 2.12): the
 /// member the register row keeps as `loop_ran`. One reading for both the
 /// live load event's `composer` and a `show` answer's `load.composer`, which
-/// carry the same three members (`binary`, `file`, `sha256`; the dated copy
-/// `src/declaration/reported-5ec7ecf8.md`). A `composer` holding `file`
+/// carry the same three members (`binary`, `file`, `sha256`). A `composer` holding `file`
 /// names the wires by `sha256`, 64 lowercase hex, and only then; one holding
 /// no `file` is the compiled loop. Anything else, an absent `composer`, one
 /// not an object, a `binary` not a string, or a `file` with no digest of
@@ -145,24 +133,16 @@ impl Store {
         loop_id: &str,
         text: &str,
     ) -> anyhow::Result<String> {
-        self.loop_save_first_as(person, loop_id, &action(&digest(text), text.len()))
-            .await
-    }
-
-    /// **A save's first record under the action given**: [`action`]'s for
-    /// a save of the form, [`draft_action`]'s for a draft's.
-    pub async fn loop_save_first_as(
-        &self,
-        person: &str,
-        loop_id: &str,
-        said: &str,
-    ) -> anyhow::Result<String> {
         let principal = Principal::Person {
             person_id: person,
             method: PersonMethod::Session,
         };
-        self.audit_first(principal, Target::Loop(loop_id), said)
-            .await
+        self.audit_first(
+            principal,
+            Target::Loop(loop_id),
+            &action(&digest(text), text.len()),
+        )
+        .await
     }
 
     /// **The agent's head**, its latest version, or none where none is
@@ -245,22 +225,6 @@ impl Store {
         }))
     }
 
-    /// **The latest version of the agent's that has the digest**, or none:
-    /// which saved version a load's digest names.
-    pub async fn loop_version_of(
-        &self,
-        agent: &AgentId,
-        sha256: &str,
-    ) -> anyhow::Result<Option<i32>> {
-        Ok(sqlx::query_scalar(
-            "SELECT max(version) FROM agent_loop WHERE agent_id = $1 AND sha256 = $2",
-        )
-        .bind(agent.as_str())
-        .bind(sha256)
-        .fetch_one(&self.pool)
-        .await?)
-    }
-
     /// **Which loop ran at the agent's last load** (Spec 2.12, migration
     /// `0043`): `compiled` or the wire file's digest, with the load event's
     /// date; the member none and its date set where the last load event
@@ -304,7 +268,6 @@ impl Store {
             loop_id,
             text,
             first,
-            None,
         )
         .await
     }
@@ -332,7 +295,6 @@ impl Store {
             loop_id,
             text,
             first,
-            None,
         )
         .await
     }
@@ -376,13 +338,10 @@ impl Store {
         Ok(i32::try_from(ended)?.saturating_add(1))
     }
 
-    /// **[`Store::save_loop`]'s one transaction**, and, where `assembly`
-    /// names the object versions an assembled file was built from, its
-    /// record (`loop_assembly`, migration `0048`) inserted beside the
-    /// version before the commit (`src/store/loop_assembly.rs`), so a
-    /// record refused fails the save.
+    /// **[`Store::save_loop`]'s one transaction**, for a page's save and for
+    /// one through the hooks' door.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn save_version(
+    async fn save_version(
         &self,
         by: Saver<'_>,
         person: &str,
@@ -391,7 +350,6 @@ impl Store {
         loop_id: &str,
         text: &str,
         first: &str,
-        assembly: Option<&[String]>,
     ) -> anyhow::Result<Saved> {
         let mut tx = crate::store::access::shared_hold(self).await?;
         let stands = match by {
@@ -454,18 +412,6 @@ impl Store {
             .bind(hooks.turn)
             .bind(hooks.path)
             .bind(first)
-            .execute(&mut *tx)
-            .await?;
-        }
-        if let Some(objects) = assembly {
-            sqlx::query(
-                "INSERT INTO loop_assembly (loop_id, agent_id, sha256, objects) \
-                 VALUES ($1, $2, $3, $4)",
-            )
-            .bind(loop_id)
-            .bind(agent.as_str())
-            .bind(digest(text))
-            .bind(objects)
             .execute(&mut *tx)
             .await?;
         }

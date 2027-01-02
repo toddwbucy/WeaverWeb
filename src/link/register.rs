@@ -1755,60 +1755,27 @@ async fn insert_row(
     .await?)
 }
 
-/// **What an appliance's pairing writes** (Spec 8.2): `pair`, a new row
-/// under an identity minted for it, or `replace box`, the live row whose
-/// box it sets to the new box's claim.
-#[derive(Debug, Clone)]
-pub enum PairingAct {
-    Pair(AgentId),
-    Replace(AgentId),
-}
-
-impl PairingAct {
-    pub fn agent_id(&self) -> &AgentId {
-        match self {
-            PairingAct::Pair(id) | PairingAct::Replace(id) => id,
-        }
-    }
-
-    /// The audit's action, and the setup's record of which write it was.
-    pub fn action(&self) -> &'static str {
-        match self {
-            PairingAct::Pair(_) => "pair",
-            PairingAct::Replace(_) => "replace box",
-        }
-    }
-}
+/// **The audit's action for a pairing, and the setup's record of it** (Spec
+/// 8.2). An older setup may read `replace box`, whose write left on
+/// 2027-01-02.
+pub const PAIR: &str = "pair";
 
 /// **Why the pairing's register write refuses** (Spec 8.2, steps 1 and 6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PairingRefusal {
-    /// The setup left its pairing step: confirmed, or paired already.
-    SetupClosed,
-    /// A live row other than the one replaced holds the box the connection
-    /// claims and the setup's name.
+    /// A live row holds the box the connection claims and the agent's name.
     BoxAndNameLive,
-    /// The row a replacement names holds no live credential.
-    Retired,
-    /// Five misses closed the setup's code field since the match: the
-    /// entry's lock is the guard, and this its second (Spec 8.2).
-    FieldClosed,
     /// The Pair step's pairing names an agent an open setup holds, so the
     /// setup it would make cannot stand (Spec 8.2).
     NameHeld,
 }
 
 impl PairingRefusal {
-    /// The reason the box reads (Spec 8.2, `pair`'s `refused` line). A
-    /// retired replacement and a closed field are the setup's own refusal
-    /// to the box, since the setup can go no further as entered.
+    /// The reason the box reads (Spec 8.2, `pair`'s `refused` line).
     pub fn reason(&self) -> &'static str {
         use crate::link::frames::pair_reason;
         match self {
-            PairingRefusal::SetupClosed
-            | PairingRefusal::Retired
-            | PairingRefusal::FieldClosed
-            | PairingRefusal::NameHeld => pair_reason::SETUP_CLOSED,
+            PairingRefusal::NameHeld => pair_reason::SETUP_CLOSED,
             PairingRefusal::BoxAndNameLive => pair_reason::BOX_AND_NAME_LIVE,
         }
     }
@@ -1817,125 +1784,36 @@ impl PairingRefusal {
 impl std::fmt::Display for PairingRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            PairingRefusal::SetupClosed => "the setup has left its pairing step",
             PairingRefusal::BoxAndNameLive => {
                 "an agent of this name on this machine exists already"
-            }
-            PairingRefusal::Retired => "the row the replacement names was retired",
-            PairingRefusal::FieldClosed => {
-                "five misses closed the setup's code field for ten minutes from the fifth"
             }
             PairingRefusal::NameHeld => "an open setup holds the agent's name",
         })
     }
 }
 
-/// **The pairing as the exchange's register write reads it**: the setup,
-/// the act, the box the connection claims and the setup's name.
+/// **The pairing as the exchange's register write reads it**: the new row's
+/// identity, the box the connection claims, the agent's name, and the setup
+/// the write makes with the row.
 pub struct Pairing<'a> {
     pub setup_id: &'a str,
-    pub act: &'a PairingAct,
+    pub agent_id: &'a AgentId,
     pub r#box: &'a str,
     pub name: &'a str,
-    /// **The Pair step's pairing makes its setup** (Spec 8.2, the brief of
-    /// 2026-11-25): the person who named the agent, the setup `setup_id`
-    /// written with the row in step 6's transaction, a virtual machine, and
-    /// nothing written before the code matched. None pairs a setup that
-    /// stands, begun before the Pair step named agents in one form.
-    pub begun_by: Option<&'a str>,
+    /// **The person who named the agent** (Spec 8.2): the setup `setup_id`
+    /// is written with the row in step 6's transaction, a virtual machine,
+    /// and nothing is written before the code matched.
+    pub begun_by: &'a str,
 }
 
-/// The replaced row as its lock read it: its version, its box and the two
-/// fingerprints the replacement revokes.
-struct Replaced {
-    version: i64,
-    r#box: String,
-    /// The row's fingerprints that stand, a gate not enrolled holding none.
-    fingerprints: Vec<String>,
-}
-
-/// **The pairing still stands**, read under the setup's lock and the rows'
-/// (Spec 8.2): the setup in its pairing step, a replaced row live, and no
-/// other live row holding the claimed box and the setup's name.
+/// **The pairing still stands** (Spec 8.2): no setup of its identity, no open
+/// setup holding the name, and no live row holding the claimed box and the
+/// name. The setup's own insert, under the one-open index, decides a race
+/// the read cannot lock.
 async fn pairing_stands(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     pairing: &Pairing<'_>,
-) -> anyhow::Result<Result<Option<Replaced>, PairingRefusal>> {
-    if pairing.begun_by.is_some() {
-        return made_stands(tx, pairing).await;
-    }
-    let setup = sqlx::query(
-        "SELECT name, state, agent_id, COALESCE(code_closed_until > now(), false) AS closed \
-         FROM agent_setup WHERE setup_id = $1 FOR UPDATE",
-    )
-    .bind(pairing.setup_id)
-    .fetch_optional(&mut **tx)
-    .await?;
-    let Some(setup) = setup.filter(|row| {
-        row.get::<String, _>("state") == "open"
-            && row.get::<Option<String>, _>("agent_id").is_none()
-            && row.get::<String, _>("name") == pairing.name
-    }) else {
-        return Ok(Err(PairingRefusal::SetupClosed));
-    };
-    // **A field five misses closed refuses the pairing** (Spec 8.2), a
-    // second guard beside the entry's lock.
-    if setup.get::<bool, _>("closed") {
-        return Ok(Err(PairingRefusal::FieldClosed));
-    }
-    let replaced = match pairing.act {
-        PairingAct::Pair(_) => None,
-        PairingAct::Replace(id) => {
-            let row = sqlx::query(
-                "SELECT version, box, name, gate_fingerprint, admin_fingerprint FROM agent \
-                 WHERE agent_id = $1 AND (gate_state = 'live' OR admin_state = 'live') \
-                 FOR UPDATE",
-            )
-            .bind(id.as_str())
-            .fetch_optional(&mut **tx)
-            .await?;
-            match row {
-                Some(row) if row.get::<String, _>("name") == pairing.name => Some(Replaced {
-                    version: row.get("version"),
-                    r#box: row.get("box"),
-                    fingerprints: [
-                        row.get::<Option<String>, _>("gate_fingerprint"),
-                        row.get::<Option<String>, _>("admin_fingerprint"),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .collect(),
-                }),
-                _ => return Ok(Err(PairingRefusal::Retired)),
-            }
-        }
-    };
-    let live = sqlx::query(
-        "SELECT agent_id FROM agent WHERE box = $1 AND name = $2 \
-         AND (gate_state = 'live' OR admin_state = 'live') AND agent_id <> $3 FOR UPDATE",
-    )
-    .bind(pairing.r#box)
-    .bind(pairing.name)
-    .bind(pairing.act.agent_id().as_str())
-    .fetch_optional(&mut **tx)
-    .await?;
-    if live.is_some() {
-        return Ok(Err(PairingRefusal::BoxAndNameLive));
-    }
-    Ok(Ok(replaced))
-}
-
-/// **The Pair step's pairing still stands** (Spec 8.2): no setup of its
-/// identity, no open setup holding the name, a new row's act, and no live
-/// row holding the claimed box and the name. The setup's own insert, under
-/// the one-open index, decides a race the read cannot lock.
-async fn made_stands(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    pairing: &Pairing<'_>,
-) -> anyhow::Result<Result<Option<Replaced>, PairingRefusal>> {
-    let PairingAct::Pair(_) = pairing.act else {
-        return Ok(Err(PairingRefusal::SetupClosed));
-    };
+) -> anyhow::Result<Result<(), PairingRefusal>> {
     let held: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM agent_setup WHERE setup_id = $1) \
          OR EXISTS (SELECT 1 FROM agent_setup WHERE name = $2 AND state = 'open')",
@@ -1958,14 +1836,14 @@ async fn made_stands(
     if live.is_some() {
         return Ok(Err(PairingRefusal::BoxAndNameLive));
     }
-    Ok(Ok(None))
+    Ok(Ok(()))
 }
 
 impl Store {
     /// **The exchange's step 1** (Spec 8.2), on the authority lock's own
-    /// connection: `setup_closed` where the setup left its pairing step,
-    /// and `box_and_name_live` where a live row holds the claimed box and
-    /// the setup's name, read under the rows' locks and writing nothing,
+    /// connection: `setup_closed` where an open setup holds the name, and
+    /// `box_and_name_live` where a live row holds the claimed box and the
+    /// name, read under the rows' locks and writing nothing,
     /// so registration's retire of such a row stays registration's alone.
     pub async fn pairing_check_on(
         conn: &mut sqlx::PgConnection,
@@ -1974,17 +1852,15 @@ impl Store {
         let mut tx = conn.begin().await?;
         let stands = pairing_stands(&mut tx, pairing).await?;
         tx.rollback().await?;
-        Ok(stands.map(|_| ()))
+        Ok(stands)
     }
 
     /// **The exchange's step 6** (Spec 8.2), on the authority lock's own
     /// connection, after the box's word: one identity transaction that
     /// re-checks the session and the admin grant, reads the pairing again
     /// under its locks, writes the row with admin-con's fingerprint live
-    /// and the gate plane not enrolled, or for a replacement keeps the box
-    /// the row held and sets the new one, links
-    /// the setup, and commits with the audit's outcome. Answers the
-    /// fingerprints a replacement revoked, whose connections close.
+    /// and the gate plane not enrolled, makes the setup linked to it, and
+    /// commits with the audit's outcome.
     pub async fn pairing_write_on(
         conn: &mut sqlx::PgConnection,
         admin: AdminWrite<'_>,
@@ -1992,111 +1868,46 @@ impl Store {
         admin_fingerprint: &str,
         authority: &str,
         reports: &[crate::link::frames::PairReport],
-    ) -> anyhow::Result<Result<Vec<String>, PairingRefusal>> {
+    ) -> anyhow::Result<Result<(), PairingRefusal>> {
         let mut tx = conn.begin().await?;
         admin.stands(&mut tx).await?;
-        let replaced = match pairing_stands(&mut tx, pairing).await? {
-            Ok(replaced) => replaced,
-            Err(refusal) => return Ok(Err(refusal)),
-        };
-        let id = pairing.act.agent_id();
-        let mut revoked = Vec::new();
-        match replaced {
-            None => {
-                insert_row(
-                    &mut tx,
-                    &NewRow {
-                        agent_id: id,
-                        name: pairing.name,
-                        r#box: pairing.r#box,
-                        author: Some(admin.person),
-                        gate_fingerprint: None,
-                        admin_fingerprint,
-                        authority,
-                        setup_running: true,
-                    },
-                )
-                .await?;
-            }
-            Some(replaced) => {
-                // **The box the row held is kept** (Spec 2.12) before the
-                // row's box moves, which the schema allows only beside it.
-                sqlx::query("INSERT INTO agent_box (agent_id, box, setup_id) VALUES ($1, $2, $3)")
-                    .bind(id.as_str())
-                    .bind(&replaced.r#box)
-                    .bind(pairing.setup_id)
-                    .execute(&mut *tx)
-                    .await?;
-                let affected = sqlx::query(
-                    "UPDATE agent SET box = $3, \
-                       gate_fingerprint = NULL, gate_state = 'none', gate_state_at = clock_timestamp(), \
-                       admin_fingerprint = $4, admin_state = 'live', admin_state_at = clock_timestamp(), \
-                       gate_authority = NULL, admin_authority = $5, \
-                       gate_link_at = CASE WHEN gate_connected THEN now() ELSE gate_link_at END, \
-                       admin_link_at = CASE WHEN admin_connected THEN now() ELSE admin_link_at END, \
-                       gate_connected = false, admin_connected = false, \
-                       gate_incarnation = NULL, admin_incarnation = NULL, \
-                       setup_running = true, author = $6, version = version + 1 \
-                     WHERE agent_id = $1 AND version = $2",
-                )
-                .bind(id.as_str())
-                .bind(replaced.version)
-                .bind(pairing.r#box)
-                .bind(admin_fingerprint)
-                .bind(authority)
-                .bind(admin.person)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected();
-                if affected != 1 {
-                    anyhow::bail!("the replaced row moved under its lock");
-                }
-                for fp in replaced.fingerprints {
-                    notify(&mut tx, &fp).await?;
-                    revoked.push(fp);
-                }
-            }
+        if let Err(refusal) = pairing_stands(&mut tx, pairing).await? {
+            return Ok(Err(refusal));
         }
-        match pairing.begun_by {
-            // **The Pair step's setup is made here, paired**, with the row, a
-            // virtual machine (the checkbox's ruled start and the
-            // requirements' "This version covers VMs only"); an open setup
-            // of the name that landed since the read refuses it, writing
-            // nothing.
-            Some(begun_by) => {
-                let made = sqlx::query(
-                    "INSERT INTO agent_setup \
-                       (setup_id, name, begun_by, virtual_machine, agent_id, paired_as, paired_at) \
-                     VALUES ($1, $2, $3, TRUE, $4, $5, now()) \
-                     ON CONFLICT (name) WHERE state = 'open' DO NOTHING",
-                )
-                .bind(pairing.setup_id)
-                .bind(pairing.name)
-                .bind(begun_by)
-                .bind(id.as_str())
-                .bind(pairing.act.action())
-                .execute(&mut *tx)
-                .await?
-                .rows_affected();
-                if made != 1 {
-                    return Ok(Err(PairingRefusal::NameHeld));
-                }
-            }
-            None => {
-                let linked = sqlx::query(
-                    "UPDATE agent_setup SET agent_id = $1, paired_as = $2, paired_at = now(), \
-                     version = version + 1 WHERE setup_id = $3 AND state = 'open' AND agent_id IS NULL",
-                )
-                .bind(id.as_str())
-                .bind(pairing.act.action())
-                .bind(pairing.setup_id)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected();
-                if linked != 1 {
-                    anyhow::bail!("the setup moved under its lock");
-                }
-            }
+        insert_row(
+            &mut tx,
+            &NewRow {
+                agent_id: pairing.agent_id,
+                name: pairing.name,
+                r#box: pairing.r#box,
+                author: Some(admin.person),
+                gate_fingerprint: None,
+                admin_fingerprint,
+                authority,
+                setup_running: true,
+            },
+        )
+        .await?;
+        // **The setup is made here, paired**, with the row, a virtual machine
+        // (the checkbox's ruled start and the requirements' "This version
+        // covers VMs only"); an open setup of the name that landed since the
+        // read refuses it, writing nothing.
+        let made = sqlx::query(
+            "INSERT INTO agent_setup \
+               (setup_id, name, begun_by, virtual_machine, agent_id, paired_as, paired_at) \
+             VALUES ($1, $2, $3, TRUE, $4, $5, now()) \
+             ON CONFLICT (name) WHERE state = 'open' DO NOTHING",
+        )
+        .bind(pairing.setup_id)
+        .bind(pairing.name)
+        .bind(pairing.begun_by)
+        .bind(pairing.agent_id.as_str())
+        .bind(PAIR)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if made != 1 {
+            return Ok(Err(PairingRefusal::NameHeld));
         }
         // **The reports land with the row** (Spec 8.2), each the latest of
         // its stage, in this one transaction: a page that says paired holds
@@ -2114,7 +1925,7 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         }
-        admin.commit(tx, pairing.act.action()).await?;
+        admin.commit(tx, PAIR).await?;
         for report in reports {
             if let Err(refused) = crate::survey::read(report.report.as_bytes()) {
                 tracing::warn!(
@@ -2126,10 +1937,11 @@ impl Store {
                 );
             }
         }
-        Ok(Ok(revoked))
+        Ok(Ok(()))
     }
 
-    /// **The live rows holding a name**, for the Pair page (Spec 8.2):
+    /// **The live rows holding a name**, for the Pair step and a setup's Pair
+    /// page (Spec 8.2):
     /// each row's box and its live credentials, as the register keeps them,
     /// which is what a pairing's write made whether its answer was lost or
     /// not.
@@ -2142,24 +1954,6 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
         rows.iter().map(agent_from_row).collect()
-    }
-
-    /// **The boxes a row held**, oldest first (Spec 2.12): each with the
-    /// time a replacement moved it.
-    pub async fn boxes_held(
-        &self,
-        agent_id: &AgentId,
-    ) -> anyhow::Result<Vec<(String, DateTime<Utc>)>> {
-        let rows = sqlx::query(
-            "SELECT box, replaced_at FROM agent_box WHERE agent_id = $1 ORDER BY replaced_at",
-        )
-        .bind(agent_id.as_str())
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows
-            .iter()
-            .map(|r| (r.get("box"), r.get("replaced_at")))
-            .collect())
     }
 }
 

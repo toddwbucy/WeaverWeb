@@ -8,7 +8,7 @@
 //! cookie as `--claude-w` on `.prepare-grid`, which the page links after the
 //! stylesheet. The templates carry no `style` attribute, so a width reaches
 //! the page as a stylesheet's rule, never as markup. A cookie written while
-//! the Board stood holds its columns' members too, which are passed over.
+//! the old Board stood holds its columns' members too, which are passed over.
 //!
 //! **One write**, `POST /loop/columns`: a width or a reset, clamped or
 //! refused here, so the cookie only ever holds what this module would draw.

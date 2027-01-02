@@ -30,7 +30,7 @@ use std::time::Duration;
 
 use askama::Template;
 use axum::Router;
-use axum::extract::{Form, Query, State};
+use axum::extract::{Form, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
@@ -233,14 +233,10 @@ pub fn routes(seams: Seams) -> Router<Store> {
     Router::new()
         .route(
             "/admin/agents",
-            get(
-                move |State(store): State<Store>,
-                      headers: HeaderMap,
-                      Query(ask): Query<Prefill>| {
-                    let seams = page_seams.clone();
-                    async move { page(store, &seams, headers, ask).await }
-                },
-            ),
+            get(move |State(store): State<Store>, headers: HeaderMap| {
+                let seams = page_seams.clone();
+                async move { page(store, &seams, headers).await }
+            }),
         )
         .route(
             "/admin/agents/register",
@@ -288,28 +284,16 @@ struct AgentsPage {
     rows: Vec<AgentRow>,
     /// The retired rows, folded under the register.
     retired: Vec<AgentRow>,
-    /// The register form's name, as a link from a saved declaration asks.
-    name: String,
     /// The rule an appliance holds a name to, said and not enforced here.
     appliance_rule: String,
     /// One door serves both planes (Spec 8), which the page says.
     one_door: bool,
 }
 
-/// **What a link may fill into the register form** (Spec 2.13): the
-/// agent's name, as a saved declaration's way forward carries it. A name
-/// out of the register's grammar fills nothing, and the register judges
-/// what is posted either way.
-#[derive(Debug, Default, Deserialize)]
-struct Prefill {
-    #[serde(default)]
-    name: Option<String>,
-}
-
 /// **The register as the admin governs it** (Spec 2.13): each agent's box
 /// and name, its identity, each plane's credential state, and presence;
 /// not its door, load state or trace, which read access by grant shows.
-async fn page(store: Store, seams: &Seams, headers: HeaderMap, ask: Prefill) -> Response {
+async fn page(store: Store, seams: &Seams, headers: HeaderMap) -> Response {
     let session = match admin_session(&store, &seams.policy, &headers).await {
         Ok(Ok(session)) => session,
         Ok(Err(_)) => return (StatusCode::FORBIDDEN, NOT_AN_ADMIN).into_response(),
@@ -350,10 +334,6 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, ask: Prefill) -> 
         chrome,
         rows,
         retired,
-        name: ask
-            .name
-            .filter(|name| crate::declaration::is_name(name))
-            .unwrap_or_default(),
         appliance_rule: crate::store::setup::appliance_rule_said(),
         one_door: seams.cfg.data_door().is_none(),
     })

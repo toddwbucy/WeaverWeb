@@ -58,7 +58,6 @@ use crate::store::alerts::{STDERR_BOUND, bounded};
 use crate::store::identity::{VOCABULARY, is_agent_id};
 use crate::store::{AgentId, Store};
 use crate::surfaces::admin_table::{CloseRead, TO_THE_MS};
-use crate::surfaces::declare_pane::{DeclarePane, Head};
 use crate::surfaces::gate::{self, Policy, Session};
 use crate::surfaces::record::NoSession;
 use crate::traceview::TraceViews;
@@ -158,7 +157,7 @@ pub fn routes(seams: Seams, analysis: super::analysis::Seams) -> Router<Store> {
     let (drop_seams, days_seams) = (seams.clone(), seams.clone());
     let points_seams = seams.clone();
     let (pack_seams, pack_analysis) = (seams.clone(), analysis.clone());
-    let (loop_seams, prepare_seams) = (seams.clone(), seams.clone());
+    let prepare_seams = seams.clone();
     let (cycle_seams, talk_seams) = (seams.clone(), seams.clone());
     let import_seams = seams.clone();
     let rows_seams = seams.clone();
@@ -167,7 +166,6 @@ pub fn routes(seams: Seams, analysis: super::analysis::Seams) -> Router<Store> {
     let (banner_seams, planes_seams, run_seams) = (seams.clone(), seams.clone(), seams);
     Router::new()
         .merge(super::cycle::routes(cycle_seams))
-        .merge(super::loop_page::routes(loop_seams))
         .merge(super::talk::routes(talk_seams))
         .merge(super::prepare::routes(prepare_seams))
         .merge(super::prepare_import::routes(import_seams))
@@ -804,9 +802,6 @@ struct AgentPage {
     /// **The page's wait for an ask's answer**, the silence bound in
     /// seconds, which the asking lines name.
     wait: u64,
-    /// The Declare pane: the declaration saved under the agent's name, none
-    /// where none is saved.
-    declaration: Option<DeclarePane>,
     /// **An admin's force-close of the agent's hooks folder**, said with its
     /// remedy (Spec 2.17), none where none holds.
     closed: Option<&'static str>,
@@ -1428,18 +1423,6 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         },
         Err(e) => return fault(e),
     };
-    // **The declaration saved under the agent's name** (Spec 2.13), for
-    // every reader, and no pane where none is saved. **A read that fails here
-    // fails the pane alone** (the Planner's read of 2026-11-13): logged, said
-    // in the pane, never an error for the page that carries Run.
-    let named = store.declaration_named(&row.name).await;
-    if let Err(e) = &named {
-        tracing::error!(agent = %id.as_str(), "the declaration saved under the name could not be read: {e:#}");
-    }
-    let declaration = match Head::of(&named) {
-        Some(head) => Some(DeclarePane::of(&store, &row, head, admin, &session.person_id).await),
-        None => None,
-    };
     let can_ack = roles.iter().any(|r| r == "operator");
     let carries = |verb: &str| granted.contains(verb) && ceiling.iter().any(|c| c == verb);
     let loaded = seams.asker.run_loaded(&id);
@@ -1551,7 +1534,6 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
         stages: stages(),
         left: left(),
         wait: seams.asker.silence().as_secs(),
-        declaration,
         closed: match store.agent_path(&row.agent_id).await {
             Ok(held) => held.closed.map(|_| super::agent_path::CLOSED_SAID),
             Err(e) => return fault(e),
@@ -1611,7 +1593,7 @@ pub(super) struct Placed {
 /// **A lifecycle verb**: the roles' vocabulary without `turn`, which is a
 /// turn's and not a verb's, without the loop's two lines, which are asked
 /// by frames of their own carrying the wire file or reading it back (Spec
-/// 7.4), without the prompt's three lines, which the Loop page alone
+/// 7.4), without the prompt's three lines, which the prompt box alone
 /// asks (Spec 7.5), without the model's check, which Confirm's pane alone
 /// asks (Spec 7.6), without the move's two lines, which the schema's
 /// page alone asks (Spec 7.9), without a held turn's two answers,

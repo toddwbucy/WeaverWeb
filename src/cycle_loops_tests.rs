@@ -1010,3 +1010,41 @@ async fn the_grant_of_install_loop_is_judged_before_the_version() {
     }
     nothing_asked(&mut o.admin_con).await;
 }
+
+/// **The store refuses an install that names no saved version** (Spec 7.4,
+/// migration `0045`), past the page's own look: an identity never saved, and
+/// a saved version named with another digest, write no row.
+///
+/// Perturbation: drop the migration's trigger in the test's own store, and
+/// both rows land.
+#[tokio::test]
+async fn the_store_refuses_an_install_that_names_no_saved_version() {
+    let Some(o) = rig().await else { return };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let text = "loop = 1\n";
+    saved(&s, &o.bea, &karl, 0, text).await;
+    let head = s.loop_head(&karl).await.unwrap().unwrap().loop_id;
+    let never = s.mint_key("lp").await.unwrap();
+    for (version, of) in [(&never, text), (&head, "loop = 9\n")] {
+        let first = s.mint_key("au").await.unwrap();
+        let sha256 = sha256_hex(of.as_bytes());
+        let refused = s
+            .record_named_loop_install(
+                &first,
+                &karl,
+                &o.bea,
+                version,
+                &sha256,
+                9,
+                Some("triage"),
+                Some(3),
+            )
+            .await
+            .expect_err("the install's row landed");
+        assert!(
+            format!("{refused:#}").contains("an install names a saved version"),
+            "{refused:#}"
+        );
+    }
+}

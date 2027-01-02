@@ -3,9 +3,8 @@
 //! **What a person's ask shares, whichever page posts it** (Spec 2.13,
 //! 7.4): the steps up to the ask, and what came of it, said. The Loop
 //! lane's loops, the channels and the tables' install on the data cycle
-//! (Spec 6.5, act d) take them, as the board's Install and Read back, the
-//! System prompt box, Seed and the schema's move do while those pages
-//! stand, and the hooks' door reads [`unconfirmed`].
+//! (Spec 6.5, act d) take them, as the
+//! System prompt box, Seed and the schema's move do, and the hooks' door reads [`unconfirmed`].
 //!
 //! - **The steps** ([`admitted`]): the agent's identity, the session, the
 //!   admission (shed: 503, no record), then any grant on the agent, none

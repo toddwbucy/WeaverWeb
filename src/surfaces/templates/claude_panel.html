@@ -1,5 +1,5 @@
   <header class="strip-head"><h2>Claude Code</h2>{% if let Some(label) = claude.label %}<span class="pill">{{ label }}</span>{% endif %}<span class="source">weaver-claude and weaver-wire-test</span><p class="note read">{{ claude.rules }}</p>{% if claude.writes %}<div id="claude-mode" hx-post="{{ claude.mode }}" hx-trigger="load" hx-swap="innerHTML"></div>{% endif %}</header>
-  {#- **The Claude Code panel** (Spec 6.3, 2.16): one component, the
+  {#- **The Claude Code panel** (Spec 2.16): one component, the
       agent's one conversation with Claude Code, drawn the same on each
       page that includes it from its `claude` member
       (`surfaces::claude_conversation::ClaudePanel`): the head with the

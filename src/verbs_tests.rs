@@ -2694,3 +2694,22 @@ async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
         );
     }
 }
+
+/// The audit's rows naming the agent.
+pub(crate) async fn audited(o: &Operated) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM audit WHERE target_id = $1")
+        .bind(&o.karl)
+        .fetch_one(&o.rig.store().pool)
+        .await
+        .unwrap()
+}
+
+/// karl's load state, as an opening's `show` would have left it.
+pub(crate) async fn state_is(o: &Operated, state: &str) {
+    sqlx::query("UPDATE agent SET load_state = $2 WHERE agent_id = $1")
+        .bind(&o.karl)
+        .bind(state)
+        .execute(&o.rig.store().pool)
+        .await
+        .unwrap();
+}

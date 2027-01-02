@@ -7,6 +7,7 @@
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::box_report_tests::edited;
 use crate::survey::{Cause, Mount, Planes, QUOTE_BOUND, REPORT_BOUND, Role, format_taken, read};
 
 /// The format's worked example, carried byte for byte (its section 6).
@@ -23,13 +24,6 @@ type Case = (&'static str, fn(&mut Value));
 
 /// A named edit of the example and the cause it is refused for.
 type Refusing = (&'static str, fn(&mut Value), Cause);
-
-/// The example with one edit made on its parsed value.
-fn edited(edit: impl FnOnce(&mut Value)) -> String {
-    let mut value: Value = serde_json::from_str(EXAMPLE).unwrap();
-    edit(&mut value);
-    serde_json::to_string(&value).unwrap()
-}
 
 /// The example's text with `from` replaced by `to`, once.
 fn replaced(from: &str, to: &str) -> String {

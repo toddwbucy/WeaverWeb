@@ -4385,3 +4385,41 @@ async fn a_locked_rows_teardown_does_not_hold_back_the_next() {
     );
     held.rollback().await.unwrap();
 }
+
+/// The outcome answering `first`, once written, or `None` where none is
+/// written within the wait: an outcome lands just after its answer.
+pub(super) async fn outcome_of(lab: &Lab, first: &str) -> Option<String> {
+    let until = tokio::time::Instant::now() + SOON;
+    loop {
+        let outcome: Option<String> =
+            sqlx::query_scalar("SELECT outcome FROM audit WHERE answers = $1")
+                .bind(first)
+                .fetch_optional(&lab.store.pool)
+                .await
+                .unwrap();
+        if outcome.is_some() || tokio::time::Instant::now() >= until {
+            return outcome;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// admin's answer to `verb` at exit `code`, its object `answer`.
+pub(super) fn ran(agent: &str, verb: &str, code: i32, answer: serde_json::Value) -> VerbOutcome {
+    VerbOutcome {
+        verb: verb.into(),
+        agent: agent.into(),
+        exit_code: Some(code),
+        answer: Some(answer),
+        raw_stdout: None,
+        stderr: None,
+        took: None,
+    }
+}
+
+/// Nothing arrives on the fake within a short wait.
+pub(super) async fn nothing_sent(fake: &mut Fake) {
+    if let Ok(frame) = tokio::time::timeout(Duration::from_millis(300), fake.recv()).await {
+        panic!("nothing was to reach admin-con, got {frame:?}");
+    }
+}

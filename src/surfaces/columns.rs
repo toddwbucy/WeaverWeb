@@ -190,6 +190,7 @@ pub async fn set(headers: HeaderMap, Form(ask): Form<ColumnsAsk>) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::surfaces::gate_tests::headers;
 
     /// A form's pairs as the write's ask, no member escaped.
     fn asked(pairs: &str) -> ColumnsAsk {
@@ -205,12 +206,6 @@ mod tests {
             }
         }
         ask
-    }
-
-    fn headers(cookie: &str) -> HeaderMap {
-        let mut headers = HeaderMap::new();
-        headers.insert(header::COOKIE, HeaderValue::from_str(cookie).unwrap());
-        headers
     }
 
     /// **The cookie is read member by member and held to the bounds**: a

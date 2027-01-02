@@ -21,7 +21,9 @@ use super::frames::{
 };
 use super::listener::VerbError;
 use super::prompt_box::{PromptBack, PromptInstall, SaveHow, SaveName, SavePoints, SavePointsBack};
-use super::tests::{Fake, Lab, Registered, SOON, person_as, position, show_answer};
+use super::tests::{
+    Fake, Lab, Registered, SOON, nothing_sent, outcome_of, person_as, position, ran, show_answer,
+};
 use crate::store::AgentId;
 use serde_json::json;
 use std::time::Duration;
@@ -143,44 +145,6 @@ fn firsts(records: &[Record]) -> Vec<&Record> {
         .iter()
         .filter(|r| r.answers.is_none() && r.refusal.is_none())
         .collect()
-}
-
-/// The outcome answering `first`, once written, or `None` where none is
-/// written within the wait.
-async fn outcome_of(lab: &Lab, first: &str) -> Option<String> {
-    let until = tokio::time::Instant::now() + SOON;
-    loop {
-        let outcome: Option<String> =
-            sqlx::query_scalar("SELECT outcome FROM audit WHERE answers = $1")
-                .bind(first)
-                .fetch_optional(&lab.store.pool)
-                .await
-                .unwrap();
-        if outcome.is_some() || tokio::time::Instant::now() >= until {
-            return outcome;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
-/// Nothing arrives on the fake within a short wait.
-async fn nothing_sent(fake: &mut Fake) {
-    if let Ok(frame) = tokio::time::timeout(Duration::from_millis(300), fake.recv()).await {
-        panic!("nothing was to reach admin-con, got {frame:?}");
-    }
-}
-
-/// admin's answer to `verb` at exit `code`, its object `answer`.
-fn ran(agent: &str, verb: &str, code: i32, answer: serde_json::Value) -> VerbOutcome {
-    VerbOutcome {
-        verb: verb.into(),
-        agent: agent.into(),
-        exit_code: Some(code),
-        answer: Some(answer),
-        raw_stdout: None,
-        stderr: None,
-        took: None,
-    }
 }
 
 /// A listing of two lines: an older one published and loadable, holding no

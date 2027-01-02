@@ -17,7 +17,7 @@ use axum::http::StatusCode;
 use serde_json::json;
 
 use crate::admin_tests::send_as;
-use crate::agents_tests::Connector;
+use crate::agents_tests::{Connector, next_frame as next, nothing_asked};
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::{FromClient, Principal, ToClient, VerbOutcome, capability};
 use crate::link::listener::{Act, VerbError};
@@ -46,17 +46,6 @@ async fn rigged() -> Option<Operated> {
     Some(o)
 }
 
-/// The next frame admin-con receives, past any acknowledgement.
-async fn next(c: &mut Connector) -> ToClient {
-    loop {
-        match c.recv().await {
-            Some(ToClient::Ack { .. }) => {}
-            Some(frame) => return frame,
-            None => panic!("no frame reached admin-con"),
-        }
-    }
-}
-
 /// The frame `ask` sends admin-con, past any acknowledgement: waited for
 /// as long as the ask stands, which the server bounds.
 async fn sent_by<T: std::fmt::Debug>(
@@ -76,16 +65,6 @@ async fn sent_by<T: std::fmt::Debug>(
         biased;
         frame = frame => frame,
         ended = ask => panic!("the ask ended with no frame to admin-con: {ended:?}"),
-    }
-}
-
-/// No frame but acknowledgements reaches admin-con within its bound.
-async fn nothing_asked(c: &mut Connector) {
-    while let Some(frame) = c.recv().await {
-        assert!(
-            matches!(frame, ToClient::Ack { .. }),
-            "a frame left the server: {frame:?}"
-        );
     }
 }
 

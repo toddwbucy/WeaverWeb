@@ -22,7 +22,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::ELECTIONS_READ_AT;
-    use crate::declaration::render::{CORPUS_COMMIT, Meta, agent_toml};
+    use crate::declaration::render::CORPUS_COMMIT;
+    use crate::declaration::state_election_tests::{code, file_of};
     use crate::declaration::{Document, Kind};
 
     /// The passages as read at [`ELECTIONS_READ_AT`].
@@ -41,14 +42,6 @@ mod tests {
             .find("\n```")
             .expect("a passage closes its fence");
         &rest[open..open + close]
-    }
-
-    /// The passage's lines, trimmed, its doc comments and comments left out.
-    fn code(text: &str) -> Vec<&str> {
-        text.lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with("//"))
-            .collect()
     }
 
     /// A snake_case name as kebab-case writes it.
@@ -208,21 +201,6 @@ mod tests {
     /// The document's member for a file name.
     fn member_of(name: &str) -> String {
         name.replace('-', "_")
-    }
-
-    /// The file a document derives, read as TOML.
-    fn file_of(value: &Value) -> (String, toml::Table) {
-        let document = Document::parse(value).unwrap_or_else(|e| panic!("{e}"));
-        let text = agent_toml(
-            &document,
-            &Meta {
-                de: "de-0000000000000001",
-                version: 1,
-            },
-        );
-        let table = toml::from_str::<toml::Table>(&text)
-            .unwrap_or_else(|e| panic!("the file is TOML 1.0: {e}\n{text}"));
-        (text, table)
     }
 
     /// The value at a member's place in the file, if any.

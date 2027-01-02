@@ -12,7 +12,7 @@ use crate::box_report::Kept;
 use crate::enrollment_tests::version_of;
 use crate::hugging_face::pull::HASHED_BLOBS;
 use crate::setup_models_tests::{ended, pick, post_pick, rig_boxed, setup_of};
-use crate::setup_tests::{Rig, begin, paired};
+use crate::setup_tests::{Rig, another_setup};
 
 /// A setup of `ada`'s, its box paired, whose decoder is `org/lone`, its
 /// pull ended verified: the pull's files' sources and the blob's path.
@@ -54,13 +54,6 @@ async fn lone_picked(
             .collect(),
         blob,
     )
-}
-
-async fn another_setup(rig: &Rig, ada: &str, name: &str) -> String {
-    let (_, _, setup) = begin(rig.store(), ada, name).await;
-    let setup = setup.unwrap();
-    paired(rig.store(), &setup).await;
-    setup
 }
 
 fn hashed(blob: &std::path::Path) -> usize {

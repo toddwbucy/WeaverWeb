@@ -16,21 +16,10 @@ use crate::admin_tests::{form, send_as};
 use crate::box_report::Kept;
 use crate::enrollment_tests::version_of;
 use crate::hugging_face::RepoId;
+use crate::setup_adapter_tests::pull_of;
 use crate::setup_models_tests::{ended, pick, post_pick, rig_boxed, setup_of};
 use crate::setup_place_tests::{decoder_picked, read};
-use crate::setup_tests::{Rig, begin, paired};
-use crate::store::Store;
-
-/// The setup's pull for `role`.
-async fn pull_of(s: &Store, setup: &str, role: &str) -> String {
-    s.setup_models(setup)
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|r| r.role == role)
-        .unwrap_or_else(|| panic!("no {role} picked"))
-        .pull_id
-}
+use crate::setup_tests::{Rig, begin, fragment, paired};
 
 /// **A found blob's check held once it finishes**, by the blob's path, as
 /// a 58.6 GB check would hold the puller (`pull::HOLD_AFTER_HASH`).
@@ -51,14 +40,6 @@ async fn reached(held: &(AtomicBool, AtomicBool)) {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     panic!("the found blob's check never ran");
-}
-
-/// The setup's downloads pane as the page re-fetches it.
-async fn fragment(rig: &Rig, setup: &str, session: &str) -> String {
-    let uri = format!("/setup/{setup}/models/pull");
-    let (status, _, body) = send_as(&rig.app, "GET", &uri, None, session).await;
-    assert!(status.is_success(), "{status}: {body}");
-    body.replace("&#39;", "'")
 }
 
 /// Confirm's own answer to a press at the setup's version: its status and

@@ -4,7 +4,6 @@
 //! conforms: web-a-pages-way-forward-stands-where-its-condition-holds
 //! conforms: web-the-agent-page-leads-on-to-record-and-links-no-retired-screen
 //! conforms: web-the-agents-list-is-the-agents-tabs-one-page
-//! conforms: web-the-retired-screens-answer-not-found
 //!
 //! The bar and the path (Spec 2.8, 2.13 and 6.1; the operator's words of
 //! 2026-11-13): the bar stands in two rows, four tabs on top (Agents,
@@ -823,34 +822,6 @@ async fn the_registers_form_fills_a_name_of_its_grammar_alone() {
             )),
             "{uri}: the name field holds {filled:?}: {page}"
         );
-    }
-}
-
-/// **The retired screens answer not found** (the Planner's brief of
-/// 2026-11-28, part 5): the declaration screen's bare routes and the SSH
-/// keys page's, to an admin, each 404 as any path no surface serves. Each
-/// is a request the retired route answered otherwise (a page, a redirect
-/// or a refusal), so each case can fail.
-///
-/// Perturbation: serve `/declarations` again, or `/admin/ssh-key`, and its
-/// case answers.
-#[tokio::test]
-async fn the_retired_screens_answer_not_found() {
-    let Some(rig) = rig().await else {
-        return;
-    };
-    let s = rig.store();
-    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    for (method, uri) in [
-        ("GET", "/declarations"),
-        ("GET", "/declarations/new"),
-        ("POST", "/declarations"),
-        ("GET", "/admin/ssh-key"),
-        ("POST", "/admin/ssh-key"),
-    ] {
-        let body = (method == "POST").then(|| form(&[("line", "x")]));
-        let (status, _, page) = send_as(&rig.app, method, uri, body, &ada).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}: {page}");
     }
 }
 

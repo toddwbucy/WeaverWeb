@@ -11,10 +11,8 @@
 
 use axum::http::{HeaderMap, StatusCode, header};
 
-use crate::admin_tests::send_as;
 use crate::host;
-use crate::page_words::decoded;
-use crate::prepare_rows_tests::{prepared, row_form, stage};
+use crate::prepare_rows_tests::{plain, prepared, records, row_form, stage};
 use crate::store::audit::Target;
 use crate::store::schema::{self, SchemaWrote, VersionSource};
 use crate::store::state_row::{APPROVE, RowSource, SAVE};
@@ -53,17 +51,6 @@ async fn staged_routes(s: &Store, person: &str, agent: &AgentId, read: &str) -> 
     assert_eq!(wrote, SchemaWrote::Done(1));
     stage(s, person, agent, &version_id, Some(read)).await;
     version_id
-}
-
-async fn plain(
-    o: &Operated,
-    method: &str,
-    uri: &str,
-    form: Option<String>,
-    session: &str,
-) -> (StatusCode, HeaderMap, String) {
-    let (status, headers, body) = send_as(&o.rig.app, method, uri, form, session).await;
-    (status, headers, decoded(&body))
 }
 
 fn route(position: &str, caller: &str, name: &str) -> [(&'static str, String); 4] {
@@ -122,16 +109,6 @@ fn row_of(headers: &HeaderMap) -> String {
 }
 
 type Record = (String, Option<String>, Option<String>);
-
-async fn records(o: &Operated) -> Vec<Record> {
-    sqlx::query_as(
-        "SELECT action, outcome, refusal FROM audit WHERE target_kind = 'state_row' \
-         ORDER BY at, audit_id",
-    )
-    .fetch_all(&o.rig.store().pool)
-    .await
-    .unwrap()
-}
 
 /// **A route saved, refused, approved and edited**: each value's check
 /// names its column; a typed approval is refused; Approve writes the next

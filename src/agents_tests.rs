@@ -2724,3 +2724,24 @@ async fn a_register_asked_before_a_revocation_landed_is_refused() {
     assert_eq!(rows, 1, "a new row went live past the revocation");
     rig.register(&session, "box-a", "karl").await;
 }
+
+/// The next frame admin-con receives, past any acknowledgement.
+pub(crate) async fn next_frame(c: &mut Connector) -> ToClient {
+    loop {
+        match c.recv().await {
+            Some(ToClient::Ack { .. }) => {}
+            Some(frame) => return frame,
+            None => panic!("no frame reached admin-con"),
+        }
+    }
+}
+
+/// No frame but acknowledgements reaches admin-con within its bound.
+pub(crate) async fn nothing_asked(c: &mut Connector) {
+    while let Some(frame) = c.recv().await {
+        assert!(
+            matches!(frame, ToClient::Ack { .. }),
+            "a frame left the server: {frame:?}"
+        );
+    }
+}

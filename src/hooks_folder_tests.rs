@@ -32,7 +32,7 @@ fn operator() -> u32 {
     (unsafe { libc::getuid() }) + 12_345
 }
 
-fn own() -> u32 {
+pub(crate) fn own() -> u32 {
     // SAFETY: as above.
     unsafe { libc::getuid() }
 }

@@ -17,14 +17,11 @@ reasoning behind each election. They are kept locally on the `seed-history` bran
 stack and editorial rules. Nothing in WeaverAgent's process documents binds it. Its seats
 and its pull request path are the suite's, by the citation under "How we work". The suite
 `CLAUDE.md` one directory up, at `WeaverTools_Project/`, loads in every session opened here
-and describes the suite. The founding
-documents are `docs/project/HANDOFF-2026-09-30-weaver-web-session.md` and, beside it, the
-second handoff `docs/project/HANDOFF-2026-09-30-the-workspace-turns-to-weaver-web.md`. The
-connectors' brief is `docs/project/brief-2026-10-01-the-link-the-registry-and-the-two-connectors.md`.
-Issue #6, the role-based identity epic, records the operator's rulings of 2026-10-02 on
-privilege and identity and the ordered work after them (admin-con act 6, IAM act 7); the
-brief that wrote them into the Spec is `docs/project/brief-2026-10-02-act-4-the-role-shape.md`.
-Read them before structural work.
+and describes the suite.
+The plans and briefs of the first months are in git's history, under `docs/project/` until
+2027-01-02. Issue #6, the role-based identity epic, records the operator's rulings of
+2026-10-02 on privilege and identity. The design of identity and access is
+`docs/project/design-2026-10-07-iam.md`. Read it before work on rights.
 
 ### The big picture (operator's whiteboard, 2026-09-30)
 
@@ -60,9 +57,9 @@ gate-con and admin-con are two binaries that stand on the agent's box and are th
 that reaches it: gate-con dials the gate socket, admin-con dials the weaver-admin service's
 socket. gate-con is the operator's name for what the whiteboard called web-con. Both are
 **clients** of this server's listener over a mutually authenticated link, and the server
-keeps a register of agents with two credentials per agent. The design is Spec section 8 and
-the brief named above. The three contracts live in WeaverAgent
-under `docs/crates/contracts/`, not here, and are the pages the connectors build against.
+keeps a register of agents with two credentials per agent. The design is Spec section 8.
+The three contracts live in WeaverAgent under `docs/crates/contracts/`, not here, and are the
+pages the connectors build against.
 
 The first concrete consumer is the **HeroBench view**, where a researcher watches and
 interviews an agent on a long-horizon benchmark. The suggested order is to render the landed
@@ -129,8 +126,8 @@ repository is an Executor** unless the operator says otherwise.
 
 What is this repository's own:
 
-- **The brief** lands under `docs/project/` as `brief-YYYY-MM-DD-<name>.md`, the stack's
-  first commit. Sub-act branches are `act/<name>-<n>-<topic>`.
+- **The brief** stays outside the repository, with the Planner. A ruling or a reason in it that
+  must last goes into the Spec, or into an issue. Sub-act branches are `act/<name>-<n>-<topic>`.
 - **The gates before a draft**, each run with `--locked` and reported with its exit
   status: `cargo fmt --all -- --check`, `cargo build`, `cargo clippy --all-targets -- -D
   warnings` with and without `--no-default-features`, and
@@ -480,8 +477,8 @@ cargo run -- --config <config.toml> role set <observer|operator> [<verb>...]
   section 6 and Spec 2.8.
 - The rendering approach is server-rendered askama templates (dirs in `askama.toml`) with htmx
   vendored into the binary via `include_bytes!`. There is no node toolchain and no
-  SPA, and the browser is a display engine. This is inherited. The handoff leaves the stack to
-  this repository, so treat it as the current choice, not a ruling.
+  SPA, and the browser is a display engine. This is inherited. The stack is this
+  repository's own choice, so treat it as the current choice, not a ruling.
 
 **The link's server half landed on 2026-10-01** under `src/link/`: the durable authority
 and the register verbs (`authority.rs`, `verbs.rs`), the register of agents at the store
@@ -520,19 +517,13 @@ of which the hard boundaries forbid.
 - `docs/weaver-web-Spec.md` and `docs/weaver-web-PRD.md` were written inside WeaverTools
   (2026-09-04). They describe the store and the read path well, and since 2026-10-01 the
   Spec's sections 2.12, 7 and 8 carry the register of agents, the connectors and the link.
-  The handoff's step 2 rewrites the charter for this repository and trims the Spec to the
-  store, the read path and the link. Until then, use them as reference; where they conflict
-  with the handoffs or the brief, the later document wins.
   `README.md` is the operator's documentation of the pages, for what a page does not say
   itself. The repository's standing positions are in `docs/project/positions-weaver-web.md`.
-- `docs/design/` holds the frontend design: the 2026-09-30 canvas under `canvas/`, and since
-  2026-11-06 the design system under `system/`, whose README is the brand book, `tokens.json`
+- `docs/design/` holds the frontend design: since 2026-11-06 the design
+  system under `system/`, whose README is the brand book, `tokens.json`
   the two themes (Dark, the default, and Light, since 2026-12-04), `tokens.css` the same as
   custom properties, and `palettes.md` the palette and its measured contrast. The rulings are PRD
   section 3.0. Its two working copies are private artifacts named in `docs/design/README.md`.
-- `docs/project/inventory-weaver-web-code.md` is a register of the code against the Spec.
-  `docs/project/issues-carried-2026-09-26.md` holds five frontend issues carried whole from
-  WeaverTools.
 - Issue and PR numbers in inherited code and docs (`#499`, `#585`, `#689`, ...) are
   WeaverTools numbers.
 - **Conformance headers.** Files written to the Spec open with `//! conforms: web-<assertion>`

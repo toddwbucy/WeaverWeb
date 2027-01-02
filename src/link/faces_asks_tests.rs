@@ -16,16 +16,18 @@
 
 use super::admin_service::{self, ListedLoop, sha256_hex};
 use super::frames::{
-    FromClient, LaidLoop, Plane, Principal, Refusal, ToClient, VerbOutcome, WireBytes, capability,
+    FromClient, LaidLoop, Plane, Principal, Refusal, ToClient, WireBytes, capability,
 };
 use super::listener::{ConversationSet, LoopBack, LoopsBack, VerbError};
 use super::state_install::TablesInstall;
-use super::tests::{Fake, Lab, Registered, SOON, person_as, position, saved_install, show_answer};
+use super::tests::{
+    Fake, Lab, Registered, SOON, nothing_sent, outcome_of, person_as, position, ran, saved_install,
+    show_answer,
+};
 use crate::store::AgentId;
 use crate::store::audit::SavePointOf;
 use crate::store::faces::KeptConversation;
 use serde_json::json;
-use std::time::Duration;
 
 const LAID: &str = "2026-12-01T03:00:00Z";
 
@@ -98,13 +100,6 @@ async fn next(fake: &mut Fake) -> ToClient {
         .expect("the connection open")
 }
 
-/// Nothing arrives on the fake within a short wait.
-async fn nothing_sent(fake: &mut Fake) {
-    if let Ok(frame) = tokio::time::timeout(Duration::from_millis(300), fake.recv()).await {
-        panic!("nothing was to reach admin-con, got {frame:?}");
-    }
-}
-
 /// admin's answer to `verb` at exit `code`, its object `answer`.
 /// An ask refused before anything is sent answers at once; one that was
 /// sent waits for an answer the fake never gives, so the test fails here
@@ -175,18 +170,6 @@ impl Routes {
     }
 }
 
-fn ran(agent: &str, verb: &str, code: i32, answer: serde_json::Value) -> VerbOutcome {
-    VerbOutcome {
-        verb: verb.into(),
-        agent: agent.into(),
-        exit_code: Some(code),
-        answer: Some(answer),
-        raw_stdout: None,
-        stderr: None,
-        took: None,
-    }
-}
-
 /// Every audit record of `lines` on the agent by a person, oldest first:
 /// its identity, action, what it answers, outcome and refusal.
 async fn records(
@@ -210,24 +193,6 @@ async fn records(
     .fetch_all(&lab.store.pool)
     .await
     .unwrap()
-}
-
-/// The outcome answering `first`, once written, or `None` where none is
-/// written within the wait.
-async fn outcome_of(lab: &Lab, first: &str) -> Option<String> {
-    let until = tokio::time::Instant::now() + SOON;
-    loop {
-        let outcome: Option<String> =
-            sqlx::query_scalar("SELECT outcome FROM audit WHERE answers = $1")
-                .bind(first)
-                .fetch_optional(&lab.store.pool)
-                .await
-                .unwrap();
-        if outcome.is_some() || tokio::time::Instant::now() >= until {
-            return outcome;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
 }
 
 /// A laid loop named `name` at cap `cap`, its bytes `bytes`.

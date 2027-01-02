@@ -54,7 +54,7 @@ fn sha256(bytes: &[u8]) -> String {
     hex(ring::digest::digest(&ring::digest::SHA256, bytes))
 }
 
-fn git_blob_id(bytes: &[u8]) -> String {
+pub(crate) fn git_blob_id(bytes: &[u8]) -> String {
     let mut c = ring::digest::Context::new(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY);
     c.update(format!("blob {}\0", bytes.len()).as_bytes());
     c.update(bytes);

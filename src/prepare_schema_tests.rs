@@ -22,8 +22,8 @@ use crate::surfaces::prepare_schema::{NONE_STAGED, OBSERVER_SAID, ROWS_LATER, UN
 use crate::verbs_tests::{Operated, operated};
 
 /// karl operated, bea holding `operator` on it, cay `observer`, and dee a
-/// person holding no grant on it.
-async fn prepared() -> Option<(Operated, String, String)> {
+/// person holding no grant on it: the rig and the two sessions added.
+pub(crate) async fn prepared() -> Option<(Operated, String, String)> {
     let o = operated(&["show"]).await?;
     let s = o.rig.store().clone();
     let (cay, cay_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cay").await;
@@ -33,8 +33,8 @@ async fn prepared() -> Option<(Operated, String, String)> {
     Some((o, cay_session, dee_session))
 }
 
-/// A request, its body's entities decoded.
-async fn plain(
+/// A plain request, its body's entities decoded.
+pub(crate) async fn plain(
     app: &axum::Router,
     method: &str,
     uri: &str,

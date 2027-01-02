@@ -35,7 +35,6 @@ pub mod claude_code_pages;
 pub mod claude_context;
 pub mod claude_conversation;
 pub mod columns;
-pub mod contracts;
 pub mod cycle;
 pub mod cycle_channels;
 pub mod cycle_loop;

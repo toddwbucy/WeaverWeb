@@ -4396,12 +4396,6 @@ impl Listener {
         self.inner.sweep_running.load(Ordering::SeqCst)
     }
 
-    /// The cache reads' free permits.
-    #[cfg(test)]
-    pub fn reads_free(&self) -> usize {
-        self.inner.reads.available_permits()
-    }
-
     /// Hold every cache read permit, as stalled reads would, until the
     /// answer is dropped.
     #[cfg(test)]

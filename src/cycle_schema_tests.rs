@@ -13,14 +13,14 @@ use axum::http::{HeaderMap, StatusCode, header};
 use serde_json::json;
 
 use crate::admin_tests::{send_as, signed_in};
-use crate::agents_tests::Connector;
+use crate::agents_tests::{next_frame as next, nothing_asked};
 use crate::host;
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::{FromClient, ToClient, VerbOutcome, capability};
 use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
-use crate::prepare_move_tests::{MOVED, laid, template};
-use crate::prepare_rows_tests::stage;
+use crate::prepare_move_tests::{MOVED, disabled, laid, template};
+use crate::prepare_rows_tests::{record, stage};
 use crate::schema_file;
 use crate::store::schema::{
     NEW, SAVE, STAGE, TEMPLATE_1_SCHEMA, TEMPLATE_1_V2_VERSION, TEMPLATE_1_VERSION, VersionSource,
@@ -153,14 +153,6 @@ async fn records_of(s: &Store, actions: &[&str]) -> Vec<Record> {
     .unwrap()
 }
 
-fn record(action: &str, outcome: Option<&str>, refusal: Option<&str>) -> Record {
-    (
-        action.to_owned(),
-        outcome.map(str::to_owned),
-        refusal.map(str::to_owned),
-    )
-}
-
 /// Every record the audit holds, counted.
 async fn audited(s: &Store) -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM audit")
@@ -205,13 +197,6 @@ fn query_form(version: &str, read: i64, query: &str, sql: &str) -> String {
 
 fn file_form(version: &str, read: i64, text: &str) -> String {
     format!("version={version}&read={read}&text={}", encoded(text))
-}
-
-/// A button `label` disabled with `why`, its reason's id `id`.
-fn disabled(label: &str, id: &str, why: &str) -> String {
-    format!(
-        "<button type=\"submit\" class=\"verb\" disabled aria-describedby=\"{id}\">{label}</button><span class=\"why\" id=\"{id}\">{why}</span>"
-    )
 }
 
 /// **What pressing the form `id` sends**, read from the page: its address,
@@ -1698,27 +1683,6 @@ async fn a_version_is_staged_from_the_column() {
         s.schema_versions(TEMPLATE_1_SCHEMA).await.unwrap().len() >= 2,
         "template 1 stands"
     );
-}
-
-/// The next frame admin-con receives, past any acknowledgement.
-async fn next(c: &mut Connector) -> ToClient {
-    loop {
-        match c.recv().await {
-            Some(ToClient::Ack { .. }) => {}
-            Some(frame) => return frame,
-            None => panic!("no frame reached admin-con"),
-        }
-    }
-}
-
-/// No frame but acknowledgements reaches admin-con within its bound.
-async fn nothing_asked(c: &mut Connector) {
-    while let Some(frame) = c.recv().await {
-        assert!(
-            matches!(frame, ToClient::Ack { .. }),
-            "a frame left the server: {frame:?}"
-        );
-    }
 }
 
 /// The lay's form.

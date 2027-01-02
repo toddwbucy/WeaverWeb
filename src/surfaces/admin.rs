@@ -110,7 +110,6 @@ pub(crate) fn refused(refusal: &Refusal) -> Response {
         | Refusal::NoSuchGrant
         | Refusal::NoSuchRole
         | Refusal::NoSuchAgent
-        | Refusal::NoSuchDeclaration
         | Refusal::NotConnected
         | Refusal::NoSuchSetup
         | Refusal::NoSuchModel
@@ -133,9 +132,6 @@ pub(crate) fn refused(refusal: &Refusal) -> Response {
         | Refusal::PlaneRevoked
         | Refusal::NotEnrolled
         | Refusal::Paired
-        | Refusal::NotHead
-        | Refusal::NameHeld(_)
-        | Refusal::NameChanged(_)
         | Refusal::SealDoesNotOpen
         | Refusal::QueueFull(_)
         | Refusal::PullNotRunning(_)

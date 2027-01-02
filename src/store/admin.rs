@@ -81,14 +81,6 @@ pub enum Refusal {
     NotEnrolled,
     /// A paired agent takes no rotation (`link::register::Paired`).
     Paired,
-    /// No such declaration row.
-    NoSuchDeclaration,
-    /// The row saved from is not its lineage's head (Spec 2.4).
-    NotHead,
-    /// Another lineage holds the name (Spec 2.4).
-    NameHeld(String),
-    /// A save would change its lineage's name (Spec 2.4).
-    NameChanged(String),
     /// No Hugging Face account is connected (Spec 2.15).
     NotConnected,
     /// Hugging Face refused the token (Spec 2.15).
@@ -224,19 +216,6 @@ impl std::fmt::Display for Refusal {
             Refusal::NotEnrolled => write!(
                 f,
                 "not_enrolled: the gate plane is not enrolled; gate-con is created at the loop's install"
-            ),
-            Refusal::NoSuchDeclaration => write!(f, "no such declaration"),
-            Refusal::NotHead => write!(
-                f,
-                "that version is not its lineage's latest; open the latest and save from it"
-            ),
-            Refusal::NameHeld(name) => write!(
-                f,
-                "another declaration is named {name}; no two lineages share a name"
-            ),
-            Refusal::NameChanged(name) => write!(
-                f,
-                "this lineage is named {name}, and a lineage keeps its name; a new name is a new declaration"
             ),
             Refusal::Retired => write!(
                 f,

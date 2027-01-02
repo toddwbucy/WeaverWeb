@@ -126,7 +126,7 @@ impl Symbol {
     }
 }
 
-/// **One leg**: one ask and one return, Spec 6.1's wire.
+/// **One leg**: one ask and one return, Spec 6.3's wire.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Leg {
     /// When the leg is taken, in the operator's words: `always`, or the

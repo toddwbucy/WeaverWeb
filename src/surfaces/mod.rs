@@ -41,7 +41,6 @@ pub mod cycle_loop;
 pub mod cycle_loops;
 pub mod cycle_schema;
 pub mod cycle_tables;
-pub mod declare_pane;
 #[cfg(feature = "passkeys")]
 pub mod enroll;
 pub mod gate;
@@ -820,7 +819,7 @@ pub(crate) fn assert_framed(page: &str) {
 /// by**, which draw nothing of their own. Every other class a page names is
 /// one the stylesheet draws ([`census`]).
 #[cfg(test)]
-pub(crate) const HOOK_CLASSES: [&str; 24] = [
+pub(crate) const HOOK_CLASSES: [&str; 23] = [
     "back",
     "choice",
     "found",
@@ -840,7 +839,6 @@ pub(crate) const HOOK_CLASSES: [&str; 24] = [
     "table",
     "tabs",
     "theme",
-    "truth",
     "warning",
     "why",
     "window",

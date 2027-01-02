@@ -69,11 +69,6 @@ mod cycle_schema_tests;
 #[cfg(all(test, feature = "passkeys"))]
 mod cycle_tables_tests;
 pub(crate) mod deadline;
-pub mod declaration;
-#[cfg(all(test, feature = "passkeys"))]
-mod declarations_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod declare_pane_tests;
 #[cfg(all(test, feature = "passkeys", feature = "enrollment"))]
 mod enrollment_tests;
 #[cfg(all(test, feature = "passkeys"))]

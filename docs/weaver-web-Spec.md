@@ -47,7 +47,6 @@ src/
                 credential and the run; and weaver-wire-test's runner, a
                 draft's test run with no network, with the two fixtures it
                 carries; and the server's client half of both
-  declaration/  the declaration's document, the console's own grammar (section 6.1)
   hooks/        Weaver Web asked from an outside coding session (section 2.17)
   hugging_face/ the Hugging Face client, the server's one outward request (section 2.15)
   schema_file/  the schema file, the agent's grammar as read (section 6.4)
@@ -212,10 +211,9 @@ that cascades through every row referring to it. **It is stated here because it 
 be retrofitted cheaply**: a key's shape is the one decision every reference to a row
 depends on, which is the same reasoning section 3.2's author member was landed under.
 
-**Three authored tables do not carry it yet.** Sections 2.3, 2.4 and 2.5 - the artifact,
-the declaration and the staged experiment - were built before this convention and keep
-their sequences, so the rule above describes four of the seven authored rows and not all
-of them. **A convention with an undeclared exception is worse than none**, so the
+**Two authored tables do not carry it yet.** Sections 2.3 and 2.5 - the artifact and the
+staged experiment - were built before this convention and keep their sequences, so the rule
+above describes five of the seven authored rows and not all of them. **A convention with an undeclared exception is worse than none**, so the
 exception is declared and the act that closes it is owed.
 
 **The halves differ in what a rewrite means.** A recorded row is a fact
@@ -665,122 +663,28 @@ fetched model enters this table is section 10's.
 
 ### 2.4 The declaration
 
-The saved declarations the charter's section 3.6 lists under Agents,
-**loadable at any time**, which is what makes them a table rather than a
-draft buffer. **A row is one saved version of a declaration**, written by
-the declaration screen of section 6.1 and by nothing else. **The screen
-retired on 2026-11-28** (the Planner's brief of the workflow round, part
-5), so no surface writes a row now: the rows it saved stay, untouched, and
-the agent page's Declare pane reads them (section 2.13). A row carries:
+**No code writes or reads the table `declaration` since 2027-01-02.** Migration `0001` built
+it and migration `0023` gave it its members, and its rows stay, untouched, since no table is
+dropped (the operator's rule). A row is one saved version of a declaration, written by the
+declaration screen until it retired on 2026-11-28 (section 6.1). Its one reference is the
+staged experiment's parent declaration of section 2.5. A row carries:
 
-- **the declaration as authored, whole, in this console's own document**,
-  the grammar section 6.1 states. It is a superset of the agent's grammar,
-  `weaver-types-Spec` section 2, and **the agent's file is derived from it**
-  at the corpus commit below, never stored beside it. **Better way, elected
-  by this document on 2026-11-11**: the row held the agent's grammar whole
-  until then, and that grammar has no place for what the operator's
-  rulings of 2026-11-11 put on the declaration screen, a GPU requirement or
-  a further model function. So the console's document holds them, and what
-  the agent's grammar has no place for is shown as such (section 6.1)
-  rather than dropped
-- **its identity, `de-` and sixteen lowercase hexadecimal digits**, minted
-  by the server before the save's first audit record, as an agent's `ag-`
-  is at register, so the record can name the row it is about to write
-- **the agent's name**, in the grammar `register` holds a name to (section
-  8), the declaration naming no box, which is Provision's. One lineage's
-  root holds a name (migration `0023`), so a name finds no lineage or
-  exactly one, and every register row of the name finds the same one: its
-  head is "the declaration saved under the name", which the agent page
-  shows (section 2.13)
-- **the corpus commit its derived file was written against**, which is
-  this row's staleness rule per section 7.2: when the agent's grammar
-  moves, the pin says so, and the draft is named stale before it is offered
-  for install. It is the WeaverAgent commit whose `weaver-types-Spec` the
-  rendering of section 6.1 follows, a constant of the build, and not the
-  row's version below. **The pin is WeaverAgent
-  `5ec7ecf8fe9cb37a45e2d65298a02fc395aa4291` since the act of 2026-11-12**,
-  moved from `a3543b31f264b269f66ab55d8767f25290ec9d61` when the agent
-  began to require the sampler's six defaults at every serving load. A row
-  saved under the earlier pin is named stale, and its reopen refuses its
-  save until the eight tunable values of section 6.1 are filled, this
-  document's election of 2026-11-12. A row saved under this pin before the
-  act of 2026-11-13 lacks the three elections of section 6.1 and is not
-  named stale, since the pin did not move; its reopen refuses its save
-  until the residual readout's election is chosen. A row saved under this
-  pin before the second act of 2026-11-13 lacks the state election of
-  section 6.1 and is not named stale either; since the agent reads its
-  absence as the default election, its save asks for nothing new, and a
-  save beside the store `sqlite` writes the default. No row is migrated,
-  since the body is stored whole and no member of the schema moves
-- **its parent, the row it was opened from**, none for the first save of a
-  declaration, and **its lineage's root**, none for the root itself, so a
-  lineage is identified by its root row
-- **its version, the row's ordinal in its lineage**: 1 at the root and one
-  more than its parent's at every later save, assigned by the store
-- **when it was saved**, the store's clock at the save
-- **what moved**: the field paths of section 6.1's document whose values
-  differ from the parent's, computed by the server and never authored,
-  empty at a root
-- **the one thing that moved**, the member the charter's section 3.6 draws
-  and the ablation matrix of section 2.9 reads, one parent's arms side by
-  side: set to the one path where exactly one moved, and none otherwise
-- the last answer `validate` gave, with when it was given, **meaningful only
-  where the operator installed this row's declaration**: `validate` judges
-  the declaration placed on the box and never a draft, per section 7.2. No
-  act writes it yet
-- **the author**, per section 3.2
+- **the declaration as authored, whole**, and the corpus commit it was written under
+- **its identity, `de-` and sixteen lowercase hexadecimal digits**
+- **the agent's name**. One lineage's root holds a name (migration `0023`), so a name finds
+  no lineage or exactly one
+- **its parent, the row it was opened from**, none for the first save, and **its lineage's
+  root**, none for the root itself, so a lineage is identified by its root row
+- **its version, the row's ordinal in its lineage**, 1 at the root, which is section 3.2's
+  version for this table
+- **when it was saved, what moved** from the parent, **the one thing that moved** where
+  exactly one did, the last `validate` answer with its date, and **the author**
 
-**Every save appends a row, and a row's authored half
-never changes**, on this document's election of 2026-11-11
-following the operator's ruling 9 of that date, that a
-wire edit is a new link in the lineage and not a reload
-of the same agent; the operator's ruling on this is open (section 10). A
-trigger refuses every update to a row's authored members and every delete,
-the last `validate` reading being the one member a later act may write
-onto a row. **A save is made from the row it was opened from**, and the
-store's save refuses a save from a row that is no longer its lineage's
-head, so the lineage stays linear in this act. **The refusal is the
-save's and not the schema's**: the schema admits a second child of
-one parent, since the ablation matrix draws one parent's arms side by side
-and the parent and the one thing that moved were chartered for that, and a
-later act opens that door without a migration.
-
-**Section 3.2's version is, for this table, the row's ordinal.** A row never
-moves, so whether it has moved since it was read becomes whether its
-lineage has moved, which the head check answers. It still has nothing to do
-with the corpus commit: one says whether the derived file's shape is
-current, the other where the row stands in its lineage.
-
-**No two lineages share a name while both exist, and a lineage keeps its
-name**: a save that would give a second lineage a name another lineage
-holds is refused, and so is a save that changes its lineage's name, a new
-name being a new declaration. Since no act retires a declaration yet,
-"exist" is every row the table holds.
-
-**Nothing is migrated.** The table was built by migration `0001` and, as of
-2026-11-11, no code reads or writes it; its one reference is the staged
-experiment's parent declaration of section 2.5. The act of that date adds
-its members by an additive migration and moves no row.
-
-**The last answer is a reading and not a verdict.** It is what the verb said
-at a moment against a corpus commit, so a surface presents it with its date
-and re-asks rather than treating it as current. **A declaration this crate
-holds is not a declaration a box will load.** Admin stores none and takes
-none in: its verbs read a configuration file the operator placed, and what a
-box will load is that file, judged by `validate` and then by the SPU at
-admission, per `weaver-admin-PRD` section 4.3. This table is where an
-engineer keeps what they are composing, and the two agree only where the
-operator has placed one.
-
-**The setup and the deployment tuple stand beside the lineage, not in it** (section
-6.2). The declaration's steps keep a mutable setup row until Confirm, then one immutable
-deployment tuple naming each model's repository, commit and each file's path, digest and
-size, the base's identity, the context length, the turn context, the devices and the
-box's members, each with its source, which is every member the box is laid from. Neither
-is a declaration row: a setup writes none, the document's grammar is not extended, and
-the lineage's rows are untouched. Which source wins when Provision renders a loadable
-declaration, the screen's artifact text or the tuple's repository, commit and digests,
-is open (section 10).
+**A row's authored half never changes.** A trigger refuses every update to a row's authored
+members and every delete or truncate, the last `validate` reading being the one thing a row
+admits afterwards. The schema admits a second child of one parent, for the ablation matrix of
+section 2.9. `a_declaration_rows_authored_half_never_changes` in
+`src/store/kept_tables_tests.rs` holds the rule.
 
 ### 2.5 The staged experiment
 
@@ -1601,12 +1505,7 @@ never a bare socket's. Each row carries:
   the tuple's source member below records (migration `0012`), and nothing compares
   it with a run. **The run's tuple of section 2.2 is the compared one**, written only
   by ingest, and the two are not the same thing. Nothing on the data plane
-  may fill it, per section 8. **The agent page reads it by its source**
-  (section 2.13, as built on 2026-11-13): `show`'s facts or a load event's
-  payload, of either shape the agent authors, each member read by its
-  presence and set beside the same member of the declaration saved under
-  the agent's name. That is a definition set beside a definition, never a
-  run's progress
+  may fill it, per section 8.
 - **the two credentials**, each as the fingerprint of its client certificate
   and never the key, each with its plane, gate or admin, its state, live or
   revoked, and the date the state was set. Registration mints them (section
@@ -1815,7 +1714,7 @@ a load** (the Planner's ruling of 2026-11-26), from a live load event's
 date. `show`'s `composer` carries the same three members as the event's,
 `binary`, `file` and `sha256`, filled from the run's own loop identity, the
 one its load event names, `file` a path there and a string in the event and
-both JSON strings (the dated copy, `src/declaration/reported-5ec7ecf8.md`). A `composer` holding
+both JSON strings. A `composer` holding
 `file` holds the wire file's digest in `sha256`, 64 lowercase hex, the one
 the runner sent and the relay accepted, and the member keeps that digest; a
 `composer` holding no `file` is the compiled loop, `{binary: "worker"}`,
@@ -2583,28 +2482,6 @@ it decides are stated here and in section 2.8, and the reasons are there.
   has one name, the register's being Register (the operator's word of
   2026-12-31).
 
-  **The page's Declare pane** (the operator's word of 2026-11-13, "yes the
-  agent page should show its declaration"; as built that day) shows the
-  declaration saved under the agent's name, the head of the one lineage of
-  that name (section 2.4). It is matched by name and never by digest. The
-  console writes no file an agent loads, and records no digest of one, so
-  the pane never says which version the agent was loaded from; that waits
-  on Provision. **Where no declaration is saved under the name, no pane
-  stands** (the operator's word of 2026-12-31): the screen that saved them is
-  retired, so an agent made since has none. The pane's truth line has two
-  states:
-  1. no load on the register's row: the head's parts, as declared;
-  2. a load the row holds from `show` or a load event: the
-     report's declaration digest, and each member the agent reports set
-     beside the head, reading "equal", "differs (declared X, reported Y)",
-     "not compared (reported Y)" or "not in this report", with the sentence
-     that a difference may only mean an older version was the source. **The state election of a
-     declaration that names none is compared with nothing**: the schema laid
-     on the agent elects it, so the row shows what the agent reports, and the
-     pane links to the data cycle page, which reads that schema (section 6.5).
-     Opened there, the election says which stands: the laid file's own, the
-     agent's default where that file names none, or that no schema is laid.
-
   **The box "Change this agent" leads to where the agent is changed**, for
   every grant holder (2026-12-31): the data cycle (section 6.5), in the words
   "Its loop, tables and queries", and the agent's database (section 6.4), "Its
@@ -2628,62 +2505,6 @@ it decides are stated here and in section 2.8, and the reasons are there.
   `operator` refused); then it is two of the person's own asks, `unload` then
   `load`, each passing every gate a verb passes.
 
-  A row that holds a tuple and names no source (one written before
-  migration `0012`) is set beside nothing, and the pane says it holds a
-  load from a source the page does not read. **The head is read as a saved
-  row is read** (section 6.1): a head saved before
-  2026-11-14 keeps the withdrawn placement, and the pane reads it with that
-  member discarded, showing no part of it. **The pane fails by itself**
-  (this document's election of 2026-11-13): a head this build does not read, a
-  row saved by a newer build and read after a rollback among them, is
-  named by its version, and the pane says it does not read in this build
-  and shows no parts; a store read inside the pane that fails (the head
-  lookup, the other rows of the name, the head's author) is logged and
-  said in the pane, which offers no new declaration, since that would state
-  what was not read. Neither is an error
-  for the page, so the page that unloads an agent stands whatever the
-  declaration's state. The members set beside a
-  report are the decoder's artifact, the residual
-  readout, the surprisal, the turn context, the state election and the
-  store. `show` reports no turn context, and a load event no artifact; the
-  serving flow's load event carries neither the tee's election nor the turn
-  context. A declared absence is read as the agent reads it, but for the
-  state election's (above). **A state
-  election is compared by its structure** (Codex on #108, 2026-11-14): the
-  flag, the first entry for each kind as the agent's tee takes it, the
-  kinds in any order, and each kind's paths as a set, never by the words
-  the pane shows, since a path may hold ", " or read "no paths" and two
-  elections would read alike. Where two that differ read alike, the
-  difference shows the two structures compared. **The first entry for a
-  kind** (Codex on #109, 2026-11-14): the tee finds a kind's entry by its
-  first match and never reads a later one (WeaverAgent
-  `crates/weaver-trace/src/tee.rs`, `distill`), and admin refuses no kind
-  named twice, so a report from a file the console did not write may
-  carry one. A document the console saves cannot, since its parse refuses
-  a kind named twice, so both sides are read by one rule. Where a report
-  names a kind again, the pane compares its first entry and says the kind
-  was named again, the later entry unused, on an equal verdict as on a
-  difference, so it hides nothing the report carried. Every other
-  part (each box's GPU requirement, a classifier, an adapter, the tunable
-  values, the gate's tools and the prompt) is shown as
-  declared and marked "not reported by the agent". **The shapes are held
-  to a dated copy** of the agent's passages at the pin
-  (`src/declaration/reported-5ec7ecf8.md`). **Access, which the operator
-  rules by the merge:** every holder of a grant on the agent sees the
-  declared parts, and no reader is linked to the retired declaration
-  screen; the prompt's text is on no agent page, and the prompt is
-  shown by its length in characters, and to an admin alone by the sha256 of
-  its text. **The digest was every grant holder's until a security review
-  of 2026-11-13 found it**: an unkeyed digest of a text handed to a reader
-  who may not read the text lets them confirm a guess at it, and on this
-  page it compares with nothing, so this document corrected the line
-  the same day. The other live register rows of the name are listed:
-  every one to an admin, and to a person only those they hold a
-  grant on, since an agent without a grant answers to them exactly
-  as one that does not exist, and the sentence listing them claims
-  only what was read of the head: the same declaration behind them
-  where one is saved under the name, none saved under it where
-  none is, and nothing of a declaration where the head could not be read;
   `GET /agents/{ag}/trace` is the live view, an event stream of the
   listener's window, which says it is that window and not a record. Each
   event carries the window's members as the listener landed them and its
@@ -2899,11 +2720,10 @@ it decides are stated here and in section 2.8, and the reasons are there.
   (`InvocationInFlight` where a command holds the agent, `OutOfOrder` where
   none does). `unload`, `force-unload` and `restore` are answered in some
   state of every reading, and the table gives `show`, `validate` and `stop` no
-  column, so none of them is warned of. The table is read at the corpus commit
-  section 2.4 pins, and the repository holds the table and the two
-  paragraphs beneath it as read; a test derives every cell from that copy
-  and holds the commit to the build's pin, so the pin does not move until
-  the table is reread. It was reread at `5ec7ecf8` on 2026-11-12, the table
+  column, so none of them is warned of. The table is read at WeaverAgent
+  `5ec7ecf8`, which the page names, and the repository holds the table and the
+  two paragraphs beneath it as read; a test derives every cell from that copy.
+  It was reread at `5ec7ecf8` on 2026-11-12, the table
   and its two paragraphs byte-identical to the copy. Where the contract and
   the page differ, the contract wins. A reading is the row's and can be older than the agent's
   state, which is why the warning carries its date and the box's own rule
@@ -3114,12 +2934,8 @@ it decides are stated here and in section 2.8, and the reasons are there.
     document's election of 2026-11-13).
 
   Either way it says, in one sentence, what is done on the box between the
-  two steps, since no console verb installs the file: the configs and the
-  file derived from the declaration, the connectors started, then
-  `validate` from the agent's page. **The register's form reads `name` from
-  the query** (`GET /admin/agents?name=`), so a saved declaration's link
-  fills it. A name out of section 2.12's grammar fills nothing, and the
-  register judges what is posted either way.
+  two steps, since no console verb installs anything on the box: the configs
+  installed, the connectors started, then `validate` from the agent's page.
   **`revoke` (one plane) and `retire` (every live plane in one write)**, as
   built on 2026-10-09, take the same four steps: the `ag-` and the plane
   parsed, the first gate, the agent resolved for the admin (unknown: not
@@ -3837,7 +3653,7 @@ record, as the admin gate's refusal is, and a person without an admin grant caus
 request to Hugging Face. A check asks `whoami-v2` again with the stored token: an answer
 records the account and role and clears a refusal, and a refusal records when, and the
 setting stands until a disconnect. The page sits among IAM's sub-tabs for an admin,
-named Hugging Face (section 6.1). A read-only or a read-write token is taken and shown
+named Hugging Face (section 2.8). A read-only or a read-write token is taken and shown
 as what it is, and a fine-grained one as fine-grained. The console writes nothing to
 Hugging Face, which the rulings keep for an explicit push in Train, and no write path
 exists. The version is drawn from a sequence, so it is never repeated across a
@@ -4254,8 +4070,8 @@ draft is and how its test is judged, and why its surroundings are shaped as they
 carries, after the person's own context and before the last turn's tests, one named text,
 "this agent, as Weaver Web knows it", filled from the store at the send: the agent's name
 and identity, its load state, its confirmed deployment record (decoder, adapter, context
-length and turn context) or that none is confirmed, what it last reported loaded, its
-state declaration or none, **its prepared state** (section 6.4, Prepare state child 4):
+length and turn context) or that none is confirmed, what it last reported loaded,
+**its prepared state** (section 6.4, Prepare state child 4):
 each live entry in the order first declared by its key quoted as JSON, its identity, its
 shape, its head's version or that none is saved, and its file under `state/`, with how to
 write `proposed-state.json`, each change held for the person on a live entry by its key,
@@ -4265,8 +4081,8 @@ was assembled from or that none is
 saved, **the agent's system prompt saved in Weaver Web** by its version and full SHA-256, or
 that the shipped default stands with none saved, never its text (the operator's word of
 2026-12-08; section 6.3), **what a step can call of the SPU** (the decoder, which the
-`decode` ask calls, with its adapter; each other declared adapter and STE100 as not callable
-yet, each with why; the classifier and residency, which no ask reaches), **where the agent has
+`decode` ask calls; STE100 as not callable yet, with why; and residency, which no ask
+reaches), **where the agent has
 run** (one the register's row has ever seen loaded: a load's loop recorded, migration `0043`,
 or a tuple a load wrote and no unload cleared) the sentence that it has, and that Claude Code
 names what a change touches before Assemble (the Planner's answer of 2026-12-08), each object
@@ -5764,9 +5580,7 @@ to: web-no-surface-writes-the-recorded-half
 - **Every authored row carries a version, and it is the store's own counter rather than
 anything the author supplies.** Sections 2.3, 2.4, 2.5, 2.9, 2.10 and 2.12, and section
 2.13's person rows, per-agent roles and grants, each carry it. It
-has nothing to do with the declaration's corpus commit, which pins the floor's field
-shape and answers staleness against `weaver-types-Spec`: **one says whether the shape is
-current, the other says whether this row has moved since you read it.**
+says whether this row has moved since you read it.
 - **Every authored row names its author, and the member is nullable.** Sections 2.3,
   2.4, 2.5, 2.9, 2.10 and 2.12, and section 2.13's person rows, per-agent roles and grants, each
   carry it. **Null means the store could not
@@ -6309,7 +6123,7 @@ reached rather than for what it does.
 **A surface that authors or exchanges also holds an exchange outside this
 crate**, a call out and an answer back rather than a write left for someone
 else to drain. Compose is to keep versioned declarations and show the file
-each will become (section 6.1); the operator installs that file, and
+each will become; the operator installs that file, and
 reading `validate`'s judgment of what is installed is section 7.2's.
 Live carries a
 turn to the gate and reads the measurement that comes back. Agents drives
@@ -6403,457 +6217,10 @@ to: web-uncertified-diagnostic-record-is-not-drawn
 
 ### 6.1 The declaration's document
 
-**Declare is the Workbench's steps from Pair to Build, with the Adapter page and a setup's Pair page
-beside them** (sections 6.2 and 6.6), each agent's opened from the Agents list (section 2.8), on the
-operator's
-rulings of 2026-11-16 (setup pages) and their addendum, which replace the two screens of
-the rulings of 2026-11-11 as the stage's path (`weaver-web-PRD` section 3.0), and on the
-operator's rulings of 2026-11-23: "Pairing is its own page" and "the agent is named at
-pairing". **The declaration starts at Models** since the operator's second walk of
-2026-12-03, the directories being the Pair page's report (section 6.2). **Pairing comes
-before the declaration, the first page of stage 1**, on the Workbench's Pair step since 2026-12-31
-(section 6.6): it says what to do at the appliance, shows the box waiting, asks the agent's name and
-takes the short
-one-time code the box shows once the operator has compared the fingerprint (section 8.2). A setup's
-Pair page carries a
-checkbox saying whether the box is a virtual machine or a host, with a warning where the
-address is localhost and the checkbox says virtual machine. The Agents
-list opens each paired agent's declaration. Once the box is paired, the Pair page shows
-the report and, at its end, the two directories as the box reports them mounted, read
-only, the operator having laid the disks before pairing (section 6.2); an agent on a
-host, whose models directory would be the console's `model_cache`, is not in this
-version. The declaration's steps follow in this order. The Model step takes the models from Hugging
-Face, and the Adapter page an adapter, with
-the models directory's need (section 8.3). The Place step places the model on a
-device with its context length, and the Build step's one press runs Confirm, which writes the
-deployment tuple, and the model's check. **Section 6.2 states what stands**,
-each part live or held, and what a held part waits on.
-
-**The declaration screen retired on 2026-11-28** (the Planner's brief of the workflow
-round, part 5). It was the first of the two screens of the rulings of 2026-11-11, built
-on 2026-11-16 and reached at the end from the build page's stub (the setup's Agent step, a page from
-2026-12-15 to 2026-12-31); its routes, its pages
-and every link to it went that day. **The rows it saved stay**, untouched (section 2.4),
-and the agent page's Declare pane reads them, read only (section 2.13). No surface
-writes a row now. **This section keeps the document those rows hold**: its grammar, what
-it refuses and warns of, what each field waits on, and the agent's file derived from it,
-all kept in `src/declaration/`. Where a passage below names the screen or its form, it
-states the document's rule as the screen applied it until it retired. **What the declaration's steps
-take in place of the document's fields** (section 6.2):
-
-- The model's source. The Model step and the Adapter page take a Hugging Face repository and a pick
-  from
-  its files, pinned by commit with every file's SHA-256 and size (section 2.15), where
-  the document holds an artifact as text in the agent's grammar. Which of the two a
-  loadable declaration reads is section 10's.
-- The placement. The Place step places the model on a device, placement on the CPU unbuilt, where
-  the document holds each box's GPU requirement as a card, a
-  class or a pair.
-- Two tunable values. The Place step chooses the context length against the model's
-  maximum, read from the file's header, and the six sampling values live in the prompt
-  tuple, where the document requires all eight.
-- The roster offered. The Model step and the Adapter page offer one decoder and at most one adapter
-  on it,
-  and extra models, adapter roles beyond the one decoder adapter and a classifier-only
-  agent are unbuilt.
-
-**The store stays open.** The state mount is required for every agent (section 8.3), and
-whether the store `none` the document admits stays is not ruled (section 10).
-
-**The board**, which no page draws since 2026-12-30 (section 6.3), drew what was declared and the
-objects between them, and nothing else.
-The loop contract it was drawn against is `weaver-harness-loop-contract`. A fixture of the
-platform is a compiled primitive the harness is pre-wired to; **a wire is one ask and one return**,
-the leg of an object; and **an object**, a line with its flow symbol, is where several
-wires meet, one piece of Python with one test and one hash. The panes page carries the loop's
-Python as text and lists its objects. **An agent is binaries by hash plus wires by hash**, and the
-pages render
-that card. **The trace is the record and not a component**, so no page declares a
-component for it.
-
-**The document**, the body section 2.4 stores, in this grammar and no
-other: a JSON object whose every member is listed here, an unknown member
-refusing.
-
-```text
-name        text: letters, digits, _ and -, the grammar register holds a name to
-boxes       one or more SPU boxes, each
-              {"models": [model, ...], "gpu": requirement}
-model       {"function": "decoder" | "classifier",
-             "artifact": text,
-             "format": "gguf",
-             "adapter": {"artifact": text, "sha256": hex64,
-                         "base_blake3": hex64, "scale": number}}   adapter optional
-requirement {"card": text}
-          | {"class": {"family": text}}
-          | {"class": {"models": [card model, ...]}}
-          | {"pair": [card-or-class, card-or-class]}
-sampler     {"temperature", "top_k", "top_p", "seed",
-             "repetition_penalty", "repetition_window",
-             "max_tokens_per_turn", "context_capacity"}, each a number,
-             every one required
-store       "none" | "sqlite"
-gate        {"tools": [] | ["sh"]}
-prompt      text, or null for no prompt
-turn_context               "continuous" | "independent", optional
-residual_readout_election  true | false, required at save
-surprisal_election         true | false, optional
-state_election  {"all_kinds": true | false,
-                 "keys": [{"kind": kind, "paths": [path, ...]}, ...]},
-                optional, both members and both of each entry's required,
-                absent beside the store "none"
-```
-
-**The fields**, and what each may hold:
-
-- **The agent's name**, required. It names the lineage and never changes
-  within it (section 2.4).
-- **SPU boxes**, one or more, ruling 3: one box stands for the models it
-  holds, so four models declared apart are four boxes and one decoder with
-  its adapter is one box, spread out or collapsed as the operator chooses.
-  **Each model** has a function from the roster the framework charters,
-  carrying no enumeration of its own (PRD section 3.1): the decoder, exactly
-  one across every box, and the classifier, at most one. Its artifact is
-  text in the agent's artifact grammar, resolved by admin and read by the
-  SPU. **Its format is GGUF**, ruling 4: the engine follows from the format,
-  GGUF is offered first and the screen names the other formats as later
-  without offering them. A decoder may carry one LoRA adapter in the four
-  members of the agent's grammar (`weaver-types-Spec` section 2, ADP-1): the
-  adapter's artifact, its SHA-256 and its base's BLAKE3, each 64 lowercase
-  hexadecimal digits, and a finite scale.
-- **Each box's GPU requirement**, required, ruling 6: a requirement and not
-  a device. **A card** is one physical card, named by an identifier the
-  operator types and held as opaque text, as typed: nothing the console
-  reads reports a card, and what checks the identifier against the card it
-  names is left open (section 10). **A class** is the card models any one
-  of which may be drawn, given in one of two forms, and the stored form says
-  which was typed: **a family**, a name the capability table below lists
-  models under, standing for every model the table lists under it, or **a
-  list of models**, each named once. A class is one form or the other and
-  never both, so no class names a model twice over, once through its family
-  and once by name: the operator's examples need no mixed class, and a mixed
-  one would need a rule for that double naming which nothing asks for. A
-  family the table does not know is admitted with the same word for unknown
-  as a model. **A pair** is two requirements, each a card or a class, in
-  shard order, the order the agent's `devices` hold. The operator's examples
-  of 2026-11-11 were one of each: one named card every time, any card of one
-  family, and two named cards as a pair. **Start satisfies the requirement
-  or refuses; it never substitutes** a card the requirement does not admit,
-  and it stamps the card drawn on every load event. **A host may reserve a
-  card for itself**, its display card for one, and a reserved card
-  satisfies no requirement and belongs to no class, whatever the table
-  lists it under (the operator's clarification of 2026-11-11); the
-  reservation is the host's fact, and this screen declares nothing of it
-  (section 10).
-- **The tunable values**, ruling 8 and the act of 2026-11-12: every name a
-  serving load requires in the agent's `tunable-values` at this build's
-  corpus commit (section 2.4), eight at WeaverAgent `5ec7ecf8`, **each
-  required**. That is this document's election of 2026-11-12, following the
-  operator's ruling of that date that a missing name refuses the load on
-  the agent's side as built and WeaverAgent adds no default, so the console
-  saves no serving declaration lacking one. The document's member keeps
-  its name, `sampler`, from the act of 2026-11-11, so a row saved before
-  this act still reads. The eight are two groups:
-  - **the sampler's six defaults**: the temperature, top-k, top-p, the
-    repetition penalty, the repetition window and the seed. Since
-    WeaverAgent's carrier (#539), the harness reads the six from the
-    declaration at every serving load and refuses the load naming the
-    first missing or out of range, and every generation carries its own
-    six values, the record stating them per generation
-    (`weaver-coordinator-Spec` section 6.1, `weaver-spu-Spec` section 8). What
-    still waits is a turn carrying values of its own: the console sends
-    none (question 6).
-  - **the session's two parameters**: the maximum tokens per turn, the
-    session's ceiling, fixed at load, under which each generation carries
-    its own bound (`weaver-spu-Spec` sections 4.2 and 8); and the context
-    capacity, the positions the session opens with, which sizes each
-    device's share of the KV cache at the SPU's admit.
-
-  **Five start filled in a new declaration's form**, this document's election:
-  temperature 0.7, top-k 40, top-p 0.95, repetition penalty 1.1 and
-  repetition window 64. These are the constants the SPU froze until the
-  carrier, at WeaverAgent `a3543b31f264b269f66ab55d8767f25290ec9d61`,
-  `crates/weaver-spu/src/main.rs` lines 177 to 181, unchanged at
-  `61d99dce`, the last commit before #539. They are visible and editable,
-  and they are written because the operator saves them, so the file states
-  every value. **The seed, the maximum tokens per turn and the context
-  capacity start empty**, and the operator enters each (section 10). A
-  reopened row shows what it holds, a member it lacks empty.
-
-  **The ranges are the agent's at the pin, and no further**, judged at
-  save, so a value the load would refuse is refused there, naming its
-  field. A count is a whole number. A real is judged as written, and again
-  as the agent narrows it to a 32-bit float: a nonzero value that narrows
-  to zero is refused, and so is one that narrows past the float's range.
-
-  | name in the file | the document's member | kind | the screen admits |
-  | --- | --- | --- | --- |
-  | `temperature` | `temperature` | real | finite, 0 or more |
-  | `top-k` | `top_k` | count | 0 to 2147483647, below 2^31 |
-  | `top-p` | `top_p` | real | more than 0 and at most 1 |
-  | `repetition-penalty` | `repetition_penalty` | real | finite, more than 0 |
-  | `repetition-window` | `repetition_window` | count | 0 to 2147483647, below 2^31 |
-  | `seed` | `seed` | count | 0 to 9223372036854775807 |
-  | `max-tokens-per-turn` | `max_tokens_per_turn` | count | 0 to 9223372036854775807 |
-  | `context-capacity` | `context_capacity` | count | 1 to 4294967295, below 2^32 |
-
-  - **Two counts are bounded tighter than the agent bounds them.** The
-    seed and the maximum tokens per turn stop at 9223372036854775807, the
-    largest integer TOML 1.0 holds, since the agent's file could not hold
-    a larger one. The agent admits either below 2^64. The bound is kept,
-    and a value past it is refused naming its field.
-  - **A context capacity of zero is refused**, as both of the agent's
-    engines refuse it when the session opens.
-  - **Two edges are stated and not solved**, on this document's election:
-    - a seed above 2^53 is rounded, since the agent holds every tunable
-      value as a 64-bit float;
-    - a temperature below the 32-bit float's least normal value, about
-      1.18e-38, narrows to a subnormal and is in range by the table.
-  - **The screen judges no relation between the values**, since the agent
-    judges none: not between the two session parameters, nor between a
-    session parameter and a model. One judgement is the agent's alone:
-    whether the devices drawn at start hold the context capacity's KV
-    cache, which the SPU's admit judges against the model and those
-    devices.
-  - **The `top-k` rule of a field election**, a `top-k` of zero or above
-    the field's depth refusing, is not mirrored, since the screen declares
-    no field election.
-
-  **The test of membership.** The required set is read from the agent at
-  the pin, in three places:
-  - `SAMPLING_DEFAULT_NAMES` in `crates/weaver-types/src/config.rs`;
-  - `SESSION_PARAMETERS` in `crates/weaver-spu/src/main.rs`, whose
-    `Disposition::OperatorTunable` members are required, under the names
-    `SessionParameters::tunable_names` in `crates/weaver-spu/src/sampling.rs`
-    gives them;
-  - the conditional field-election rule in `judge_sampling_defaults`,
-    `crates/weaver-harness/src/lifecycle.rs`, which the screen cannot reach.
-
-  The repository links no crate of the agent (section 1). It carries those
-  three passages as read at the pin, a dated copy named for its commit, and
-  a test fails where the screen's set and the copy's differ, so a reread at
-  a new pin is a diff of the copy. **The screen composes no diagnostic
-  declaration**: the file writes no `binding-kind`, whose absence the
-  agent reads as serving, so every row is a serving declaration and needs
-  the eight. **The sampler's mechanism and every setting fixed at load
-  beyond the session's two parameters** are shown read-only beside the
-  model once an agent reports them. Until then the screen says what that
-  waits on (question 5).
-- **The store**, required: `none` or `sqlite`, the engines the agent's
-  grammar names.
-- **The gate**: its tool election, no tool or `sh`. Who it admits is its
-  gate-con, filled at Provision; the access rule names the box's accounts
-  and is not asked here.
-- **The three elections**, on this document's election of 2026-11-13, each a
-  member of the agent's grammar at this build's corpus commit, in
-  `crates/weaver-types/src/config.rs`:
-  - **the turn context**, `turn-context` at the file's top level:
-    `continuous`, the session's context accumulating turn by turn, or
-    `independent`, each turn answered from the prefix the open seated and
-    its own request alone. The agent reads its absence as `continuous`, so
-    the document admits it absent;
-  - **the residual readout's election**, `residual-readout-election` in
-    `[spu-instruction.decoder]`, true or false. The agent's grammar gives
-    it no default and a serving load refuses its absence, so **a save
-    requires it**, judged after the tunable values;
-  - **the per-position surprisal's election**, `surprisal-election` beside
-    it, true or false. The agent reads its absence as false: the vector is
-    not produced and the generation's perplexity stands in its place.
-
-  **The form writes all three at every save**: the turn context is a choice
-  of the two, the readout's election a choice of the two that starts
-  unchosen, and the surprisal's a box, unchecked writing false. **A new
-  declaration's form starts with the turn context at continuous and the
-  surprisal unchecked**, the agent's readings of their absence, and the
-  readout's election unchosen, since nothing reads its absence. A reopened
-  row shows what it holds; one saved before the act shows the turn context
-  at continuous, the surprisal unchecked and the readout unchosen, and its
-  file says each absence in a comment. **The test of membership**: the
-  three passages that declare them (`AgentConfig`'s head, its
-  `turn_context` and the enum `TurnContext`; `DecoderInstruction`'s head
-  through `surprisal_election`) are carried as read at the pin, a dated
-  copy named for its commit, and a test fails where the screen and the
-  copy differ: a member's name, its table in the file, whether a serving
-  load requires it, what its absence means, or the turn context's values.
-  The copy's commit is held to the build's pin, so the pin moves only with
-  a reread.
-- **The state election**, on this document's election of 2026-11-13: the
-  tee's election, `[state-election]` in the agent's file, a member of
-  `AgentConfig` at this build's corpus commit. **Which kinds cross to
-  the store**: every kind with its envelope (`all_kinds` true), or only
-  the kinds named. **Its rows**, each a kind and the payload key paths
-  that cross beside that kind's envelope, each path dotted from the
-  payload root:
-  - **the kind is closed** to the thirty-nine kinds that can cross: the
-    trace's canonical kinds less `save_point` and `admin.act`, which
-    the tee never sends whatever the election. `weaver-link` holds the list
-    to the agent's own source. The agent's own parse
-    admits any text there, an entry naming another kind electing nothing;
-    the screen refuses it, since nothing it could mean is lost. A kind is
-    named once: **a kind named twice is refused**, since the agent would
-    take the first entry for a kind and drop the rest;
-  - **the paths are open**, at most 32 for a kind and 256 characters
-    each, with no empty segment and no control character. **A kind with
-    no paths is admitted and written**: with every kind crossing it adds
-    nothing, and with only the kinds named crossing it makes that kind
-    cross with its envelope alone, presence itself being state.
-
-  **What the rows cannot state**, by design: a path is not checked
-  against its kind's payload, so a mistyped path saves and elects
-  nothing, as it does at the agent, since checking it needs every kind's
-  payload shape copied from the trace; a payload key holding a dot cannot
-  be spelled, as the agent's dotted spelling cannot spell it either; and a
-  kind outside the thirty-nine cannot be named, which could never match.
-  **The agent reads the table's absence as the default election**, every
-  kind with its envelope and no paths, which admin resolves at inventory,
-  so the document admits it absent. **Admin refuses a present table
-  beside the store `none`**, the default's spelling among them, so the
-  screen refuses an election beside `none` and writes no table there: the
-  screen saying at save what the agent refuses at load, as the tunable
-  ranges do. **The form** is a choice of which kinds cross and a row for
-  each kind, its kind a choice of the thirty-nine or none and its paths a
-  text of one path per line, each line trimmed and a blank line none;
-  rows are offered one past the last filled, at least two, and `?kinds=`
-  asks for that many in all, at most thirty-nine. Beside `sqlite` it
-  writes the election at every save; beside `none` its default writes
-  nothing and anything else is refused. **A new declaration's form starts
-  at the default**, every kind and no rows; a row saved before the act
-  reopens at the default and its save asks for nothing new. **The test of
-  membership**: the passages that declare it (`AgentConfig`'s head and
-  its `state_election`; `StateElection`, its default and
-  `ElectedKindConfig`; the trace's `Kind`; the tee's refusal to send
-  `save_point`; admin's refusal beside `none`) are carried as read at the
-  pin, a dated copy named for its commit, and a test fails where the
-  screen and the copy differ: the kinds a row may name, each member's
-  name and place in the file, whether a present table requires it, the
-  default's spelling, or the refusal beside `none`. The copy's commit is
-  held to the build's pin.
-- **The system prompt**, ruling 7: text, or none. The declaration act writes
-  it into whatever state was declared; from then on it is read from state
-  and never from a file, and it is locked for the session, a change being a
-  reload.
-
-**What the form refuses on its own, saving nothing and naming the field**:
-a missing required field (the name, a box, a box with no model, a model's
-function, artifact or format, a box's GPU requirement, the store); a
-requirement that names nothing (a card with no identifier, a class giving
-neither a family nor a list, a family with no name, a list with no model or
-a model with no name, a pair that is not two, a pair inside a pair, a list
-naming a model twice,
-judged with case and spacing folded); a class giving both a family and a
-list; a requirement naming more than one of a card, a class and a pair; a
-roster the framework would not load (no decoder, a second decoder, a
-second classifier, a function the roster does not hold, an adapter on a
-classifier); a format other than GGUF; an adapter missing a member, with a
-digest of another shape or a scale that is not finite; a name outside its
-grammar; a control character in any text, the prompt alone admitting a
-line feed and a tab, since a prompt is lines; a tunable value missing,
-outside its kind or outside its range in the table above; the residual
-readout's election missing; an election outside its values (a turn
-context other than `continuous` or `independent`, a boolean election that
-is not true or false, null among them); a state election out of its
-shape (a member missing, a kind outside the thirty-nine, a kind named
-twice, a path with an empty segment or a control character, more than 32
-paths for a kind or a path over 256 characters), or present beside the
-store `none`; a tool other than `sh`; and an
-unknown member. **A refusal names its
-field by the document's path**, its box and model, and a state election's
-row, numbered as the screen numbers its slots. At save it also refuses, as section 2.4 rules, a name another lineage holds, a
-changed name within a lineage, and a save from a row that is not its
-lineage's head. **A class spanning more than one compute capability is not
-among these refusals**, under any of them: on the operator's word of
-2026-11-11, "warn, do not refuse".
-
-**What it warns of, saving all the same**: a class whose models span more
-than one compute capability, a family's models being those the table lists
-under it. The capability comes from a small table in this repository, each
-card model with its family and its compute capability, taken from the
-vendor's published documentation with the source cited beside each row; a
-model whose capability no citable source confirms is left out of it. The
-table is the vendor's page as read on 2026-11-11, kept beside it and
-checked against it row for row. **A family is the vendor's architecture
-name**, and one name may span capabilities, as Ampere spans two in the
-vendor's guides, which is the warning's commonest cause. Each row records
-which rule gave its family: a statement in the vendor's compatibility
-guide tying its capability to the architecture, cited to that passage, or
-the architecture's word in the vendor's own model name; a model neither
-rule ties to a family has none, and a list may still name it. **The
-table's lookups fold case and runs of spacing**, of a model and of a
-family alike.
-**A model or a family the table does not know is admitted**, named on the
-screen with the word that its capability is unknown, so the screen cannot
-warn for it; an unknown is a word and never a blank (section 6).
-
-**What each field waits on before it takes effect**, shown beside the
-field:
-
-| field | takes effect when |
-| --- | --- |
-| the name | Provision's register names the agent's row; the box's accounts are the box's |
-| the boxes, models, artifacts, formats and adapters | the declaration reaches the agent (interface question 2), then `validate` and the SPU's admission; a second box has no place in the agent's grammar (question 1) |
-| a GPU requirement | the agent's grammar holds device ordinals, not requirements (question 1); start satisfies the requirement or refuses, never substituting, and stamps the card drawn on every load event; what checks a card's identifier is left open (section 10) |
-| the tunable values | they derive into the agent's `tunable-values`, every name a serving load requires at the pin, so no file is refused for a missing one; the harness reads the sampler's six at load and every generation carries them, the record stating them; values a turn carries of its own wait on the console sending a turn with them (question 6) |
-| the sampler's mechanism and the other settings fixed at load | an agent reports them (question 5) |
-| the store and the gate's tools | the declaration reaches the agent (question 2); the gate admits its gate-con, filled at Provision |
-| the three elections | they derive into the agent's `turn-context`, `residual-readout-election` and `surprisal-election` at the pin; the declaration reaches the agent (question 2) |
-| the state election | it derives into the agent's `[state-election]` at the pin; the declaration reaches the agent (question 2) |
-| the system prompt | the declaration act writes it into declared state (question 3), and a declaration with no store has no answer yet (question 4); on the agent's side today the prompt is seeded by a turn through the gate |
-
-**What a row reads back as.** A row's document derives two readings, never stored
-(`src/declaration/render.rs`), which the declaration screen showed beside a reopened row
-until it retired:
-
-- **The agent's file**: `agent.toml` in the agent's grammar,
-  `weaver-types-Spec` section 2 at this build's corpus commit, the pin
-  section 2.4 records on every row the build saves, which the file's
-  header names; derived from the document and never stored. A row saved
-  under another pin is named stale, its own pin shown beside this build's,
-  and its file is this build's rendering of it, its header naming this
-  build's pin and never the row's. What the document places is
-  written as the grammar's members: the decoder's and the classifier's
-  model bindings with their artifacts, the adapter, the eight tunable
-  values as `tunable-values`, every one, the store's engine, the tool
-  set, the turn context, the decoder's two elections and the state
-  election, its keys an array of inline tables in the rows' order. A
-  row lacking the state election beside `sqlite` is rendered with a
-  comment saying that admin resolves its absence to the default election,
-  and beside `none` with a comment saying that no table is written there,
-  admin refusing one. A stale row
-  lacking a tunable value is rendered with a comment
-  naming each name it lacks, since that file is one the load would refuse
-  and its save is refused until they are filled. A row lacking an election
-  is rendered with a comment for each it lacks and never the member: the
-  turn context's and the surprisal's saying what the agent reads their
-  absence as, and the readout's saying that a serving load refuses the file
-  and the row's save is refused until it is chosen. A member the grammar
-  requires and the screen does not declare is written as a comment naming
-  what fills it (the session, the trace sink and the gate's access rule at
-  Provision, each binding's devices at start from the requirement, and any
-  member the screen does not declare). **The file is not loadable
-  by itself, by design**: the session, the trace sink, the gate's access
-  rule and each binding's devices stay such comments, Provision's and
-  start's to fill, and requiring the tunable values changes none of them.
-  **As built on 2026-11-15 the trace sink is such a comment, filled at
-  Provision** (`src/declaration/render.rs`). On the operator's ruling of
-  2026-11-15 the trace's destination is a field set when the agent is created, and the act
-  that builds the field writes the member from it (section 10).
-  A trailing block of comments lists what the grammar has no place for,
-  each naming its interface question: each box's GPU requirement, and
-  every box beyond the first. **A last block
-  names what the grammar holds and the screen does not declare**:
-  `binding-kind`, whose absence the agent reads as serving, every
-  declaration the screen saves being serving; and the decoder's
-  `field-election`, whose absence is the ordinary posture, no probability
-  field elected, with no default read into it. Neither is written. The file is TOML
-  1.0, the grammar every reader of a declaration shares, and it is checked
-  by a TOML parser; the agent's `weaver-types` is not linked, since this
-  crate links no crate of the agent (section 1).
-- **The prompt**: the text the declaration act will write into declared
-  state, with its waits-on line, or the word that there is none.
-
-**The document reaches no agent and no host.** Nothing derived from a row
-leaves on the link: no verb is asked, no file is written, and nothing is
-installed, validated or seeded.
+**This section held the declaration screen's document**: its grammar, its form, what it refused
+and warned of, and the `agent.toml` derived from it. The screen retired on 2026-11-28, and its
+code left the tree on 2027-01-02, the rows it saved staying (section 2.4). An agent's parts are
+declared on the Workbench (section 6.6) and the setup pages (section 6.2).
 
 ### 6.2 The setup pages
 
@@ -6994,8 +6361,7 @@ Build, Agent: each leads to its Workbench step, Adapter to its page, and Agent t
 cycle where the person may open it and else to the Workbench.
 
 The Agents list (section 2.8) opens the Workbench by its one button and each agent's declaration by
-its row, and Register stands under IAM. The declaration screen of section 6.1 retired on 2026-11-28,
-its rows untouched, and no page links it. **Once the box is paired, the Pair page's way on is the
+its row, and Register stands under IAM. **Once the box is paired, the Pair page's way on is the
 Workbench's Model step at that setup**, and the agent leaves the Pair step's list of
 setups not yet paired, the Agents list naming it paired. **A declaration opens once its box is
 paired** (the Planner's ruling of 2026-11-24 on the review): the Adapter page or a Workbench step of
@@ -7114,9 +6480,9 @@ and writing nothing. One open setup holds a name at a time. Beside it, one row p
 role holds the role, the repository, the commit, the choice, the pull of section 2.15
 that fetched it and the facts read from its header, and the setup holds the context
 length, the turn context and the devices the Place step keeps (the devices since
-migration `0029`). **The pages write no declaration row**, and the document's grammar of
-section 6.1 is not extended. Every write is audited with the target kind `setup`, naming
-the row. **An appliance's pairing links the setup to the register row** its exchange
+migration `0029`). **The pages write no declaration row.** Every write is audited with the
+target kind `setup`, naming the row. **An appliance's pairing links the setup to the register
+row** its exchange
 writes, or whose box a replacement sets, and keeps which of the two it was (section
 8.2), and **the setup keeps one survey report**, at the stage `pairing`, the one stage
 of `weaver-survey/2`, verbatim with the time it arrived; a second run's report replaces
@@ -7967,8 +7333,8 @@ text.
 on it, the line and the symbol one object with parts. Its **symbol** is one of three, a
 process, a decision, or an in or out for a turn arriving or a reply leaving, and says
 what is done and to what. Its **ends** say where it comes from and where it goes. Its
-**legs** are its asks: **each leg is one ask and one return** from the loop contract's
-closed list, section 6.1's wire, and an object is where several wires meet. A leg names
+**legs** are its asks: **each leg, a wire, is one ask and one return** from the loop
+contract's closed list, and an object is where several wires meet. A leg names
 its condition, its verb, its mechanical noun, its ask and its **keeps entry**, what of
 the event its ask writes to the trace stays in state. **The whole object is one piece of
 Python with one test and one hash**: its Python and its test are the pair Claude Code
@@ -12539,9 +11905,8 @@ operator's to place, `validate` takes only an agent's name and judges the
 declaration installed for it, and no verb judges a supplied declaration. So
 the Compose surface, not built, is to keep drafts and produce a declaration file for the
 operator to install, judging nothing itself, and **a `validate` answer is a
-reading of the installed declaration and never of a draft**, meaningful for
-a row of section 2.4 only where the operator installed that row's
-declaration. What it can answer is bounded: it transitions nothing, refuses
+reading of the installed declaration and never of a draft**. What it can answer is
+bounded: it transitions nothing, refuses
 an incoherent declaration naming the field, and reaches **the box facts
 admin holds custody of**, per `weaver-admin-PRD` section 4.3 as ruled
 2026-09-05 on issue #456: admin adjudicates what it provisions, asks the
@@ -12551,15 +11916,7 @@ filing rather than approval to load.** Whether the artifact resolves,
 whether the family exposes the taps the declaration elects, and whether
 these weights load at this precision are answered at admission under the
 agent's identity and not here. **This crate therefore carries no second
-copy of the rules**, only a copy of the declaration's field shape written
-against `weaver-types-Spec` section 2 **at a named corpus commit**, which is
-the draft's staleness rule: when the floor moves, the pin says so, and a
-draft written against the old floor is named stale before it is offered for
-install. **The one presence it judges is the tunable set** (section 6.1):
-every name a serving load requires at the pin, read as a dated copy of the
-agent's three places and held to the screen's set by a test, with each
-value's range, so the derived file is never refused for a missing or
-out-of-range tunable value. Every other rule stays the organ's.
+copy of the rules**, and every one stays the organ's.
 
 ### 7.3 The analysis stream
 
@@ -17863,12 +17220,11 @@ version on one hardware set. Nothing is claimed about it across versions. How th
 console shows an upgrade as a change of the deployment tuple, and what lets the operator
 tell a stopped service from a machine that is down, are section 10's.
 
-**The trace's destination.** The charter's requirement is a field of the declaration
-screen, set when the agent is created, naming where the agent hands its trace: a file,
+**The trace's destination.** The charter's requirement is a field set when the agent is
+created, naming where the agent hands its trace: a file,
 `/dev/null` or anywhere else the operator sends it, a null sink being legitimate
 (`weaver-web-PRD` section 10.6, on the operator's ruling of 2026-11-15). **The field is
-not built**: as built the declaration renders the trace sink as a comment filled at
-Provision (section 6.1), and the field is the next act's work (section 10). Where the
+not built**, and it is the next act's work (section 10). Where the
 destination is not a file on the agent's machine, the trace door has nothing to serve,
 so Record, the live view and Train have nothing to read for that agent, and the console
 says that it holds no trace for that agent. Whatever keeps the trace past its
@@ -18459,7 +17815,7 @@ ran.
 | past the page's wait an ask through htmx says in its pane when it was taken, as what, and where its outcome goes | perturbation, in `src/verbs_tests.rs`, `past_the_bound_an_htmx_ask_says_so_in_its_pane`: drop the time, the first record, the wait, or the connection's hold from the line, of a verb or a turn, and it fails (6 cases, each caught) |
 | the agent page asks in place: each form posts through htmx and without it, each verb on a queue and in a slot of its own outside `#run`, a pending verb form kept through the poll's swap, and the asking line names the wait | perturbation, in `src/verbs_tests.rs`, `the_agent_page_asks_in_place`: put a verb's slot inside `#run`, and the poll's fragment carries it; drop the poll's `abort` or its immediate settle, a verb form's own queue, disabled button, indicator, id or `hx-preserve` (a warned verb's in `transition_tests::the_run_panes_re_read_by_themselves`), and a pending form can be redrawn, pressed again unseen or posted plain; put the verbs back on one queue, and a verb is held behind another's request; name a wait not the bound, and the asking line misstates it; drop the stylesheet's rule, and the asking line never shows; the browser checks of 2026-11-13 and 2026-11-14 under the CSP header hold what the attributes do (16 cases, each caught) |
 | the agent page says the save point the next load restores is named in the agent's database, under the system prompt, linking it (on the panes of the loop until the box moved, linked there since act 2b), and no longer restates admin's `[restore]` rule (section 2.13, 7.5) | `the_agent_page_names_the_loop_page_for_a_save_point` in `src/reading_tests.rs`: restore the old statement, and its words are found (measured 2026-12-05) |
-| a verb admin's state table refuses in the row's last reading is warned of beside its form and offered still, read at the build's pin | perturbation, in `src/transition_tests.rs`, `the_agent_page_warns_of_a_verb_the_state_table_refuses`, against the real listener and a fake admin-con: read idle, `load` is warned `AgentRunning` and `save-point` and `unload` are not; read active, `load` and `save-point` are warned; read in transition, both are warned with the lock held and free told apart, dated by the transition; read unloaded, `save-point` alone; each warning names the reading and its date and every form stays; drop the warning from the template, change a cell, or ignore a standing transition, and the case fails; `the_state_table_cells_follow_the_contract_as_read` in `src/surfaces/admin_table.rs`: every cell stands on the words of the contract's section 4.1 as held in `admin-table-5ec7ecf8.md`, and every warning is the derivation's; change a cell or a copy's word, and the case fails; and `the_state_table_was_read_at_the_builds_pin`: move `CORPUS_COMMIT` alone, and the case fails |
+| a verb admin's state table refuses in the row's last reading is warned of beside its form and offered still, read at the commit the page names | perturbation, in `src/transition_tests.rs`, `the_agent_page_warns_of_a_verb_the_state_table_refuses`, against the real listener and a fake admin-con: read idle, `load` is warned `AgentRunning` and `save-point` and `unload` are not; read active, `load` and `save-point` are warned; read in transition, both are warned with the lock held and free told apart, dated by the transition; read unloaded, `save-point` alone; each warning names the reading and its date and every form stays; drop the warning from the template, change a cell, or ignore a standing transition, and the case fails; `the_state_table_cells_follow_the_contract_as_read` in `src/surfaces/admin_table.rs`: every cell stands on the words of the contract's section 4.1 as held in `admin-table-5ec7ecf8.md`, and every warning is the derivation's; change a cell or a copy's word, and the case fails |
 | a turn's text is in no audit record and no log line | perturbation, in `src/verbs_tests.rs`: put the text in the first record, and the row carries it; log it at debug in the held section, and the process's capture of every line finds it |
 | every person, role or grant written has an audit record naming its principal, and its outcome is a second record naming the first | perturbation, **owed**: update the first record with the outcome instead of appending a second, and an ask whose answer is lost reads as never answered with no trace of the rewrite; write a grant with the audit write dropped, and the grant lands with no record; add a passkey with the audit write dropped, and the write lands with no record; record the material in an authentication write's record, and a read of the audit table is a set of credentials. The server's own asks and a person's verbs and turns stand in their own rows. Lands with the IAM act |
 | the server's own asks are audited: every verb frame it sends has a first record committed before the frame enters the channel and an outcome naming it when the answer lands, and it asks `show` only | perturbation, in `src/link/server_asks_tests.rs` against the real listener and fake admin-cons: enqueue the frame before the record step, or where the record failed, at an admission and through `Listener::verb`, and a `show` reaches admin-con with no record; drop the record step's bound, and a store that stalls holds the ask past the silence bound; take the oldest entry of the connection's map of first records rather than the one the answer's id names, and an opening's answer lands as the admission's outcome; race an answered ask's outcome against the close signal, and a revocation landing mid-write leaves its first alone; disarm the guard between the record and the channel as soon as it is installed, and an ask cancelled while its send waits on a full channel keeps its entries and leaves its first alone; arm the guard only once the insert has answered, and a first whose answer is lost after its commit stands alone; drop the outcome lock from the `failed` write, and a first whose commit lands after its answer was lost stands alone; go back to a deny-list of the fault kinds that write no outcome, and a kind a connector invents writes `failed`; drop the door's verb check, and a `load` answer to a `show` ask writes `ok`; land a `show` answer's state whatever its exit status, and a refusal's object lands as the row's state; compute what remains of the admission's deadline before the outcome's write, and an admission whose write passes its deadline completes after it; read the deadline after the landing's poll rather than before it, as tokio's `timeout_at` does at every poll, and a `show` answered past the admission's deadline lands on the row while the connection closes `admission_incomplete` (6 of 20 runs alone, measured 2026-11-11), a landing handed a deadline already past is polled and read as done, and one still waiting when its deadline comes is polled at the timer's wake, where it could take a pool connection and send its statement (`link::listener::bounded_tests`, every run); read the clock at the first poll alone, and the timer's wake polls a waiting landing past its deadline; keep the timer and drop the clock, and a deadline at the instant the bound is asked, which the timer rounds up to its next tick, lets the landing be polled; drop the timer and keep the clock, and a landing that never answers holds the bound past its deadline; poll the landing before the close signal, and a close standing at a poll lets it be polled; classify a verb frame carrying both an outcome and a fault as admin's outcome, and the asker reads a success and the audit `ok` for a contradictory answer; drop the `show`-only refusal, and the server's `load` leaves with no refusal record |
@@ -18543,15 +17899,7 @@ ran.
 | the staging tool refuses every parameter out of shape, and a refusal writes nothing | perturbation in `src/stage_tests.rs`, one case per refusal: a missing member, an unknown member, a relative path, a `..` component, a trailing separator, a character a unit would read, a database or an account name out of its grammar, a missing database, a file that stages nothing, a program that is missing, a directory or a symlink, a location that is a program's destination or lies under one, an `<out>` that is not empty, open to others or not the operator's own; drop each check and its case stages instead, or is refused for another reason, which the case's expected reason catches; after every refusal `<out>` is absent, or as it stood. A failure after the writes began, `a_failure_after_the_writes_begin_leaves_out_as_found`, leaves `<out>` absent, or empty where it stood: make `clean` remove nothing, and it fails (measured 2026-12-30). And a second run on the same `<out>`, its check passed before the first wrote, with `<out>` absent and with it standing empty: refused, the first run's files and manifest unchanged; make `files/` without exclusion, or let a run that made nothing remove `<out>`, and the test fails. And a relative `<out>` with a `.` component and repeated and trailing separators is taken against the working directory and stages, a `..` kept and refused: drop the normalization, and the case is refused for its `.` |
 | the manifest names every directory and file with its owner, group, mode and sum, parents first | perturbation in `src/stage_tests.rs`, the manifest compared whole with the lines the parameters and the staged files give, and every file written under `<out>`: give a unit another mode or owner, list a file before its directory, or leave a binary's sum out, and the comparison fails |
 | the staging tool never runs as root | perturbation in `src/stage_tests.rs`: the refusal is a function of the effective uid it is handed, and dropping it lets a uid of 0 stage |
-| a declaration's document refuses every field out of shape | perturbation in `src/declarations_tests.rs`: `every_refusal_names_its_field_and_its_reason`, one case per refusal of section 6.1 judged on the document by its field and its kind (a missing required field, a requirement that names nothing, a class giving both a family and a list, a requirement naming more than one kind, a roster the framework would not load, a format other than GGUF, an adapter out of shape, a name outside its grammar, a control character, a tunable value outside its kind (a count above the largest whole number TOML holds among them), an election outside its values (a turn context neither `continuous` nor `independent`, one not text, a null one; a boolean election that is text, a number or null), a state election out of its shape (a member of it or of an entry missing or of another shape, `all_kinds` not true or false, a kind outside the thirty-nine or `save_point`, a kind named twice, the refusal saying the agent would take the first entry and drop the rest, a path empty, with an empty segment or a control character, more than 32 paths or a path of 257 characters, an unknown member; 32 paths of 256 characters admitted, and a path of 256 characters of two bytes each, a path's length being counted in characters) and the default election beside the store `none`, the refusal naming admin's, a tool other than `sh`, an unknown member): drop each check and its case is admitted, or refused for another reason, which the case's kind and field catch; and `a_long_class_is_judged_in_one_pass`: a class of 20,000 distinct models is judged inside 5 s, and its first model typed again at its end is refused naming that slot; restore the scan of every earlier name, and the judgement takes minutes (101 s for 16,000 in the test build, measured 2026-11-12) |
-| the document's three elections are the agent's at the build's pin, as read | perturbation in `src/declaration/elections.rs`: `the_three_elections_are_the_agents_as_read`, each member's name, its table in the file, whether a serving load requires it and what its absence means read from the passages held in `elections-5ec7ecf8.md` (`AgentConfig`'s `turn_context` and the enum `TurnContext`, `DecoderInstruction`'s `residual_readout_election` and `surprisal_election`), and the turn context's values from the enum, and the decoder's `field_election` read as an option with a default that the file names in its last block and never writes; give a member a default in the copy or take one away, rename it, or write a member at another place, and the case fails; and `the_elections_were_read_at_the_builds_pin`: move `CORPUS_COMMIT` alone, and the case fails |
-| the document's state election is the agent's at the build's pin, as read, and its rows name only the kinds that cross | perturbation of `crates/weaver-link/src/declaration/state_election.rs` in `src/declaration/state_election_tests.rs`: `a_row_names_the_kinds_that_cross_and_no_other`, the thirty-nine kinds of `weaver-link`, the first of them the ones of the passages held in `state-election-5ec7ecf8.md` in their order, each admitted in a row, and `save_point`, `admin.act`, a misspelt kind and an empty one refused; add, drop or reorder a kind, or admit `save_point`, and the case fails; `crates/weaver-link/src/declaration/state_election/tests.rs` holds the list to the agent's own source; `the_state_election_is_the_agents_as_read`, `AgentConfig`'s `state_election` an option with a default, `StateElection` and `ElectedKindConfig` closed and kebab-case with no member defaulted, the default spelled every kind and no keys, each member written under its kebab-case name at its place and refused naming its path where a present table lacks it, the absence said in a comment and never written, and admin's refusal beside `none` held as the screen's; give a member a default, rename it, write it elsewhere, or admit the default beside `none`, and the case fails; and `the_state_election_was_read_at_the_builds_pin`: move `CORPUS_COMMIT` alone, and the case fails |
-| an agent's state election in a document derives as the agent's own file holds it | perturbation in `src/declarations_tests.rs`, `an_agents_state_election_derives_as_its_file_holds_it`: every kind with the content of each user and each assistant message, typed as two rows beside `sqlite`, derives a `[state-election]` that parses equal to the agent's file's, and the file no longer names the table undeclared; write a member under another name, drop a row, or reorder the keys, and the case fails |
-| an election beside no store is refused, and none is written | perturbation in `src/declarations_tests.rs`, `an_election_beside_no_store_is_refused_and_none_is_written`: beside `none` the form's default writes no member and the file says why; only the kinds named, or a kind's row, is refused naming the member and admin's refusal; beside `sqlite` the default is written as the agent spells it; write the default beside `none`, or drop the refusal, and the case fails |
-| the document's required tunable set is the agent's at the build's pin, as read | perturbation in `src/declaration/tunable_set.rs`: `the_tunable_set_is_the_agents_as_read`, the eight names read from the passages held in `tunable-set-5ec7ecf8.md` (the six of `SAMPLING_DEFAULT_NAMES`, and the `OperatorTunable` members of `SESSION_PARAMETERS` under the names `tunable_names` gives them; the conditional field-election rule held and not required); add a name to the copy or drop one from the screen, and the case fails; and `the_tunable_set_was_read_at_the_builds_pin`: move `CORPUS_COMMIT` alone, and the case fails |
-| the capability table is the vendor's page as read, and every row cites its source | perturbation in `src/declarations_tests.rs`, `the_capability_table_is_the_page_as_read_and_every_row_cites_its_source`: the table against the vendor's page as read, row for row, every capability and family citing its source, a family by statement citing a guide's passage and one by name holding the name |
-| a row saved with the withdrawn placement reads without it, and a document or a form carrying it is refused naming it | perturbation in `src/declarations_tests.rs`: `a_document_or_a_form_carrying_placement_is_refused_as_an_unknown_member`, admit the member on the parse, or on the form, and a document or a post carrying it is judged a declaration; `a_saved_body_carrying_placement_reads_without_it`, read a saved body with the parse alone, and a row saved before 2026-11-14 does not read, or discard every unknown member on read, and a body carrying a member no grammar held reads |
-| a declaration row's authored half never changes | perturbation in `src/declarations_tests.rs`, `a_declaration_rows_authored_half_never_changes`: an update of each authored member, a delete and a truncate are refused by the trigger, and the last `validate` reading moves; drop the trigger, and the update lands. The key is an identity column no update may set |
+| a declaration row's authored half never changes | perturbation in `src/store/kept_tables_tests.rs`, `a_declaration_rows_authored_half_never_changes`: an update of each authored member, a delete and a truncate are refused by the trigger, and the last `validate` reading moves; drop the trigger, and the update lands. The key is an identity column no update may set |
 | the bar stands in two rows: Agents, Analysis, Operations and IAM on top in that order, each opening the first sub-tab the person may open, then the open-alert count as a status, the build-status box and the theme, and last who is signed in with the sign-out beside; the bar breaks its line at every width, so nothing runs past the edge (#669); beneath, the sub-tabs of the page's tab in their order, the current one marked and the row named by its tab, Agents holding the Workbench, for an admin, and the Agents list, which every other page of the tab marks; a person sees the sub-tabs they may open, and a page without a session Operations and sign-in alone | perturbation in `src/navigation_tests.rs`, `the_top_row_holds_four_tabs_and_the_status_at_the_right` and `the_second_row_holds_the_sub_tabs_of_the_pages_tab`, on the base template: swap Agents and Operations or put IAM before Operations, and the admin's top row fails on its order; open IAM at Passkeys for an admin, or at Persons for a person, and that person's top row fails; set the open-alert count among the tabs, between Agents and Operations, and it fails on its place; drop Operations from a page without a session, put sign-in before it, or name the tab The Record, and that row fails; give a page of no tab the agents' tab, and the sign-in page fails on its second row; mark Operations on every page, and the second row's test fails on the tab; swap Persons and Grants, or put Passkeys before Persons, and the second row fails on its order; move Persons or Grants out of the admin's condition, and a person's row names it; leave The Record unmarked, and it fails on the current sub-tab; leave the IAM row unnamed, and it fails on the row's name; head The Record's page Record, and it fails on the name (each caught). Measured 2027-01-01: `sign_out_stands_beside_the_name_at_the_bars_end`: draw the theme after the person, and it fails on the order; `the_bar_breaks_its_line_at_every_width`: take the line's break out of the stylesheet, and it fails |
 | the theme is chosen in the masthead, Auto, Dark or Light, and drawn by the server, an older theme read as the theme of its kind | perturbation in `src/navigation_tests.rs`, `the_theme_is_chosen_in_the_masthead_and_drawn_by_the_server`: drop the layer from `script_policy`, and a page with the cookie leaves with no theme; keep any value posted, and an odd one is kept; drop the drop-down from the page without a session, and the sign-in page has none; and in `src/surfaces/theme.rs`, `the_choice_is_set_on_the_root_and_the_drop_down`: select the value's option in the page's first drop-down whatever its name, or set `data-theme` for auto, and it fails; `the_choice_is_read_from_its_cookie_and_anything_else_is_auto` reads a cookie among others and every other value as auto; and `an_older_theme_falls_back_by_its_kind`: a stored `slate`, `graphite` or `umber` is drawn as Dark and a `chalk`, `mist` or `paper` as Light, and reading every older theme as auto fails it (measured 2026-12-04) |
 | build status stands behind the masthead's switch, off by default: a page without the cookie leaves with no attribute on its root and the box unchecked, the stylesheet hiding every backing mark under such a root; `show=on` keeps the cookie and its absence clears it, any other value refused keeping nothing; a page with the cookie leaves marked shown and the box checked | perturbation in `src/setup_grammar_tests.rs`, `build_status_stands_behind_a_switch_off_by_default`: draw every page shown, or drop the stylesheet's rule, and it fails (both measured 2026-11-29); the cookie's reading and the page's marking in `surfaces::build_status`'s own tests |
@@ -18559,11 +17907,8 @@ ran.
 | what a version does not offer stands in one "Not in this version" note below a page's panes, which the paired Pair page alone draws, no pane is unbuilt; a confirmed setup's Adapter page and Pair page, and the Workbench's Model and Place steps, hold no control and no "no pick" mark, its picks, context, turn context and card drawn as records (section 6.2) | tests in `src/setup_grammar_tests.rs`, `what_this_version_does_not_offer_is_one_note_below_the_panes` and `a_confirmed_setups_pages_are_its_record` |
 | every page declares its sub-tab, and one table names each sub-tab's tab | perturbation in `src/navigation_tests.rs`, `every_page_declares_its_tab_and_sub_tab`, over every page an admin opens and a scan of every `here` the surfaces declare: put Register back under Agents (measured 2026-11-28), Persons under Agents or The Record under Agents, or leave Passkeys of no tab, and a page fails on its tab; have the agent page declare The Record, the hand-over the Agents list or the agent's page Register, and that page fails on its tab and sub-tab; have the passkeys page name no sub-tab, and it fails on the page and the scan (8 cases, each caught); it walks the Pair page, under Agents, and the Workbench, under the Workbench |
 | the Agents list is the Agents tab's one page: for an admin every agent and every setup waiting for its appliance, by name with one plain state word, and one button, Make an agent, which opens the Workbench; a setup's row opens its declaration, an agent no setup names its own page under a grant and its register row without one; a load state is said only under a grant; a person who is not an admin sees the agents they hold a grant on, each opening its page, and no button; a paired agent is one row; a name retired and registered again is a live row and, under the line that opens the retired agents, one marked beside its label; a retired agent is in no list a person works from and its open alerts are not in the count at the top, and the register folds its own rows | perturbation in `src/navigation_tests.rs`, `the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration`, over seven rows registered and retired of one box and name, registered, paired, declaring, confirmed or loaded, and waiting for its appliance: say the load state without a grant, and jane reads loaded to an admin holding none; drop the button's admin condition, and the page of a person without the grant holds it; open an admin's setup row at its agent's page, and mara's row fails; leave the setups in their pairing step out, and otto is missing; list every open setup as a row of its own, and the count fails; drop the retired row's note, and it is missing (each measured 2026-11-28); in `a_retired_agent_is_in_no_working_list_and_one_line_opens_it`: count a retired agent's alerts, leave it in the Agents list, in `standing_agents`, in the grants page's pick or in the register's first table (each measured 2026-12-31) |
-| a page's way forward stands where its condition holds and nowhere else | perturbation in `src/navigation_tests.rs`: let the register's form fill any name, or none, or drop the field's value, and `the_registers_form_fills_a_name_of_its_grammar_alone` fails on the prefill; invert the hand-over's read of the admin's grant, or fix it either way, drop the box sentence under a grant, or point the Grants link at the agent's page, and `the_hand_over_leads_on_to_the_agents_page_or_says_why_not` fails (11 cases, each caught); in `src/surfaces/agents.rs`, read a failed grant read as none held, and `a_grant_read_is_held_not_held_or_unread` fails; render an unread grant as none held, or drop either of its two links, and `the_hand_over_says_an_unread_grant_is_unread` fails (4 cases, each caught); in `src/setup_place_tests.rs`, `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`: drop Confirm's refusal of a member unread before its first record, and the refused post records one (measured); in `src/enrollment_tests.rs`, `a_pairing_issues_one_certificate_and_leaves_the_gate_not_enrolled`, once the box is paired the Pair page's way on is the Workbench and the Pair step no longer lists the agent: offer no way on once paired, or list paired setups on the Pair step too, and it fails (each measured 2026-11-24); in `src/setup_tests.rs`, `a_declaration_opens_once_its_box_is_paired`, the Adapter page and the Workbench's steps of an unpaired setup leading to its Pair page and its pick, drop, placement and Confirm refused 409 with no record: serve the page, or take the placement, drop or Confirm, or the pick, or serve the header or the pull fragment, and it fails (each measured 2026-11-24) |
-| the agent page leads every reader on to The Record and links no retired screen, and no mark of its rail is a link | perturbation in `src/navigation_tests.rs`, `the_agent_page_leads_on_to_record_and_links_no_retired_screen`: drop the way on to The Record or its words that the record is not filtered by the agent, and it fails; draw a way back to a declaration, or link a mark of the rail, and it fails on the rail, before or after two versions of the lineage are saved |
-| the reported members are the agent's as read: each member the Declare pane reads from `show`'s facts or a load event is a field of that shape's struct at the pin, of the type it reads, under the rename it reads, and each it takes as absent is not one | `the_reported_members_are_the_agents_as_read` and `the_reported_members_were_read_at_the_builds_pin` in `src/declaration/reported.rs`, against the dated copy `src/declaration/reported-5ec7ecf8.md`: misname `show`'s state election, read a turn context from `show` or an artifact from a load event, read the load event's election by `show`'s name, or spell either flag as the other shape does, and it fails on the reader's tables; rename `LoadFacts`'s members, name the tee otherwise, give the serving record a turn context, add an engine or a turn context the reader does not read, or make the artifact optional, and it fails on the copy; move the pin without a reread, and the second fails (13 cases, each caught) |
-| each reported member reads equal, differs or not in this report, by the shape its source names, a state election by the first entry for each kind, and an absence is set beside the report as the agent reads it, a state election's beside nothing, since the laid schema holds it | `each_member_reads_equal_differs_or_not_in_this_report`, `an_absence_is_set_beside_the_report_as_the_agent_reads_it`, `a_kind_named_again_whose_first_entry_is_declared_reads_equal` and `a_kind_named_again_whose_first_entry_is_not_declared_differs` in `src/declaration/reported.rs`: read a state election's kinds in their order or a path named twice twice, compare a state election by its words, or show a difference between two elections that read alike by those words, read a null member as reported, read the tee's election in `show`'s spelling, read any engine or turn context word, or swap a difference's two sides, and the first fails; read an absent turn context as independent, an absent surprisal as true, an absent residual readout as false, or compare an absent state election with any default, and the second fails; keep every entry of a kind named again, and `a_kind_named_again_whose_first_entry_is_declared_reads_equal` fails; keep its last entry rather than its first, and that test and `a_kind_named_again_whose_first_entry_is_not_declared_differs` fail; drop the words that say the kind was named again, and both fail (16 cases, each caught) |
-| the agent page sets what the agent reports beside the declaration saved under its name, to every grant holder, never says which version the agent was loaded from, and fails by itself where its head does not read or a read inside it fails | perturbation in `src/declare_pane_tests.rs`: draw the pane where no declaration is saved, and `with_no_declaration_saved_no_pane_stands` fails; give any reader a link to the retired screen, mark a reported part with no load as never reported or the reverse, read the pane for an admin alone, name the lineage's root for its head, or show the declared value as the verdict, and `a_saved_declaration_with_no_load_shows_its_parts` fails; never compare the decoder, drop the sentence that a difference may only mean an older version, compare the state election of a declaration that names none, drop the link to where it is read, plant "loaded from", or read a load event as `show`'s answer, and `a_load_the_agent_reports_is_set_beside_the_head` fails; read a tuple of no named source as `show`'s, or say it is no load, and `a_load_whose_source_the_row_does_not_name_is_set_beside_nothing` fails; show the prompt's text or its length in bytes, render its digest for a person who is not an admin, or for no one, and `the_prompt_is_shown_by_its_length_and_its_digest_to_an_admin_alone` fails; drop the name, the row's own identity or the live credential from the others' filter, show a person every row of the register, or never render the others, and `the_other_rows_of_the_name_are_listed_as_far_as_the_reader_may_see` fails; say the same declaration stands behind the other rows whatever the head, and `the_other_rows_claim_only_what_was_read_of_the_head` fails; panic where a head does not read, say it reads, or give any reader a link to the retired screen, and `a_head_that_does_not_read_fails_in_the_pane_alone` fails; offer a new declaration on an unread head or say none is saved, read unread others as none or never render their sentence, or show an unread author as nothing, and `a_read_that_fails_inside_the_pane_is_stated_there` fails; read a failed lookup as none saved, or fault the page on it, and `a_head_lookup_that_fails_leaves_the_agent_page_standing`; read the head by the parse alone, and `a_head_saved_with_the_withdrawn_placement_reads_in_the_pane` fails; each caught |
+| a page's way forward stands where its condition holds and nowhere else | perturbation in `src/navigation_tests.rs`: invert the hand-over's read of the admin's grant, or fix it either way, drop the box sentence under a grant, or point the Grants link at the agent's page, and `the_hand_over_leads_on_to_the_agents_page_or_says_why_not` fails (11 cases, each caught); in `src/surfaces/agents.rs`, read a failed grant read as none held, and `a_grant_read_is_held_not_held_or_unread` fails; render an unread grant as none held, or drop either of its two links, and `the_hand_over_says_an_unread_grant_is_unread` fails (4 cases, each caught); in `src/setup_place_tests.rs`, `confirm_stands_only_where_every_member_is_read_and_writes_one_tuple`: drop Confirm's refusal of a member unread before its first record, and the refused post records one (measured); in `src/enrollment_tests.rs`, `a_pairing_issues_one_certificate_and_leaves_the_gate_not_enrolled`, once the box is paired the Pair page's way on is the Workbench and the Pair step no longer lists the agent: offer no way on once paired, or list paired setups on the Pair step too, and it fails (each measured 2026-11-24); in `src/setup_tests.rs`, `a_declaration_opens_once_its_box_is_paired`, the Adapter page and the Workbench's steps of an unpaired setup leading to its Pair page and its pick, drop, placement and Confirm refused 409 with no record: serve the page, or take the placement, drop or Confirm, or the pick, or serve the header or the pull fragment, and it fails (each measured 2026-11-24) |
+| the agent page leads every reader on to The Record and links no retired screen, and no mark of its rail is a link | perturbation in `src/navigation_tests.rs`, `the_agent_page_leads_on_to_record_and_links_no_retired_screen`: drop the way on to The Record or its words that the record is not filtered by the agent, and it fails; draw a way back on the page, or link a mark of the rail, and it fails |
 | a person without an admin grant causes no request to Hugging Face | perturbation in `src/hugging_face_tests.rs` against a fake Hugging Face: check the token before the admin gate, and the fake counts a request from a person holding no admin grant |
 | the Hugging Face token is held sealed and enters no page, log line, audit record or error | perturbation in `src/hugging_face_tests.rs`: store the token as given, and the row's columns carry its bytes. In `the_token_enters_no_audit_row_log_line_page_or_error`, every log line at every level captured: log the token in a connect, and the capture holds it. Echo it in a refused connect's answer, and the body holds it. Write it into the refusal's record, and the audit holds it. In `src/model_pull_tests.rs`, `a_pull_carries_its_token_into_no_log_line_page_or_error`: log the token in the puller's fetch, or write it into a failed pull's reason, and the capture holds it. Each capture is scoped through `src/test_log.rs`, which first installs the process's capture, a dispatcher interested in every callsite for the process's life, since with one scoped dispatcher alone tracing-core 0.1.36 takes a callsite's interest from the first thread that meets it (#164) |
 | the account's version is never repeated across a disconnect | perturbation in `src/hugging_face_tests.rs`, `a_version_read_before_a_disconnect_is_stale_after_a_connect_again`: start every insert's version at 1, and a page read before a disconnect and a connect again writes over the new account, its connect answering 303 where the test expects 409 |
@@ -18830,7 +18175,7 @@ ran.
 | the app prompt on every run, the agent's facts after the person's context, the reference folder readable and never written, Glob and Grep within the working folder (section 2.16, 8.4) | perturbations, each measured 2026-12-05: in `src/claude_tests.rs`, `a_run_is_sent_and_answers_what_it_wrote`: drop the app prompt's flag, and the line carries none; `the_reference_folder_is_laid_before_every_run_and_never_a_draft`: lay nothing, and the copies are not there; write a copy only where it is missing, and the changed stand-in stands at the run; in `src/claude_column_tests.rs`, `a_turn_carries_the_agents_facts`: push no facts, and the send's context holds none; in `src/wire_test_tests.rs`, `the_fixtures_are_their_pins`: pin the contract wrongly, and its copy fails it |
 | the stack's third review of 2026-12-05: a matching reference copy read-only again, each laying staged under its own name with its mode set on the descriptor, and the agent's facts within the room the person's context leaves (section 2.16) | perturbations, each measured 2026-12-05: in `src/claude_tests.rs`, `the_reference_folder_is_laid_before_every_run_and_never_a_draft`: leave a matching copy's mode, and the writable copy stays writable; in `src/claude_column_tests.rs`, `the_agents_facts_take_the_room_the_persons_context_leaves`: give the facts their whole bound whatever the room, and the context sent passes the run's. Two concurrent layings and a narrow umask have no test: the first needs two sends racing to the same folder, and the second changes the process's umask under every test thread |
 | the agent's facts carry each object at its head with its legs, asks and last test, then each step with no code yet, drawn before the Board went, at its newest version, under a heading that says an object can be saved under its name, a step whose name an object bears said once as the object, a name a save refuses left out with its sentence, a step's empty ends as its wires give them by the drafts' save's own rule, `turn-in` and `turn-ends` written as the saved card writes them and a read wire never its start, no wire, work list, place or drawing, and the note cut from its tail within its bound, the steps cut before the objects (section 2.16) | perturbations in `src/claude_context_tests.rs`: `a_step_with_no_code_reaches_the_note`: write no step's lines, and the note holds none; `a_step_that_became_an_object_is_said_once`: drop the leaving out of a name an object bears, and the name is said twice; `a_step_named_for_a_fixed_piece_is_said_with_why`: list every step, and the refused name is offered; `a_steps_empty_ends_are_said_as_its_wires_give_them`: take the first wire of any kind in drawn order, and the start is read from state; `the_bound_holds_with_objects_and_steps`: write the steps before the objects, and the object is cut |
-| the note says what a step can call of the SPU, from the declaration saved under the agent's name: the decoder by the `decode` ask with its adapter, the other adapters and STE100 not callable yet with why, the classifier and residency reached by no ask; and it says where the agent has run and asks Claude Code to name what a change touches before Assemble (section 2.16) | perturbations in `src/claude_context_tests.rs`: `the_note_says_what_a_step_can_call`: say the adapter callable, and its line is not found; `the_note_says_where_the_agent_has_run`: read the loop that ran alone and not the tuple, and the agent with a tuple is said not to have run; and in the app prompts, `the_app_prompt_says_which_objects_may_be_worked_on`: leave the drawing file's line out, and it is not found |
+| the note says what a step can call of the SPU: the decoder by the `decode` ask, STE100 not callable yet with why, residency reached by no ask; and it says where the agent has run and asks Claude Code to name what a change touches before Assemble (section 2.16) | perturbations in `src/claude_context_tests.rs`: `the_note_says_what_a_step_can_call`: say STE100 callable, and its line is not found; `the_note_says_where_the_agent_has_run`: read the loop that ran alone and not the tuple, and the agent with a tuple is said not to have run; and in the app prompts, `the_app_prompt_says_which_objects_may_be_worked_on`: leave the drawing file's line out, and it is not found |
 | every wire has a number, kept in the append-only `loop_wire_number` and never changed or reused: a wire saved before migration `0063` is numbered by `seq` within its agent, removed ones included; a removed wire keeps its number undrawn, a restored one reads back with it, a changed end is a new wire whose number names the one it replaced, and no second wire of the agent takes a number that stands (section 6.3) | perturbations in `src/store/loop_diagram_tests.rs`, `every_wire_has_a_number_never_reused`: read no replaced number, and the changed end names no wire; drop the table's uniqueness, and the second wire takes the number (each measured 2027-01-01); in `src/migration_0063_tests.rs`, `migration_0063_numbers_the_wires_already_drawn`: number by the wire's identity rather than `seq`, or leave removed wires out, and the numbers do not follow the order laid (each measured 2026-12-08) |
 | a drawing file a run lists is never read back: the turn ends with the outcome `refused` and its sentence, said in its box, and a turn stored before still draws its kept, refused or not-read drawing and its object's chip (section 2.16) | perturbations in `src/loop_proposal_tests.rs`: `a_drawing_file_is_refused_and_never_read`: write no refusal at the turn's end, and no row holds the sentence; `an_older_turns_drawing_and_tie_are_still_drawn`: leave the kept line out of the box, and it is not found |
 | three ways to a loop each go from end to end through the pages: a template of the library's to its installed loop on a new agent; a wire file saved as a version, refused where it holds a NUL, installed and read back; and an object the loop has, changed by hand, tested, saved as its next version, tested and assembled into a new head (section 6.3) | perturbations in `src/ways_to_a_loop_tests.rs`: `every_template_takes_a_new_agent_to_an_installed_loop`: offer the list's first loop whatever schema is laid, and the template's loop is not the one shown; `a_wire_file_is_saved_checked_installed_and_read_back`: let the save's check pass a NUL, and the post is answered as a fault; hand admin-con other bytes, and they differ from the text; `an_object_of_a_loop_is_changed_and_assembled_again`: take a step with no code alone as a name's standing, and the drafts page is refused; read each object's first version as its head, and version 2 is not the head |
@@ -19346,45 +18691,20 @@ a `web-` assertion beside `weaver-admin`'s.
   held data before it. A deployment now holds data, and a squash makes the
   server refuse a store that applied the migrations one by one, since every
   applied migration is checksummed, so it waits on the operator's ruling.
-- **The declaration's lineage, opened 2026-11-11** (sections 2.4 and 6.1).
-  This document's election, following the operator's ruling 9 of that date:
-  every save appends an immutable row whose parent is the row it was opened
-  from, the lineage kept linear by the handler and the schema admitting a
-  second child for the ablation's arms. Whether a saved declaration may
-  instead be edited in place is the operator's ruling.
-- **Who may declare, opened 2026-11-11** (section 6.1). This document's
-  election is the server-wide admin grant, since no agent row exists before
-  register for a per-agent role to attach to. A role of its own for
-  declaring would be an act in section 2.13's role shape; the choice is the
-  operator's.
-- **The gate's field, opened 2026-11-11** (section 6.1). The screen
-  declares the gate's tool election alone, its admission being its
-  gate-con's, filled at Provision. The operator's words for the first step
+- **Who may declare, opened 2026-11-11** (section 6.2). An agent is declared under the
+  server-wide admin grant, since no agent row exists before pairing for a per-agent role to
+  attach to. A role of its own for declaring would be an act in section 2.13's role shape;
+  the choice is the operator's.
+- **The gate's field, opened 2026-11-11** (section 6.2). No page places the gate's tool
+  election, its admission being its gate-con's. The operator's words for the first step
   were "which gate", and the operator has spoken of an agent with several callers
   through one gate, so the field may grow.
-- **A card's identity, opened 2026-11-11** (section 6.1). A specific card is
-  held as the text the operator typed, and nothing the console reads
-  reports a card, so what checks the identifier against the card it names
-  is open. A class's family is the capability table's word, so a report
-  that names a card's family otherwise would need the table to map it.
-- **A host's reserved card, opened 2026-11-11** (section 6.1). The operator's
+- **A host's reserved card, opened 2026-11-11** (section 6.2). The operator's
   clarification is that a host may reserve a card for itself, which then satisfies no
   requirement and belongs to no class. It is kept, by the operator's choice of
   2026-11-14, for the single-host install of the Spark class of machine. Where the
-  reservation is declared and how start reads it are open, and the declaration screen
-  declares nothing of it. The Spark-class machine is later, on the operator's ruling of
-  2026-11-15, so this cell waits on it.
-- **The session parameters' starting values, opened 2026-11-12** (section
-  6.1). This document's election: the maximum tokens per turn and the context
-  capacity start empty in a new declaration's form, and the operator enters
-  each. The SPU's own comment on the context capacity, at WeaverAgent
-  `5ec7ecf8`, reads "The declaration now governs, sized by the operator
-  against the KV cache's device footprint, 32768 being the ruled starting
-  point on this deployment." The screen does not adopt that value, since
-  the capacity's fit is judged at admit against devices the screen does
-  not know. Whether either parameter shows a starting value is the
-  operator's ruling. The seed starts empty too, and a screen that offered
-  to draw one would be a question for the operator, not built.
+  reservation is declared and how start reads it are open. The Spark-class machine is
+  later, on the operator's ruling of 2026-11-15, so this cell waits on it.
 - **A statement sent before its deadline and answered after it, opened
   2026-11-11.** The admission's landing is one statement, and section 7.2
   polls no landing once its deadline has come, so none waiting on the pool
@@ -19490,12 +18810,11 @@ a `web-` assertion beside `weaver-admin`'s.
   Open: what the appliance exposes so that the operator can tell the two apart, an ask
   upstream (`weaver-web-PRD` section 8), and how the console shows it. Settled when the
   first stop is run from the console.
-- **The trace's destination field, opened 2026-11-15** (sections 6.1, 7.2 and 8.3), the
-  next act's work. On the operator's ruling of 2026-11-15 the destination is a field of
-  the declaration screen, set when the agent is created: a file, `/dev/null` or anywhere
-  else the operator sends it (`weaver-web-PRD` section 10.6). As built on 2026-11-15 the
-  declaration renders the trace sink as a comment filled at Provision
-  (`src/declaration/render.rs`). Open: the field's form, which record keeps it, and how
+- **The trace's destination field, opened 2026-11-15** (sections 7.2 and 8.3), the
+  next act's work. On the operator's ruling of 2026-11-15 the destination is a field
+  set when the agent is created: a file, `/dev/null` or anywhere
+  else the operator sends it (`weaver-web-PRD` section 10.6). Open: the field's form,
+  which record keeps it, and how
   the agent's pages, the live view and the alerts of section 2.14 say that the console
   holds no trace where the destination is not a file on the agent's machine. Settled by
   the next act, which builds the field. The field writes the grammar's `trace-sink`
@@ -19508,18 +18827,18 @@ a `web-` assertion beside `weaver-admin`'s.
   (v1.4), which is in no repository as of 2026-11-15. The operator's rulings of
   2026-11-15 name it as the record of the ports a declaration opens, of the tuple as
   shipped, and of the trace's destination. As built on 2026-11-15, the console holds
-  four things about a run. The first is the run's row of section 2.2, landed by ingest,
+  three things about a run. The first is the run's row of section 2.2, landed by ingest,
   with the conditions its record names. The second is the register row of section 2.12,
   with the declared tuple as the agent's side last reported it, the load state, the
   source of each, the ceiling, the run's constituents as the last `show` named them, the
   trace door's state, and a transition standing beside the last state. The third is the
-  versioned declarations of sections 2.4 and 6.1, and the fourth is the audit's record
-  of each verb and its outcome (section 2.13). The nearest standing use of "card" is the
+  audit's record of each verb and its outcome (section 2.13). The nearest standing use of
+  "card" is the
   charter's section 3.0, where an agent is binaries by hash plus wires by hash and "the
   setup pages and the board are a rendering of that card". Which of them, if any,
   carries the run card is not elected here. Closes when the operator's definition is
   placed in a repository.
-- **The setup pages, opened 2026-11-16** (section 6.1). The operator's rulings of
+- **The setup pages, opened 2026-11-16** (section 6.2). The operator's rulings of
   2026-11-16 (setup pages) and their addendum rule the start page, the setup pages in
   their order and the build page, the operator's rulings of 2026-11-23 move the pairing
   to a page of its own and start the declaration at directories, the ruling of
@@ -19553,11 +18872,6 @@ a `web-` assertion beside `weaver-admin`'s.
   per device in shard order, the KV term, the headroom) and its frame, an ask on
   WeaverAgent (`weaver-web-PRD` section 8). Settled by WeaverAgent's answer, then by the
   act that lights the Place step's fit.
-- **Two sources for a model, opened 2026-11-16** (sections 2.4, 6.1 and 6.2). The
-  declaration screen's artifact text and GPU requirement stand beside the setup's
-  repository, commit, digests and placement, and no load reads either as built.
-  Open: which wins when Provision renders a loadable declaration. Settled by the
-  operator.
 - **An adapter's declared base identity, opened 2026-11-16** (section 6.2). The base's
   identity the console computes pins a box's files to the console's pull and does not
   show that the adapter was converted against that base. An adapter's repository that
@@ -19565,7 +18879,7 @@ a `web-` assertion beside `weaver-admin`'s.
   and no repository met so far declares one. Open: whether and where an
   adapter declares it. Settled by the operator.
 - **The trace kept outside the agent's reach, opened 2026-11-17 and closed the same day
-  by the operator** (sections 6.1 and 8.3). The operator's words of 2026-11-17 that
+  by the operator** (section 8.3). The operator's words of 2026-11-17 that
   opened it: "remember that the trace doesnt get written to state or anywhere the agent
   has access to it. the trace goes to weaverweb and it stores it outside of the agent's
   reach". Their words of the same day that close it: "weaverweb always gets the trace
@@ -19573,7 +18887,7 @@ a `web-` assertion beside `weaver-admin`'s.
   to dev/null. eventually this is what weaveranalysis will use for the bulk of its
   work." The trace field's act rewrites the passages they bear on to them:
   `weaver-web-PRD` sections 3.0 and 10.6 and its cell of 2026-11-15 in section 9 on the
-  trace's destination against the record, section 6.1's destination field, section 8.3's
+  trace's destination against the record, section 8.3's
   paragraph on the trace's destination, and the cell on the trace's destination field
   above.
 - **What follows the laying, opened 2026-11-17** (section 8.3): whether the agent starts

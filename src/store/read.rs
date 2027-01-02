@@ -1,13 +1,12 @@
 //! conforms: web-nothing-is-computed-at-read-time-unless-the-query-is-recorded
 //!
-//! Five of the six reads of `weaver-web-Spec` section 4, each an index hit over
+//! The reads of `weaver-web-Spec` section 4, each an index hit over
 //! the schema of section 2, and none of them deriving a value: what a read
 //! returns was stored at ingest or authored, per section 2.7, and a reader
 //! that wants a derived value asks the recorded query of section 2.6.
 //!
 //! **A read returns rows and not readings.** Position one is the click, the
-//! range is the timeline, the tuple is the label on every reading, and the
-//! sweep is one experiment's value set with each value's run. What the
+//! range is the timeline, and the tuple is the label on every reading. What the
 //! surface draws from them is the surface's, and the conversion between an
 //! ordinal and a position is the surface's too, per section 6.
 
@@ -16,7 +15,6 @@ use serde::{Deserialize, Serialize};
 use sqlx::Row;
 
 use super::Store;
-use super::experiment::{Arm, Experiment, ExperimentState, Registered, StagedExperiment, Sweep};
 use super::key::{PositionKey, RunId, TurnId};
 
 /// Read one: one position's alternatives, per section 2.1. This is
@@ -218,8 +216,7 @@ impl Store {
     /// **Read three.** The run's row.
     pub async fn tuple(&self, run: &RunId) -> anyhow::Result<Option<RunTuple>> {
         // The `run_tuple` view of migration 0006 names the column set, so
-        // this read and read four's below are static and cannot drift from
-        // each other or from `run_tuple_from_row`.
+        // this read is static and cannot drift from `run_tuple_from_row`.
         let row = sqlx::query("SELECT * FROM run_tuple WHERE run_id = $1")
             .bind(&run.0)
             .fetch_optional(&self.pool)
@@ -296,170 +293,6 @@ impl Store {
         });
         Ok(RunPage { runs, next })
     }
-
-    /// **Read four.** One experiment's value set, each value with its run
-    /// where one exists. `None` where no such experiment stands.
-    ///
-    /// **A point arm returns one arm whose value is absent**, per section
-    /// 2.9: an arm that frees nothing registers with no swept member and
-    /// produces one run. This read returned no arms for that case until
-    /// 2026-09-11, which left the run reachable only by a reader who already
-    /// had its identity - the one reader section 4 says it does not serve.
-    /// The absent value is an absence the reader can see, which is the same
-    /// answer this read already gives for an arm that never ran.
-    pub async fn sweep(&self, experiment_id: i64) -> anyhow::Result<Option<Sweep>> {
-        let Some(experiment) = self.experiment(experiment_id).await? else {
-            return Ok(None);
-        };
-        let swept = (
-            experiment.row().swept_member.clone(),
-            experiment.row().swept_values.clone(),
-        );
-
-        // The runs this experiment produced, each with the value it was
-        // produced under. One query, the association being explicit in the
-        // schema rather than recovered by matching tuples against the set.
-        let produced = sqlx::query(
-            "SELECT ser.swept_value, r.* \
-             FROM staged_experiment_run ser JOIN run_tuple r ON r.run_id = ser.run_id \
-             WHERE ser.experiment_id = $1 ORDER BY r.ingested_at, r.run_id",
-        )
-        .bind(experiment_id)
-        .fetch_all(&self.pool)
-        .await?;
-
-        let mut by_value: Vec<(Option<serde_json::Value>, RunTuple)> = produced
-            .into_iter()
-            .map(|r| {
-                // Kept as an option: a point arm's row carries no value, and
-                // flattening that to a JSON null would make it equal to a
-                // sweep whose value really is null.
-                let v: Option<serde_json::Value> = r.get("swept_value");
-                (v, run_tuple_from_row(r))
-            })
-            .collect();
-
-        let (member, arms) = match swept {
-            // The unit is the value. Every value in the frozen set returns,
-            // with its run where one was produced under it, so an arm that
-            // never ran keeps its place.
-            (Some(member), Some(values)) => {
-                let arms = values
-                    .into_iter()
-                    .map(|value| {
-                        let run = by_value
-                            .iter()
-                            .position(|(v, _)| v.as_ref() == Some(&value))
-                            .map(|i| by_value.remove(i).1);
-                        Arm {
-                            value: Some(value),
-                            run,
-                        }
-                    })
-                    .collect();
-                (Some(member), arms)
-            }
-            // **A point arm.** There is no set to walk, so the unit falls
-            // back to the run this arm produced, and the value it returns is
-            // absent rather than empty.
-            //
-            // **The value is carried and not assumed.** Migration 0002
-            // constrains the experiment's member against its set and says
-            // nothing about the value a produced run carries, so a row that
-            // holds one is a row this read must report rather than overwrite
-            // with the absence it was looking for.
-            //
-            // **An arm that has not run keeps its place**, exactly as a
-            // value in a frozen set does: section 2.9 has a point arm
-            // produce one run, so before it runs there is one arm with
-            // neither a value nor a run, and returning nothing would leave a
-            // registered arm invisible to the read that exists to show it.
-            (None, None) => {
-                let arms: Vec<Arm> = if by_value.is_empty() {
-                    vec![Arm {
-                        value: None,
-                        run: None,
-                    }]
-                } else {
-                    by_value
-                        .into_iter()
-                        .map(|(value, run)| Arm {
-                            value,
-                            run: Some(run),
-                        })
-                        .collect()
-                };
-                (None, arms)
-            }
-            // **A half-stated sweep is an error and not a point arm.**
-            // Migration 0002's check makes this unreachable from a healthy
-            // database, which is the reason to fail here rather than to
-            // reinterpret: a restored dump or a decode that lost the set
-            // would otherwise render a real sweep as a point arm and drop
-            // both the member and every value it froze.
-            (member, values) => anyhow::bail!(
-                "staged_experiment {experiment_id} states half a sweep: member {member:?}, \
-                 values {}",
-                values.map_or("absent", |_| "present")
-            ),
-        };
-
-        Ok(Some(Sweep {
-            experiment,
-            member,
-            arms,
-        }))
-    }
-
-    /// The experiment's own row, by id, wrapped where it is frozen. Not one
-    /// of the reads on its own: read four calls it. **The Experiments list
-    /// of the charter's section 3.6 is not served here and has no read
-    /// yet**, per `weaver-web-Spec` section 6, that surface being a list
-    /// where this is a lookup by identity. The read it is owed will want
-    /// this column set, which is why the set is named once.
-    pub async fn experiment(&self, experiment_id: i64) -> anyhow::Result<Option<Experiment>> {
-        let row = sqlx::query(
-            "SELECT experiment_id, state, state_changed_at, parent_run_id, branch_position, \
-             forced_token, parent_declaration_id, diff_at_load, diff_at_turn, question, \
-             swept_member, swept_values, author, version \
-             FROM staged_experiment WHERE experiment_id = $1",
-        )
-        .bind(experiment_id)
-        .fetch_optional(&self.pool)
-        .await?;
-        row.map(|r| {
-            let state_text: String = r.get("state");
-            let state = ExperimentState::parse(&state_text)
-                .ok_or_else(|| anyhow::anyhow!("staged_experiment {experiment_id} holds a state the five do not name: {state_text}"))?;
-            let swept_values: Option<serde_json::Value> = r.get("swept_values");
-            let swept_values = match swept_values {
-                Some(serde_json::Value::Array(items)) => Some(items),
-                Some(_) => anyhow::bail!("staged_experiment {experiment_id} holds swept_values that is not an array"),
-                None => None,
-            };
-            let row = StagedExperiment {
-                experiment_id: r.get("experiment_id"),
-                state,
-                state_changed_at: r.get("state_changed_at"),
-                parent_run: r.get::<Option<String>, _>("parent_run_id").map(RunId),
-                branch_position: r.get("branch_position"),
-                forced_token: r.get("forced_token"),
-                parent_declaration_id: r.get("parent_declaration_id"),
-                diff_at_load: r.get("diff_at_load"),
-                diff_at_turn: r.get("diff_at_turn"),
-                question: r.get("question"),
-                swept_member: r.get("swept_member"),
-                swept_values,
-                author: r.get("author"),
-                version: r.get("version"),
-            };
-            Ok(match Registered::new(row) {
-                Ok(registered) => Experiment::Registered(registered),
-                Err(draft) => Experiment::Draft(*draft),
-            })
-        })
-        .transpose()
-    }
 }
 
 fn run_tuple_from_row(r: sqlx::postgres::PgRow) -> RunTuple {
@@ -495,7 +328,6 @@ pub(crate) mod tests {
     //! with no database still passes the workspace.
 
     use super::*;
-    use crate::store::Registered;
     use serde_json::json;
 
     pub(crate) async fn store() -> Option<Store> {
@@ -1106,60 +938,6 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn read_four_returns_every_value_and_an_unrun_arm_keeps_its_place() {
-        let Some(s) = store().await else { return };
-        seed_run(&s, "r-sweep-parent", None, None).await;
-        seed_run(&s, "r-sweep-arm-7", Some("r-sweep-parent"), Some(149)).await;
-        seed_run(&s, "r-sweep-arm-1000003", Some("r-sweep-parent"), None).await;
-
-        let id: i64 = sqlx::query_scalar(
-            "INSERT INTO staged_experiment (state, parent_run_id, branch_position, question, author, \
-             swept_member, swept_values) \
-             VALUES ('registered', 'r-sweep-parent', 22, 'does the seed reach the sampler', 'todd', \
-             'seed', '[7, 1000003, 123456789]') RETURNING experiment_id",
-        )
-        .fetch_one(&s.pool)
-        .await
-        .unwrap();
-        for (run, v) in [("r-sweep-arm-7", 7), ("r-sweep-arm-1000003", 1000003)] {
-            sqlx::query("INSERT INTO staged_experiment_run (experiment_id, run_id, swept_value) VALUES ($1, $2, $3)")
-                .bind(id)
-                .bind(run)
-                .bind(json!(v))
-                .execute(&s.pool)
-                .await
-                .unwrap();
-        }
-
-        let sweep = s.sweep(id).await.unwrap().expect("the experiment stands");
-        assert_eq!(sweep.member.as_deref(), Some("seed"));
-        // The unit is the value: three values return, two with runs and one without.
-        assert_eq!(sweep.arms.len(), 3);
-        let by_value: Vec<(i64, bool)> = sweep
-            .arms
-            .iter()
-            .map(|a| (a.value.as_ref().unwrap().as_i64().unwrap(), a.run.is_some()))
-            .collect();
-        assert_eq!(
-            by_value,
-            vec![(7, true), (1000003, true), (123456789, false)]
-        );
-        // The arm that parted carries where, and the one that reproduced its parent carries None.
-        assert_eq!(
-            sweep.arms[0].run.as_ref().unwrap().parting_position,
-            Some(149)
-        );
-        assert_eq!(sweep.arms[1].run.as_ref().unwrap().parting_position, None);
-
-        // The pin: a registered row leaves the store wrapped, and the
-        // constructor refuses a draft.
-        assert!(matches!(sweep.experiment, Experiment::Registered(_)));
-        let mut draft = sweep.experiment.row().clone();
-        draft.state = ExperimentState::Draft;
-        assert!(Registered::new(draft).is_err());
-    }
-
-    #[tokio::test]
     async fn read_three_names_the_record_the_row_came_from() {
         let Some(s) = store().await else { return };
         let digest = "a".repeat(64);
@@ -1397,95 +1175,5 @@ pub(crate) mod tests {
             unfiltered.runs.len() >= 2,
             "no chip admits every run the store holds"
         );
-    }
-
-    #[tokio::test]
-    async fn a_point_arm_returns_its_run_with_no_value() {
-        let Some(s) = store().await else { return };
-        let id: i64 = sqlx::query_scalar(
-            "INSERT INTO staged_experiment (state, question) VALUES ('draft', 'a point, not a sweep') \
-             RETURNING experiment_id",
-        )
-        .fetch_one(&s.pool)
-        .await
-        .unwrap();
-
-        // Before it runs there is nothing to return, which is not the same
-        // answer as the one below and is why both are watched.
-        // **Before it runs the arm still keeps its place.** A point arm
-        // produces one run, so an arm with neither a value nor a run is the
-        // honest answer and an empty list would hide a registered arm.
-        let sweep = s.sweep(id).await.unwrap().unwrap();
-        assert_eq!(
-            sweep.arms.len(),
-            1,
-            "the arm keeps its place before it runs"
-        );
-        assert!(sweep.arms[0].run.is_none(), "and it has not run");
-        assert!(sweep.arms[0].value.is_none(), "and was produced under none");
-        assert!(
-            sweep.member.is_none(),
-            "the swept member is absent rather than an empty string"
-        );
-        assert!(matches!(sweep.experiment, Experiment::Draft(_)));
-        assert_eq!(sweep.experiment.row().state, ExperimentState::Draft);
-
-        // **Now it runs.** Section 2.9 has an arm that frees nothing produce
-        // one run, and read four returned no arms for it until 2026-09-11,
-        // which left that run reachable only by a reader who already had its
-        // identity.
-        //
-        // Perturbation: return `Vec::new()` for an experiment with no swept
-        // member and this run is unreachable again.
-        let run = format!(
-            "point-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        );
-        seed_run(&s, &run, None, None).await;
-        sqlx::query("INSERT INTO staged_experiment_run (experiment_id, run_id) VALUES ($1, $2)")
-            .bind(id)
-            .bind(&run)
-            .execute(&s.pool)
-            .await
-            .unwrap();
-
-        let sweep = s.sweep(id).await.unwrap().unwrap();
-        assert_eq!(sweep.arms.len(), 1, "the point arm's one run");
-        let arm = &sweep.arms[0];
-        assert_eq!(
-            arm.run.as_ref().expect("the run is returned").run.0,
-            run,
-            "and it is the run this experiment produced"
-        );
-        // **Absent and not null.** A point arm was produced under no value,
-        // which is a different fact from a sweep whose value is JSON null,
-        // and section 6 has the view name the absence rather than draw it.
-        assert!(
-            arm.value.is_none(),
-            "the value is absent rather than empty: {:?}",
-            arm.value
-        );
-
-        // **A value the store holds is reported and not overwritten.**
-        // Migration 0002 constrains the experiment's member against its set
-        // and says nothing about a produced run's value, so a row carrying
-        // one is reachable. Perturbation: bind the value to `_` in the point
-        // branch and this reads absent while the store holds a number.
-        sqlx::query("UPDATE staged_experiment_run SET swept_value = '42'::jsonb WHERE run_id = $1")
-            .bind(&run)
-            .execute(&s.pool)
-            .await
-            .unwrap();
-        let sweep = s.sweep(id).await.unwrap().unwrap();
-        assert_eq!(
-            sweep.arms[0].value.as_ref().and_then(|v| v.as_i64()),
-            Some(42),
-            "the value the store holds is the value the read returns"
-        );
-
-        assert!(s.sweep(i64::MAX).await.unwrap().is_none());
     }
 }

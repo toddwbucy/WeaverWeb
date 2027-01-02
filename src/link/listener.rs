@@ -6813,12 +6813,20 @@ impl Inner {
     }
 
     /// The agent's admin-con is older than the server takes: kept for its
-    /// page, and a gate-con that stands is closed.
-    fn found_too_old(&self, agent: &AgentId) {
+    /// page, and a gate-con that stands is closed. **Not where an admin-con
+    /// stands admitted**: a second one says nothing of the appliance that the
+    /// first speaks for. Whether it was kept. The mark is set under the live
+    /// map's lock, where an admission reads it.
+    fn found_too_old(&self, agent: &AgentId) -> bool {
+        let live = self.live.lock().unwrap();
+        if live.contains_key(&(agent.clone(), Plane::Admin)) {
+            return false;
+        }
         self.too_old.lock().unwrap().insert(agent.clone());
-        if let Some(gate) = self.live.lock().unwrap().get(&(agent.clone(), Plane::Gate)) {
+        if let Some(gate) = live.get(&(agent.clone(), Plane::Gate)) {
             let _ = gate.close.send(true);
         }
+        true
     }
 
     fn next_arrival(&self) -> i64 {
@@ -9570,8 +9578,12 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
             "link from {peer}: admin-con of {} states no feed, so it is older than this server takes, refused until its appliance is updated",
             agent.agent_id
         );
-        inner.found_too_old(&agent.agent_id);
-        refuse(tx, writer, Refusal::Malformed).await;
+        let refusal = if inner.found_too_old(&agent.agent_id) {
+            Refusal::Malformed
+        } else {
+            Refusal::AlreadyConnected
+        };
+        refuse(tx, writer, refusal).await;
         return;
     }
     if plane == Plane::Gate && inner.too_old.lock().unwrap().contains(&agent.agent_id) {
@@ -9676,6 +9688,12 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                 let mut live = inner.live.lock().unwrap();
                 if live.contains_key(&key) || inner.setups.lock().unwrap().contains_key(&key) {
                     return Err(Refusal::AlreadyConnected);
+                }
+                // **Read again here**: an older admin-con's hello may have
+                // come while this gate-con waited for the row, and found no
+                // gate to close.
+                if plane == Plane::Gate && inner.too_old.lock().unwrap().contains(&key.0) {
+                    return Err(Refusal::AdmissionIncomplete);
                 }
                 live.insert(
                     key.clone(),
@@ -9831,8 +9849,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         }
         // **The feed's next line, at each opening of the plane** (Spec
         // 7.11): the instance the catch last caught and the line after the
-        // highest it holds.
-        if plane == Plane::Admin {
+        // highest it holds. An appliance that has no agent states no feed, and
+        // is named none.
+        if feeds {
             match inner.feed_next(&agent.agent_id).await {
                 Ok(Some(next)) => {
                     if let Err(why) = enqueue(&tx, next, inner.silence, &mut close_rx).await {

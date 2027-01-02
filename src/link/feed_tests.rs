@@ -491,6 +491,9 @@ async fn the_server_names_the_next_line_and_takes_the_feed_only_where_stated() {
         plain.recv().await,
         Some(ToClient::HelloAnswer { .. })
     ));
+    // It is named no line: the next frame is the refusal below.
+    let early = tokio::time::timeout(Duration::from_millis(200), plain.recv()).await;
+    assert!(early.is_err(), "nothing is sent: {early:?}");
     plain
         .send(FromClient::FeedInstance {
             instance: I01.into(),

@@ -118,13 +118,7 @@ pub(crate) async fn admitted_admin(config: &str, ceiling: &[&str]) -> Connector 
 /// As [`admitted_admin`], dialed again past the teardown of the
 /// connection just dropped ([`Connector::redial`]).
 pub(crate) async fn readmitted_admin(config: &str, ceiling: &[&str]) -> Connector {
-    admission(Connector::redial(config, ceiling, false).await, ceiling).await
-}
-
-/// As [`readmitted_admin`], an admin-con older than the first capability
-/// (Spec 8), its hello stating none.
-pub(crate) async fn readmitted_older_admin(config: &str, ceiling: &[&str]) -> Connector {
-    admission(Connector::redial(config, ceiling, true).await, ceiling).await
+    admission(Connector::redial(config, ceiling).await, ceiling).await
 }
 
 async fn admitted(mut admin_con: Connector, ceiling: &[&str]) -> Connector {

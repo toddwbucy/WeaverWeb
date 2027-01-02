@@ -556,62 +556,14 @@ struct LiveConnection {
     /// reconnection that narrows the ceiling cannot race an ask. The row's
     /// copy is what surfaces read and never the authorization input.
     ceiling: Option<Arc<BTreeSet<String>>>,
-    /// **Whether a close of the trace door asks `show` of this connection**
-    /// (Spec 7.2, 8): its ceiling grants `show` and its hello stated
-    /// [`capability::CLOSE_SHOW`]. Fixed for its life, and read by the
-    /// agent page's line on a state under a closed door.
-    close_shows: bool,
-    /// **Whether this connection takes the loop's frames** (Spec 7.4, 8):
-    /// its hello stated [`capability::LOOP`]. Fixed for its life; a loop's
-    /// ask of a connection that did not state it is refused as outside the
-    /// ceiling, whatever the ceiling names.
-    loops: bool,
-    /// **Whether this connection takes gate-con's enrollment frames** (Spec
-    /// 7.4, 8): its hello stated [`capability::GATE`], as `loops` is held.
-    gates: bool,
-    /// **Whether this connection takes the prompt's frames and the save
-    /// points** (Spec 7.5, 8): its hello stated [`capability::PROMPT`], as
-    /// `loops` is held. A named restore needs it too, though its line,
-    /// `restore`, is a lifecycle verb's.
-    prompts: bool,
-    /// **Whether this connection takes the model's check** (Spec 7.6, 8):
-    /// its hello stated [`capability::CHECK`], which admin-con states only
-    /// where its service opened at the operator contract's version 5, as
-    /// `loops` is held. A check asked of one that did not is refused as
-    /// outside what it carries, whatever the ceiling names.
-    checks: bool,
-    /// **Whether this connection takes the move's two frames** (Spec 7.9,
-    /// 8): its hello stated [`capability::MOVE`], which admin-con states
-    /// only where its service opened at the operator contract's version 8,
-    /// as `loops` is held. A lay or an install asked of one that did not is
-    /// refused as outside what it carries, whatever the ceiling names, and
-    /// on one that did the prompt's install is judged by the ceiling on
-    /// `install-state`, the line admin-con runs it on.
-    moves: bool,
-    /// **Whether this connection takes a held turn's answer** (the
-    /// contract's section 8.17): its hello stated [`capability::HOLD`],
-    /// which admin-con states only where its service opened at the operator
-    /// contract's version 9, as `loops` is held. An answer asked of one that
-    /// did not is refused as outside what it carries, whatever the ceiling
-    /// names.
-    holds: bool,
-    /// **Whether this connection takes a channel's conversation** (Spec
-    /// 7.12): its hello stated [`capability::CONVERSATION`], as `holds` is
-    /// held.
-    conversations: bool,
-    /// **Whether this connection takes the loops by name, their list and
-    /// a removal** (Spec 7.12): its hello stated [`capability::NAMED`],
-    /// which admin-con states only where its service opened at the operator
-    /// contract's version 10, as `holds` is held. An install or a read
-    /// naming a loop or a cap, a list or a removal asked of one that did
-    /// not is refused as outside what it carries, whatever the ceiling
-    /// names, since one built before the names would drop them and lay
-    /// `default`.
-    named: bool,
+    /// **Whether an agent's service stands behind it** (Spec 7.2, 8): its
+    /// hello stated [`capability::FEED`]. An appliance that has no agent yet
+    /// states none and names no line.
+    serves: bool,
     /// **Whether this connection takes a replay** (Spec 7.16): its hello
     /// stated [`capability::REPLAY`], which admin-con states only where its
-    /// service opened at the operator contract's version 13, as `holds` is
-    /// held.
+    /// service opened at the operator contract's version 13. Fixed for its
+    /// life.
     replays: bool,
     /// **Whether it takes one that plays on** (Spec 7.16): its hello stated
     /// [`capability::PLAY_ON`], which admin-con states beside `replay`.
@@ -662,37 +614,19 @@ struct LiveConnection {
 }
 
 impl LiveConnection {
-    /// **The admin lines this connection can carry**, by the capabilities
-    /// its hello stated, each read as an ask's check reads it: the eight
-    /// lifecycle verbs, then each group its capability tells of. A line
-    /// outside this set is not declared by the next hello of the same
-    /// admin-con, whatever the grants.
+    /// **The admin lines this connection can carry**: the contract's, less
+    /// those whose capability its hello did not state, and the lifecycle verbs
+    /// alone where no agent's service stands behind it. A line outside this set
+    /// is not declared by the next hello of the same admin-con, whatever the
+    /// grants.
     fn carried_lines(&self) -> Vec<&'static str> {
         use crate::link::admin_service as service;
-        let mut lines = service::VERBS.to_vec();
-        let groups: [(bool, &[&str]); 9] = [
-            (self.loops, &service::LOOP_LINES),
-            (self.gates, &service::GATE_LINES),
-            (self.prompts, &service::PROMPT_LINES),
-            (self.checks, &service::CHECK_LINES),
-            (self.moves, &service::MOVE_LINES),
-            (self.named, &service::NAMED_LINES),
-            (self.replays, &service::REPLAY_LINES),
-            (self.keeps_points, &service::KEEP_LINES),
-            (
-                self.holds,
-                &["release-turn", "refuse-turn", "install-tables"],
-            ),
-        ];
-        for (carried, group) in groups {
-            if carried {
-                lines.extend_from_slice(group);
-            }
-        }
-        // The last of version 9's four has a capability of its own.
-        if self.conversations {
-            lines.push("set-conversation");
-        }
+        let mut lines = service::lines();
+        lines.retain(|line| {
+            (self.serves || service::VERBS.contains(line))
+                && (self.replays || !service::REPLAY_LINES.contains(line))
+                && (self.keeps_points || !service::KEEP_LINES.contains(line))
+        });
         lines
     }
 
@@ -1286,17 +1220,13 @@ impl LoopName {
     }
 }
 
-/// **The capability an act needs of its connection beyond its line** (Spec
-/// 7.5, 7.9, 8): version 4's asks need `prompt`, the move's two `move`, a held turn's answer `hold`.
+/// **What an act needs of its connection beyond its line** (Spec 7.9, 8): the
+/// prompt's install runs on another line, and a replay and what the agent
+/// keeps need a capability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Needs {
+    /// The line `install-state`, asked as `seed`.
     Prompt,
-    Move,
-    Hold,
-    /// A loop by name, a cap, the list or a removal (Spec 7.12).
-    Named,
-    /// A channel's conversation (Spec 7.12).
-    Conversation,
     /// A replay (Spec 7.16), and one that plays on.
     Replay,
     PlayOn,
@@ -1673,19 +1603,10 @@ impl Act {
         matches!(self, Act::Verb(verb) if matches!(verb.as_str(), "seed" | "read-prompt" | "list-save-points" | "lay-schema" | "install-state" | "release-turn" | "refuse-turn" | "install-tables" | "set-conversation" | "remove-loop" | "replay" | "keep-save-points"))
     }
 
-    /// **The capability the act needs** (Spec 7.5, 8): version 4's acts are
-    /// asked only of a connection that stated `prompt`, a named restore
-    /// among them though its line is `restore`'s.
+    /// What the act needs of its connection beyond its line.
     fn needs(&self) -> Option<Needs> {
         match self {
-            Act::InstallPrompt(_) | Act::ReadPrompt | Act::SavePoints | Act::RestoreNamed(_) => {
-                Some(Needs::Prompt)
-            }
-            Act::LaySchema(_) | Act::InstallState(_) => Some(Needs::Move),
-            Act::HeldTurn(..) | Act::InstallTables(_) => Some(Needs::Hold),
-            Act::InstallLoop(install) if install.is_named() => Some(Needs::Named),
-            Act::ReadNamedLoop(_) | Act::ListLoops | Act::RemoveLoop(..) => Some(Needs::Named),
-            Act::SetConversation(_) => Some(Needs::Conversation),
+            Act::InstallPrompt(_) => Some(Needs::Prompt),
             Act::Replay(ask) if ask.plays_on() => Some(Needs::PlayOn),
             Act::Replay(_) => Some(Needs::Replay),
             Act::KeepSavePoints(_) => Some(Needs::Keep),
@@ -3748,89 +3669,20 @@ impl Listener {
             .map(|c| c.heard.lock().unwrap().elapsed())
     }
 
-    /// **Whether the agent's admin connection takes the loop's frames**
-    /// (Spec 7.4, 8): its hello stated [`capability::LOOP`], which admin-con
-    /// states only where its service speaks the operator contract's version
-    /// 2. `None` where no admitted admin connection stands; a page reads
-    /// `false` as the loop "not here yet" on that agent.
-    pub fn takes_loops(&self, agent: &AgentId) -> Option<bool> {
+    /// **Whether an agent's service stands behind the live admin connection**
+    /// (Spec 7.2, 8): its hello stated the feed. `None` where no admitted one
+    /// stands.
+    pub fn serves(&self, agent: &AgentId) -> Option<bool> {
         let live = self.inner.live.lock().unwrap();
         live.get(&(agent.clone(), Plane::Admin))
             .filter(|c| c.ready)
-            .map(|c| c.loops)
-    }
-
-    /// **Whether the agent's admin connection takes gate-con's enrollment**
-    /// (Spec 7.4, 8): its hello stated [`capability::GATE`], which admin-con
-    /// states only where its service speaks the operator contract's version
-    /// 3. `None` where no admitted admin connection stands.
-    pub fn takes_gates(&self, agent: &AgentId) -> Option<bool> {
-        let live = self.inner.live.lock().unwrap();
-        live.get(&(agent.clone(), Plane::Admin))
-            .filter(|c| c.ready)
-            .map(|c| c.gates)
-    }
-
-    /// **Whether the agent's admin connection takes the prompt's frames and
-    /// the save points** (Spec 7.5, 8): its hello stated
-    /// [`capability::PROMPT`], which admin-con states only where its service
-    /// opened at the operator contract's version 4. `None` where no admitted
-    /// admin connection stands; the prompt box reads `false` as the service
-    /// at an older version.
-    pub fn takes_prompts(&self, agent: &AgentId) -> Option<bool> {
-        let live = self.inner.live.lock().unwrap();
-        live.get(&(agent.clone(), Plane::Admin))
-            .filter(|c| c.ready)
-            .map(|c| c.prompts)
+            .map(|c| c.serves)
     }
 
     /// **The agent's empty ceiling read again soon while the answer is
     /// held** (Spec 6.6): a build waits on it.
     pub(crate) fn look_soon_at(&self, agent: &AgentId) -> super::checks::LookSoon {
         super::checks::LookSoon::of(&self.inner.soon, agent)
-    }
-
-    /// **Whether the agent's admin connection takes the model's check**
-    /// (Spec 7.6, 8): its hello stated [`capability::CHECK`]. `None` where
-    /// no admitted admin connection stands; the Build step reads `false` as
-    /// the service at an older version.
-    pub fn takes_checks(&self, agent: &AgentId) -> Option<bool> {
-        let live = self.inner.live.lock().unwrap();
-        live.get(&(agent.clone(), Plane::Admin))
-            .filter(|c| c.ready)
-            .map(|c| c.checks)
-    }
-
-    /// **Whether the agent's admin connection takes the move's two frames**
-    /// (Spec 7.9, 8): its hello stated [`capability::MOVE`]. `None` where
-    /// no admitted admin connection stands; the Move pane reads `false`
-    /// as the service at an older version.
-    pub fn takes_moves(&self, agent: &AgentId) -> Option<bool> {
-        let live = self.inner.live.lock().unwrap();
-        live.get(&(agent.clone(), Plane::Admin))
-            .filter(|c| c.ready)
-            .map(|c| c.moves)
-    }
-
-    /// **The uid the agent's gate-con runs as** (Spec 6.6, 8): `None` where
-    /// no admitted gate connection stands, and `Some(None)` where one does
-    /// whose hello stated none.
-    pub fn gate_uid(&self, agent: &AgentId) -> Option<Option<u32>> {
-        let live = self.inner.live.lock().unwrap();
-        live.get(&(agent.clone(), Plane::Gate))
-            .filter(|c| c.ready)
-            .map(|c| c.uid)
-    }
-
-    /// **Whether the agent's admin connection takes a held turn's answer**
-    /// (the contract's section 8.17): its hello stated
-    /// [`capability::HOLD`]. `None` where no admitted admin connection
-    /// stands.
-    pub fn takes_holds(&self, agent: &AgentId) -> Option<bool> {
-        let live = self.inner.live.lock().unwrap();
-        live.get(&(agent.clone(), Plane::Admin))
-            .filter(|c| c.ready)
-            .map(|c| c.holds)
     }
 
     /// **Whether the agent's admin connection takes a replay** (Spec 7.16):
@@ -4078,17 +3930,6 @@ impl Listener {
         agent: &AgentId,
     ) -> Option<(String, Vec<crate::link::frames::TransferProgress>)> {
         self.inner.asked_transfers.progress_of(agent.as_str())
-    }
-
-    /// **Whether a close of the agent's trace door asks `show`** (Spec 7.2,
-    /// 8): the live admin connection's ceiling grants it and its hello
-    /// stated [`capability::CLOSE_SHOW`]; `None` where no admitted admin
-    /// connection stands.
-    pub fn asks_show_at_close(&self, agent: &AgentId) -> Option<bool> {
-        let live = self.inner.live.lock().unwrap();
-        live.get(&(agent.clone(), Plane::Admin))
-            .filter(|c| c.ready)
-            .map(|c| c.close_shows)
     }
 
     /// **Whether the agent's admin-con stands admitted**, so its trace is
@@ -6284,13 +6125,10 @@ impl Inner {
         };
         let ceiling = conn.ceiling.as_deref().cloned().unwrap_or_default();
         // **The prompt's install is judged on the line admin-con runs it
-        // on** (Spec 7.9): `install-state` on a connection that stated
-        // `move`, whose service reads that line's grant for it; `seed`
-        // below.
-        let judged = if conn.moves && needs == Some(Needs::Prompt) && verb == "seed" {
-            "install-state"
-        } else {
-            verb
+        // on** (Spec 7.9), `install-state`.
+        let judged = match needs {
+            Some(Needs::Prompt) => "install-state",
+            _ => verb,
         };
         if !ceiling.contains(judged) {
             return Err((
@@ -6301,102 +6139,9 @@ impl Inner {
                 "outside the connection's ceiling".into(),
             ));
         }
-        // **A loop's line only of a connection that stated `loop`** (Spec
-        // 7.4, 8): one that did not would take its frame as a protocol
-        // fault, so the ask is refused here as outside what it carries.
-        if crate::store::identity::LOOP_LINES.contains(&verb) && !conn.loops {
-            return Err((
-                VerbError::OutsideCeiling {
-                    verb: verb.to_owned(),
-                    ceiling: ceiling.into_iter().collect(),
-                },
-                "admin-con did not state the loop capability".into(),
-            ));
-        }
-        // **An enrollment's line only of a connection that stated `gate`**
-        // (Spec 7.4, 8), on the same ground.
-        if crate::link::admin_service::GATE_LINES.contains(&verb) && !conn.gates {
-            return Err((
-                VerbError::OutsideCeiling {
-                    verb: verb.to_owned(),
-                    ceiling: ceiling.into_iter().collect(),
-                },
-                "admin-con did not state the gate capability".into(),
-            ));
-        }
-        // **Version 4's asks only of a connection that stated `prompt`**
-        // (Spec 7.5, 8), on the same ground: a named restore among them,
-        // which a plain `restore` is not.
-        if needs == Some(Needs::Prompt) && !conn.prompts {
-            return Err((
-                VerbError::OutsideCeiling {
-                    verb: verb.to_owned(),
-                    ceiling: ceiling.into_iter().collect(),
-                },
-                "admin-con did not state the prompt capability".into(),
-            ));
-        }
-        // **The model's check only of a connection that stated `check`**
-        // (Spec 7.6, 8), on the same ground: a service below version 5
-        // has no such line.
-        if crate::store::identity::CHECK_LINES.contains(&verb) && !conn.checks {
-            return Err((
-                VerbError::OutsideCeiling {
-                    verb: verb.to_owned(),
-                    ceiling: ceiling.into_iter().collect(),
-                },
-                "admin-con did not state the check capability".into(),
-            ));
-        }
-        // **The move's two only of a connection that stated `move`** (Spec
-        // 7.9, 8), on the same ground: a service below version 8 has no
-        // such lines.
-        if needs == Some(Needs::Move) && !conn.moves {
-            return Err((
-                VerbError::OutsideCeiling {
-                    verb: verb.to_owned(),
-                    ceiling: ceiling.into_iter().collect(),
-                },
-                "admin-con did not state the move capability".into(),
-            ));
-        }
-        // **A held turn's answer only of a connection that stated `hold`**
-        // (the contract's section 8.17), on the same ground: a service
-        // below version 9 has no such lines.
-        if needs == Some(Needs::Hold) && !conn.holds {
-            return Err((
-                VerbError::OutsideCeiling {
-                    verb: verb.to_owned(),
-                    ceiling: ceiling.into_iter().collect(),
-                },
-                "admin-con did not state the hold capability".into(),
-            ));
-        }
-        // **A channel's conversation only of a connection that stated
-        // `conversation`, and a loop by name, a cap, the list or a removal
-        // only of one that stated `named`** (Spec 7.12), on the same
-        // ground: one built before them would refuse the frame or drop the
-        // name.
-        if needs == Some(Needs::Conversation) && !conn.conversations {
-            return Err((
-                VerbError::OutsideCeiling {
-                    verb: verb.to_owned(),
-                    ceiling: ceiling.into_iter().collect(),
-                },
-                "admin-con did not state the conversation capability".into(),
-            ));
-        }
-        if needs == Some(Needs::Named) && !conn.named {
-            return Err((
-                VerbError::OutsideCeiling {
-                    verb: verb.to_owned(),
-                    ceiling: ceiling.into_iter().collect(),
-                },
-                "admin-con did not state the named capability".into(),
-            ));
-        }
         // **A replay only of a connection that stated `replay`** (Spec 7.16),
-        // on the same ground: a service below version 13 has no such line.
+        // whatever the ceiling names: a service below version 13 has no such
+        // line.
         if needs == Some(Needs::Replay) && !conn.replays {
             return Err((
                 VerbError::OutsideCeiling {
@@ -9871,65 +9616,8 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         }
     };
     let ceiling_copy: Option<Vec<String>> = ceiling.as_deref().map(|c| c.iter().cloned().collect());
-    // **The close's `show` is asked only of an admin-con that states it can
-    // take one** (Spec 7.2, 8), and whose ceiling grants `show`. One built
-    // before the capability may take a close's `show` met during an
-    // opening as that opening's hold and wait on its landing for the
-    // connection's life (Codex on #113), so its closes land the door's
-    // state alone, as before the close's `show` existed.
-    let close_shows = ceiling.as_deref().is_some_and(|c| c.contains("show"))
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::CLOSE_SHOW));
-    // A feed line's parts as they arrive.
-    let mut feed_parts = crate::link::feed_parts::Parts::default();
-    // **The loop's frames go only to an admin-con that states `loop`**
-    // (Spec 7.4, 8).
-    let loops = plane == Plane::Admin
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::LOOP));
-    // **gate-con's enrollment frames go only to an admin-con that states
-    // `gate`** (Spec 7.4, 8).
-    let gates = plane == Plane::Admin
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::GATE));
-    // **The prompt's frames go only to an admin-con that states `prompt`**
-    // (Spec 7.5, 8).
-    let prompts = plane == Plane::Admin
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::PROMPT));
-    // **The model's check goes only to an admin-con that states `check`**
-    // (Spec 7.6, 8).
-    let checks = plane == Plane::Admin
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::CHECK));
-    // **The move goes only to an admin-con that states `move`** (Spec 7.9,
-    // 8).
-    let moves = plane == Plane::Admin
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::MOVE));
-    // **A held turn's answer goes only to an admin-con that states `hold`**
-    // (the contract's section 8.17).
-    let holds = plane == Plane::Admin
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::HOLD));
-    // **A channel's conversation goes only to an admin-con that states
-    // `conversation`, and a loop by name only to one that states `named`**
-    // (Spec 7.12).
-    let conversations = plane == Plane::Admin
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::CONVERSATION));
-    let named = plane == Plane::Admin
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::NAMED));
+    // **A close's `show` is asked where the ceiling grants it** (Spec 7.2, 8).
+    let close_shows = ceiling.as_deref().is_some_and(|c| c.contains("show"));
     // **A replay goes only to an admin-con that states `replay`** (Spec
     // 7.16).
     let replays = plane == Plane::Admin
@@ -10008,15 +9696,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         regrant: regrant.clone(),
                         ready: false,
                         ceiling: ceiling.clone(),
-                        close_shows,
-                        loops,
-                        gates,
-                        prompts,
-                        checks,
-                        moves,
-                        holds,
-                        conversations,
-                        named,
+                        serves: feeds,
                         replays,
                         plays_on,
                         keeps_points,
@@ -10115,7 +9795,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
     if plane == Plane::Admin
         && let Some(declared) = &ceiling
     {
-        if declared.is_empty() && (loops || gates || prompts || checks || moves) {
+        if declared.is_empty() && feeds {
             inner.spawn_tied(read_grants_again_later(
                 inner.clone(),
                 agent.agent_id.clone(),

@@ -80,8 +80,6 @@ pub mod why {
     pub const LAY_NOT_GRANTED: &str = "Your grants lack lay-schema.";
     /// The grant lacks `install-state`.
     pub const INSTALL_NOT_GRANTED: &str = "Your grants lack install-state.";
-    /// admin-con's service speaks no version 8.
-    pub const BEFORE_EIGHT: &str = "The appliance's admin is older.";
     /// The ceiling lacks `lay-schema`.
     pub const LAY_NOT_CEILING: &str = "The ceiling lacks lay-schema.";
     /// The ceiling lacks `install-state`.
@@ -105,15 +103,15 @@ pub mod why {
 }
 
 /// **Whether the agent's connection carries the move's line `line`, or
-/// why not** (Spec 7.9): the grant carrying it, admin-con connected and
-/// having stated `move` (`None` where it is not connected), its ceiling
-/// carrying the line, and the agent unloaded and not in transition.
+/// why not** (Spec 7.9): the grant carrying it, admin-con
+/// connected, its ceiling carrying the line, and the agent unloaded and not in
+/// transition.
 /// Presentation alone: the ask checks everything again, and the agent
 /// judges last.
 pub fn carried(
     line: &str,
     granted: &BTreeSet<String>,
-    takes: Option<bool>,
+    connected: bool,
     ceiling: &[String],
     load_state: Option<&str>,
     in_transition: bool,
@@ -125,10 +123,8 @@ pub fn carried(
         } else {
             why::INSTALL_NOT_GRANTED
         })
-    } else if takes.is_none() {
+    } else if !connected {
         Some(why::NOT_CONNECTED)
-    } else if takes == Some(false) {
-        Some(why::BEFORE_EIGHT)
     } else if !ceiling.iter().any(|c| c == line) {
         Some(if lay {
             why::LAY_NOT_CEILING
@@ -308,12 +304,12 @@ pub(crate) async fn move_view(
     }
     let granted = store.verbs_on(person, id).await?;
     let row = store.agent(id).await?;
-    let takes = listener.takes_moves(id);
+    let connected = listener.admitted(id);
     let carried_by = |line: &str| match &row {
         Some(row) => carried(
             line,
             &granted,
-            takes,
+            connected,
             &live_ceiling(row),
             row.load_state.as_deref(),
             row.in_transition_at.is_some(),

@@ -562,7 +562,8 @@ impl Connector {
     /// Dial on a client config, an admin plane declaring `ceiling`, as an
     /// admin-con of this build.
     pub(crate) async fn dial_with(config: &str, ceiling: &[&str]) -> Self {
-        Self::dial_stating(config, ceiling, false).await
+        let stated = Some(vec![capability::CLOSE_SHOW.to_owned()]);
+        Self::dial_saying(config, ceiling, stated, None).await
     }
 
     /// **Dial again until the listener admits**, past the teardown of a
@@ -571,9 +572,8 @@ impl Connector {
     /// `already_connected` (Spec 8), so a fixed wait before the dial races
     /// that teardown. Each such refusal is dialed again, for at most five
     /// seconds; the hello's answer is taken here.
-    pub(crate) async fn redial(config: &str, ceiling: &[&str], older: bool) -> Self {
-        let close_show = (!older).then(|| capability::CLOSE_SHOW.to_owned());
-        let stated = Some(close_show.into_iter().collect());
+    pub(crate) async fn redial(config: &str, ceiling: &[&str]) -> Self {
+        let stated = Some(vec![capability::CLOSE_SHOW.to_owned()]);
         Self::redial_saying(config, ceiling, stated, None).await
     }
 
@@ -598,11 +598,6 @@ impl Connector {
                 other => panic!("expected the hello's answer, got {other:?}"),
             }
         }
-    }
-
-    async fn dial_stating(config: &str, ceiling: &[&str], older: bool) -> Self {
-        let capabilities = (!older).then(|| vec![capability::CLOSE_SHOW.to_owned()]);
-        Self::dial_saying(config, ceiling, capabilities, None).await
     }
 
     /// **Dial for a test of the feed itself** (Spec 7.11, 8): every frame the

@@ -144,9 +144,6 @@ pub(crate) fn is_loop_id(id: &str) -> bool {
 pub(crate) const READ_NOT_GRANTED: &str = "Your grants on this agent do not carry read-loop.";
 /// Why neither is offered: no admin-con.
 pub(crate) const NOT_CONNECTED: &str = crate::surfaces::ADMIN_CON_AWAY_SAID;
-/// **"Not here yet"** (Spec 7.4): admin-con's service speaks the operator
-/// contract's version 1, which carries no loop, so this is no failure.
-pub(crate) const NOT_HERE_YET: &str = "The loop is not here yet on this agent: its admin service speaks an earlier version of the operator contract, which carries no loop.";
 /// Why an install is not offered: the ceiling.
 pub(crate) const INSTALL_NOT_CEILING: &str =
     "The connection's ceiling does not grant install-loop.";
@@ -171,12 +168,11 @@ impl AskView {
 }
 
 /// **The Install and Read back panes**, by the first condition that fails:
-/// the grant, a saved version (Install alone), the connection, the
-/// connection's `loop`, the ceiling.
+/// the grant, a saved version (Install alone), the connection, the ceiling.
 pub(crate) fn views(
     granted: &std::collections::BTreeSet<String>,
     saved: bool,
-    takes_loops: Option<bool>,
+    connected: bool,
     ceiling: &[String],
 ) -> (AskView, AskView) {
     let reason = |line: &str, not_granted, not_ceiling, needs_saved: bool| {
@@ -184,10 +180,8 @@ pub(crate) fn views(
             Some(not_granted)
         } else if needs_saved && !saved {
             Some(NOTHING_SAVED)
-        } else if takes_loops.is_none() {
+        } else if !connected {
             Some(NOT_CONNECTED)
-        } else if takes_loops == Some(false) {
-            Some(NOT_HERE_YET)
         } else if !ceiling.iter().any(|c| c == line) {
             Some(not_ceiling)
         } else {
@@ -225,7 +219,6 @@ pub fn gate_said(gate: &Gate) -> String {
         ),
         Gate::AnotherEnrolling => GATE_ANOTHER_ENROLLING.to_owned(),
         Gate::NotFromHooks => "gate-con: not enrolled from the hooks, since a session mints no credential; a person's install on the agent page enrolls it.".to_owned(),
-        Gate::NotCarried => "gate-con: not enrolled here, since admin's service speaks an earlier version of the operator contract; a later install enrolls it.".to_owned(),
         Gate::Enrolled { .. } => "gate-con: enrolled. Messages can reach the agent once gate-con connects.".to_owned(),
         Gate::Stopped { step, .. } => stopped_said(*step).to_owned(),
     }
@@ -1660,29 +1653,22 @@ mod tests {
             .map(|v| (*v).to_owned())
             .collect();
         let ceiling: Vec<String> = LOOP_CEILING.iter().map(|v| (*v).to_owned()).collect();
-        let reasons = |granted: &BTreeSet<String>, saved, takes, ceiling: &[String]| {
-            let (install, read) = views(granted, saved, takes, ceiling);
+        let reasons = |granted: &BTreeSet<String>, saved, connected, ceiling: &[String]| {
+            let (install, read) = views(granted, saved, connected, ceiling);
             (install.reason, read.reason)
         };
-        assert_eq!(reasons(&all, true, Some(true), &ceiling), ("", ""));
+        assert_eq!(reasons(&all, true, true, &ceiling), ("", ""));
         assert_eq!(
-            reasons(&BTreeSet::new(), true, Some(true), &ceiling),
+            reasons(&BTreeSet::new(), true, true, &ceiling),
             (INSTALL_NOT_GRANTED, READ_NOT_GRANTED)
         );
+        assert_eq!(reasons(&all, false, true, &ceiling), (NOTHING_SAVED, ""));
         assert_eq!(
-            reasons(&all, false, Some(true), &ceiling),
-            (NOTHING_SAVED, "")
-        );
-        assert_eq!(
-            reasons(&all, true, None, &ceiling),
+            reasons(&all, true, false, &ceiling),
             (NOT_CONNECTED, NOT_CONNECTED)
         );
         assert_eq!(
-            reasons(&all, true, Some(false), &[]),
-            (NOT_HERE_YET, NOT_HERE_YET)
-        );
-        assert_eq!(
-            reasons(&all, true, Some(true), &[]),
+            reasons(&all, true, true, &[]),
             (INSTALL_NOT_CEILING, READ_NOT_CEILING)
         );
     }

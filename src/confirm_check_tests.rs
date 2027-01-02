@@ -112,7 +112,7 @@ impl CheckAsk for CheckStand {
 
     fn takes(&self, agent: &AgentId) -> Option<bool> {
         match self.listener.lock().unwrap().as_ref() {
-            Some(listener) => listener.takes_checks(agent),
+            Some(listener) => listener.serves(agent),
             None => *self.takes.lock().unwrap(),
         }
     }
@@ -802,8 +802,7 @@ async fn the_build_step_offers_the_grants_read_again_where_the_ceiling_lacks_the
 /// through the listener, though the store refuses its outcome's first two
 /// writes, and a later failed check holds no `load`. An agent
 /// that loaded before the act, its row filled by the migration's statement,
-/// is not held either. A connection that did not state `check` is asked no
-/// check.
+/// is not held either.
 ///
 /// Perturbations (measured 2026-12-10): read the gate on no verb, and the
 /// first `load` is sent to the connection and waits past the bound; record
@@ -946,7 +945,7 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
     .await
     .unwrap();
     for _ in 0..100 {
-        if listener.takes_checks(&agent) == Some(true) {
+        if listener.serves(&agent) == Some(true) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -1139,51 +1138,6 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
         crate::verbs_tests::answer("load", json!({"kind": "loaded"}), 0),
     );
     assert_eq!(asking.await.unwrap().unwrap().exit_code, Some(0));
-}
-
-/// **A check goes only to a connection that stated `check`** (Spec 7.6,
-/// 8): an admin-con whose ceiling names `check-model` and whose hello
-/// stated no `check` is asked none, the ask refused as outside what it
-/// carries, with no frame.
-///
-/// Perturbation (measured 2026-12-10): drop the capability's check, and the
-/// check is sent and goes unanswered.
-#[tokio::test]
-async fn a_check_goes_only_to_a_connection_that_stated_check() {
-    let Some(mut o) = crate::verbs_tests::operated_saying(&["show", "check-model"], &[]).await
-    else {
-        return;
-    };
-    let s = o.rig.store().clone();
-    let bea_id: String = sqlx::query_scalar("SELECT person_id FROM person WHERE name = 'bea'")
-        .fetch_one(&s.pool)
-        .await
-        .unwrap();
-    let session_id: i64 = sqlx::query_scalar(
-        "SELECT session_id FROM session WHERE person_id = $1 ORDER BY session_id DESC LIMIT 1",
-    )
-    .bind(&bea_id)
-    .fetch_one(&s.pool)
-    .await
-    .unwrap();
-    let asker = Asker::session(session_id, bea_id);
-    let karl: AgentId = o.karl.parse().unwrap();
-    match o
-        .rig
-        .listener
-        .verb_for_person(&asker, &karl, "check-model")
-        .await
-    {
-        Err(VerbError::OutsideCeiling { verb, .. }) => assert_eq!(verb, "check-model"),
-        other => panic!("refused as outside what it carries: {other:?}"),
-    }
-    let (frames, _) = o.admin_con.frames_within(Duration::from_millis(500)).await;
-    assert!(
-        frames
-            .iter()
-            .all(|f| !matches!(f, ToClient::Verb { verb, .. } if verb == "check-model")),
-        "{frames:?}"
-    );
 }
 
 /// **The agent row keeps its first load, and the rows standing at the
@@ -1528,7 +1482,7 @@ async fn a_check_failing_before_the_frame_holds_the_load() {
     .await
     .unwrap();
     for _ in 0..100 {
-        if listener.takes_checks(&agent) == Some(true) {
+        if listener.serves(&agent) == Some(true) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;

@@ -55,18 +55,16 @@ const DIGEST: &str = "3f0a5c1e9b7d24680acebd13579f2468ace0bdf13579bdf2468ace0135
 /// admin-con with `ceiling`, stating `prompt` where `prompts` says so,
 /// admitted: its admission's `show` answered and landed, the replay caught
 /// up.
-async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], prompts: bool) -> Fake {
+async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str]) -> Fake {
     let mut fake = lab.connect(&agent.admin).await;
     fake.feeds(&agent.name);
-    let mut capabilities = vec![
+    let capabilities = vec![
         capability::FEED.to_owned(),
         capability::CLOSE_SHOW.to_owned(),
         capability::LOOP.to_owned(),
         capability::GATE.to_owned(),
+        capability::PROMPT.to_owned(),
     ];
-    if prompts {
-        capabilities.push(capability::PROMPT.to_owned());
-    }
     fake.send(FromClient::Hello {
         agent: agent.name.clone(),
         plane: Plane::Admin,
@@ -220,100 +218,23 @@ async fn next_id(fake: &mut Fake, what: &str) -> u64 {
     }
 }
 
-/// **A prompt ask is sent only where the ceiling, the capability and the
-/// grant carry it** (Spec 7.5, 8, 2.13): a connection that did not state
-/// `prompt` is asked none of the four though its ceiling names their lines,
-/// and still a plain `restore`; a ceiling of the twelve is asked no seed
-/// though the connection stated `prompt`; a person with no grant is refused
+/// **A prompt ask is sent only where the ceiling and the grant carry it** (Spec
+/// 7.5, 8, 2.13): a ceiling of the twelve is asked no seed; a person with no grant is refused
 /// as for an unknown agent, an observer's seed and named restore as not
 /// granted, while an observer's read and listing are sent. Each refusal is
 /// one record naming its reason.
 ///
-/// Perturbations (each measured 2026-12-05): drop the `prompt` capability's
-/// check in `connection_check`, and the first connection is sent the seed;
-/// ask a named restore without needing `prompt`, and the first connection
-/// is sent it; let a seed's grant be `read-prompt`'s, and the observer's
+/// Perturbation (measured 2026-12-05): let a seed's grant be `read-prompt`'s, and the observer's
 /// seed is sent.
 #[tokio::test]
-async fn a_prompt_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it() {
+async fn a_prompt_ask_is_sent_only_where_the_ceiling_and_the_grant_carry_it() {
     let Some(lab) = Lab::open().await else { return };
     let install = || PromptInstall::new("You are careful.\n").unwrap();
     let name = || SaveName::new(SAVE_POINT).unwrap();
 
-    // No `prompt` stated: none of the four is asked, a plain restore is.
-    let karl = lab.register("karl").await;
-    let mut fake = admitted(&lab, &karl, &FIFTEEN, false).await;
-    assert_eq!(lab.listener.takes_prompts(&karl.id), Some(false));
-    let person = person_as(&lab.store, &karl.id, Some("operator")).await;
-    let l = &lab.listener;
-    let refusals = [
-        (
-            l.install_prompt_for_person(&person, &karl.id, install())
-                .await
-                .err(),
-            "seed",
-        ),
-        (
-            l.read_prompt_for_person(&person, &karl.id).await.err(),
-            "read-prompt",
-        ),
-        (
-            l.save_points_for_person(&person, &karl.id).await.err(),
-            "list-save-points",
-        ),
-        (
-            l.restore_named_for_person(&person, &karl.id, name())
-                .await
-                .err(),
-            "restore",
-        ),
-    ];
-    for (refused, line) in refusals {
-        assert!(
-            matches!(&refused, Some(VerbError::OutsideCeiling { verb, .. }) if verb == line),
-            "{line}: {refused:?}"
-        );
-    }
-    nothing_sent(&mut fake).await;
-    let recorded = records(&lab, &karl.id).await;
-    assert_eq!(recorded.len(), 4, "{recorded:?}");
-    for record in &recorded {
-        assert_eq!(
-            record.refusal.as_deref(),
-            Some("admin-con did not state the prompt capability"),
-            "{record:?}"
-        );
-        assert_eq!(record.person_id.as_deref(), Some(person.person_id.as_str()));
-    }
-    let restore = {
-        let (listener, agent, person) = (lab.listener.clone(), karl.id.clone(), person.clone());
-        tokio::spawn(async move { listener.verb_for_person(&person, &agent, "restore").await })
-    };
-    match tokio::time::timeout(SOON, fake.recv())
-        .await
-        .expect("the plain restore")
-    {
-        Some(ToClient::Verb { id, verb, .. }) if verb == "restore" => {
-            fake.send(FromClient::Verb {
-                id,
-                outcome: Some(ran(&karl.name, "restore", 0, json!({"kind": "restored"}))),
-                error: None,
-            })
-            .await;
-        }
-        other => panic!("expected the plain restore as a verb, got {other:?}"),
-    }
-    let done = tokio::time::timeout(SOON, restore)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    assert_eq!(done.exit_code, Some(0), "a plain restore needs no prompt");
-
-    // `prompt` stated, the ceiling the twelve: no seed is asked.
+    // The ceiling the twelve: no seed is asked.
     let otto = lab.register("otto").await;
-    let mut fake = admitted(&lab, &otto, &FIFTEEN[..12], true).await;
-    assert_eq!(lab.listener.takes_prompts(&otto.id), Some(true));
+    let mut fake = admitted(&lab, &otto, &FIFTEEN[..12]).await;
     let person = person_as(&lab.store, &otto.id, Some("operator")).await;
     let seeded = lab
         .listener
@@ -331,7 +252,7 @@ async fn a_prompt_ask_is_sent_only_where_the_ceiling_the_capability_and_the_gran
 
     // All carried: a person's grants decide.
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &FIFTEEN, true).await;
+    let mut fake = admitted(&lab, &ada, &FIFTEEN).await;
     let nobody = person_as(&lab.store, &ada.id, None).await;
     let seeded = lab
         .listener
@@ -441,7 +362,7 @@ async fn a_prompt_ask_is_sent_only_where_the_ceiling_the_capability_and_the_gran
 async fn a_seed_reaches_admin_con_as_written_and_its_record_names_digest_and_length_alone() {
     let Some(lab) = Lab::open().await else { return };
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &FIFTEEN, true).await;
+    let mut fake = admitted(&lab, &ada, &FIFTEEN).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
     let text = "You are MARKER-of-the-prompts-text.\r\nAnswer \"briefly\".\r\n";
     let bytes = text.as_bytes().to_vec();
@@ -554,7 +475,7 @@ async fn a_seed_reaches_admin_con_as_written_and_its_record_names_digest_and_len
 async fn a_named_restore_reaches_admin_con_and_its_record_names_the_save_point() {
     let Some(lab) = Lab::open().await else { return };
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &FIFTEEN, true).await;
+    let mut fake = admitted(&lab, &ada, &FIFTEEN).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
     let asked = {
         let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
@@ -696,7 +617,7 @@ async fn write_waits(lab: &Lab, table: &str) {
 async fn a_seeds_record_stands_before_its_frame_reaches_admin_con() {
     let Some(lab) = Lab::open().await else { return };
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &FIFTEEN, true).await;
+    let mut fake = admitted(&lab, &ada, &FIFTEEN).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
     let install = PromptInstall::new("You are careful.\n").unwrap();
     let (sha, size) = (install.sha256().to_owned(), install.size());
@@ -756,7 +677,7 @@ async fn a_seeds_record_stands_before_its_frame_reaches_admin_con() {
 async fn a_named_restores_record_stands_before_its_frame_reaches_admin_con() {
     let Some(lab) = Lab::open().await else { return };
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &FIFTEEN, true).await;
+    let mut fake = admitted(&lab, &ada, &FIFTEEN).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
     let held = writes_held(&lab, "LOCK TABLE restore_named IN SHARE ROW EXCLUSIVE MODE").await;
     let asked = {
@@ -829,7 +750,7 @@ async fn an_answer_outside_the_contract_or_what_was_sent_is_refused_at_the_door(
         ("dov", 5),
     ] {
         let agent = lab.register(name).await;
-        let mut fake = admitted(&lab, &agent, &FIFTEEN, true).await;
+        let mut fake = admitted(&lab, &agent, &FIFTEEN).await;
         let person = person_as(&lab.store, &agent.id, Some("operator")).await;
         let (listener, id_, person_) = (lab.listener.clone(), agent.id.clone(), person.clone());
         let asked = tokio::spawn(async move {
@@ -954,7 +875,7 @@ async fn an_answer_outside_the_contract_or_what_was_sent_is_refused_at_the_door(
 async fn the_door_reads_a_kept_prompt_within_the_reads_bound() {
     let Some(lab) = Lab::open().await else { return };
     let karl = lab.register("karl").await;
-    let mut fake = admitted(&lab, &karl, &FIFTEEN, true).await;
+    let mut fake = admitted(&lab, &karl, &FIFTEEN).await;
     let person = person_as(&lab.store, &karl.id, Some("operator")).await;
     let text = "k".repeat(40_000);
     let asked = {
@@ -995,7 +916,7 @@ async fn the_door_reads_a_kept_prompt_within_the_reads_bound() {
 async fn the_prompt_lines_are_never_asked_as_plain_verbs() {
     let Some(lab) = Lab::open().await else { return };
     let karl = lab.register("karl").await;
-    let mut fake = admitted(&lab, &karl, &FIFTEEN, true).await;
+    let mut fake = admitted(&lab, &karl, &FIFTEEN).await;
     let person = person_as(&lab.store, &karl.id, Some("operator")).await;
     for line in [
         "seed",
@@ -1031,7 +952,7 @@ async fn the_prompt_lines_are_never_asked_as_plain_verbs() {
 async fn a_read_of_the_prompt_answers_its_four_shapes_and_the_listing_its_lines() {
     let Some(lab) = Lab::open().await else { return };
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &FIFTEEN, true).await;
+    let mut fake = admitted(&lab, &ada, &FIFTEEN).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
     let text = "You are careful.\r\n";
     let sha = admin_service::sha256_hex(text.as_bytes());

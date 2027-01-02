@@ -177,7 +177,7 @@ pub(super) async fn stage(
             let carried = prepare_move::carried(
                 "install-state",
                 &granted,
-                seams.asker.takes_moves(agent),
+                seams.asker.admitted(agent),
                 &crate::surfaces::reading::live_ceiling(&row),
                 row.load_state.as_deref(),
                 row.in_transition_at.is_some(),

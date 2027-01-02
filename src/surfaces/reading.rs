@@ -893,20 +893,12 @@ impl RunView {
     /// everything again. **An offered verb that admin's state table refuses
     /// in the row's last reading carries a warning** and stays offered
     /// ("warn, do not refuse").
-    /// `asks_show_at_close` is the listener's word on the live admin
-    /// connection ([`Listener::asks_show_at_close`]).
-    fn of(
-        row: &Agent,
-        granted: &std::collections::BTreeSet<String>,
-        asks_show_at_close: Option<bool>,
-    ) -> RunView {
+    fn of(row: &Agent, granted: &std::collections::BTreeSet<String>) -> RunView {
         let ceiling = live_ceiling(row);
         let read = if !ceiling.iter().any(|c| c == "show") {
             CloseRead::OutsideCeiling
-        } else if asks_show_at_close == Some(true) {
-            CloseRead::Show
         } else {
-            CloseRead::NotAsked
+            CloseRead::Show
         };
         // **A state by event under a door that closed after it** (Spec
         // 2.12): the load state, the warnings and the constituents read
@@ -1308,7 +1300,7 @@ async fn agent_run(store: Store, seams: &Seams, headers: HeaderMap, agent: Strin
         Ok(granted) => granted,
         Err(e) => return fault(e),
     };
-    let mut run = RunView::of(&row, &granted, seams.asker.asks_show_at_close(&id));
+    let mut run = RunView::of(&row, &granted);
     run.loaded = seams.asker.run_loaded(&id).unwrap_or_default();
     run.parts = match parts_said(&store, &id).await {
         Ok(parts) => parts,
@@ -1492,11 +1484,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
             version: a.version,
         })
         .collect();
-    let mut run = RunView::of(
-        &row,
-        &granted,
-        seams.asker.asks_show_at_close(&row.agent_id),
-    );
+    let mut run = RunView::of(&row, &granted);
     run.loaded = seams.asker.run_loaded(&id).unwrap_or_default();
     run.parts = match parts_said(&store, &id).await {
         Ok(parts) => parts,

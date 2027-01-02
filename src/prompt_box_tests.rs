@@ -28,7 +28,7 @@ use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::store::system_prompt::shipped_default;
 use crate::surfaces::prompt_box::{
-    BEFORE_FOUR, BESIDE_THE_BOX, HOLDS_CONTROL, INSTALL_STALE, KEPT, LATEST_INSTALLED, NEXT_LOAD,
+    BESIDE_THE_BOX, HOLDS_CONTROL, INSTALL_STALE, KEPT, LATEST_INSTALLED, NEXT_LOAD,
     NONE_INSTALLED, NONE_SAVED, NOT_THE_INSTALL_FORM, NOT_THE_PROMPT_FORM, NOT_THE_RESTORE_FORM,
     PAST_BOUND, PROMPT_REPLACES, READ_PENDING, SAVE_STALE, SAVE_UNCHANGED, SEED_ACTION,
     SHIPPED_MARK, TOO_LARGE_TO_CARRY, TYPED_NOT_SAVED, parse_install, parse_restore, parse_save,
@@ -37,7 +37,18 @@ use crate::surfaces::prompt_box::{
 use crate::verbs_tests::{Operated, operated_saying, operated_saying_with};
 
 /// The lines of a version 4 ceiling these pages ask, beside `show`.
-const CEILING: [&str; 5] = ["show", "seed", "read-prompt", "list-save-points", "restore"];
+const CEILING: [&str; 6] = [
+    "show",
+    "seed",
+    "install-state",
+    "read-prompt",
+    "list-save-points",
+    "restore",
+];
+
+/// The ceiling of an appliance whose rules grant none of the box's lines, so
+/// that opening the box asks admin-con nothing.
+const NARROW: [&str; 1] = ["show"];
 
 /// The newest save point of the listing, of the transcript's shape.
 const LATEST: &str = "0003-20261204T231500Z.save-point";
@@ -715,30 +726,29 @@ async fn save_checks_the_text_and_keeps_a_refused_one() {
     nothing_asked(&mut o.admin_con).await;
 }
 
-/// **The box takes text on an agent whose admin is older** (Spec 6.4; the
-/// operator's word of 2026-12-08): on a connection that did not state
-/// `prompt` the box opens holding the shipped default with its mark, Save
-/// offered, Install prompt disabled with the version's reason and the
-/// round-1 line; a save lands as version 1 and an edit as version 2, with
+/// **The box takes text whatever the ceiling says** (Spec 6.4; the
+/// operator's word of 2026-12-08): under a ceiling that carries none of its
+/// lines the box opens holding the shipped default with its mark, Save
+/// offered, Install prompt and the read each with the ceiling's reason; a save lands as version 1 and an edit as version 2, with
 /// nothing asked of admin-con; the box then says nothing was installed from
 /// here and the latest differs; an observer's box is read only with Save
 /// disabled for `seed`, and a post of it is refused with one record.
 ///
-/// Perturbations (measured 2026-12-09): offer Save by the connection's
-/// version as Install prompt is, and the older agent's box is read only;
+/// Perturbations (measured 2026-12-09): offer Save by the ceiling
+/// as Install prompt is, and the agent's box is read only;
 /// drop the surface's check for `seed`, and the observer's post is refused
 /// by the store's recheck rather than with its own line.
 #[tokio::test]
-async fn save_takes_text_on_an_agent_whose_admin_is_older() {
-    let Some(mut older) = operated_saying(&CEILING, &[]).await else {
+async fn save_takes_text_whatever_the_ceiling_says() {
+    let Some(mut narrow) = operated_saying(&NARROW, &[]).await else {
         return;
     };
-    set_state(&older, "unloaded").await;
-    let s = older.rig.store().clone();
-    let karl: AgentId = older.karl.parse().unwrap();
-    let path = format!("/agents/{}/prepare/prompt", older.karl);
-    let session = older.bea_session.clone();
-    let (status, _, page) = send_as(&older.rig.app, "GET", &path, None, &session).await;
+    set_state(&narrow, "unloaded").await;
+    let s = narrow.rig.store().clone();
+    let karl: AgentId = narrow.karl.parse().unwrap();
+    let path = format!("/agents/{}/prepare/prompt", narrow.karl);
+    let session = narrow.bea_session.clone();
+    let (status, _, page) = send_as(&narrow.rig.app, "GET", &path, None, &session).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     let page = decoded(&page);
     assert!(
@@ -753,17 +763,20 @@ async fn save_takes_text_on_an_agent_whose_admin_is_older() {
         page.contains("<button type=\"submit\" class=\"verb\">Save</button>"),
         "{page}"
     );
-    assert!(page.contains(BEFORE_FOUR), "{page}");
+    assert!(
+        page.contains(&format!("Not read: {}", why::READ_NOT_CEILING)),
+        "{page}"
+    );
     assert!(
         page.contains(&format!(
             "disabled aria-describedby=\"seed-why\">Install prompt</button><span class=\"why\" id=\"seed-why\">{}</span>",
-            why::BEFORE_FOUR
+            why::INSTALL_STATE_NOT_CEILING
         )),
         "{page}"
     );
 
     let (status, _, page) = send_as(
-        &older.rig.app,
+        &narrow.rig.app,
         "POST",
         &format!("{path}/save"),
         Some(format!("prompt={}&base=0", encoded("Be brief."))),
@@ -783,7 +796,7 @@ async fn save_takes_text_on_an_agent_whose_admin_is_older() {
     );
     assert!(!page.contains(SHIPPED_MARK), "{page}");
     let (status, _, page) = send_as(
-        &older.rig.app,
+        &narrow.rig.app,
         "POST",
         &format!("{path}/save"),
         Some(format!(
@@ -803,13 +816,13 @@ async fn save_takes_text_on_an_agent_whose_admin_is_older() {
         (latest.version, latest.text.as_str()),
         (2, "Be brief.\r\nBe kind.")
     );
-    assert_eq!(saves(&older).await, 2);
-    nothing_asked(&mut older.admin_con).await;
+    assert_eq!(saves(&narrow).await, 2);
+    nothing_asked(&mut narrow.admin_con).await;
 
-    let (cay, cay_session) = signed_in(&older.rig.app, &s, &mut authenticator(), "cay").await;
-    let granted = host::grant_add(&s, &cay, "observer", Some(&older.karl), None).await;
+    let (cay, cay_session) = signed_in(&narrow.rig.app, &s, &mut authenticator(), "cay").await;
+    let granted = host::grant_add(&s, &cay, "observer", Some(&narrow.karl), None).await;
     assert!(granted.ok, "{}", granted.value);
-    let (status, _, page) = send_as(&older.rig.app, "GET", &path, None, &cay_session).await;
+    let (status, _, page) = send_as(&narrow.rig.app, "GET", &path, None, &cay_session).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     let page = decoded(&page);
     assert!(
@@ -836,7 +849,7 @@ async fn save_takes_text_on_an_agent_whose_admin_is_older() {
         }
     };
     let (status, _, said) = send_as(
-        &older.rig.app,
+        &narrow.rig.app,
         "POST",
         &format!("{path}/save"),
         Some("prompt=x&base=2".into()),
@@ -854,7 +867,7 @@ async fn save_takes_text_on_an_agent_whose_admin_is_older() {
             .version,
         2
     );
-    nothing_asked(&mut older.admin_con).await;
+    nothing_asked(&mut narrow.admin_con).await;
 }
 
 /// A post as the box's htmx makes it, `session`'s.
@@ -897,16 +910,16 @@ async fn htmx_post(
 async fn a_save_whose_outcome_is_not_known_is_not_confirmed() {
     use crate::store::commit::{FAIL_THE_READ_BACK, lose_the_commits_answer};
     use crate::surfaces::prompt_box::{NOT_CONFIRMED_SAID, REFUSED_SAID};
-    let Some(older) = operated_saying(&CEILING, &[]).await else {
+    let Some(narrow) = operated_saying(&NARROW, &[]).await else {
         return;
     };
-    set_state(&older, "unloaded").await;
+    set_state(&narrow, "unloaded").await;
     let kind = crate::store::system_prompt::ACTION;
     lose_the_commits_answer(kind);
     FAIL_THE_READ_BACK.with(|f| f.set(Some(kind)));
-    let uri = format!("/agents/{}/prepare/prompt/save", older.karl);
+    let uri = format!("/agents/{}/prepare/prompt/save", narrow.karl);
     let body = "prompt=Be+brief.&base=0".to_owned();
-    let (status, page) = htmx_post(&older.rig.app, &uri, body, &older.bea_session).await;
+    let (status, page) = htmx_post(&narrow.rig.app, &uri, body, &narrow.bea_session).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     let said = format!("{NOT_CONFIRMED_SAID} (503 {})", crate::fault::UNKNOWN);
     assert!(page.contains(&said), "{page}");
@@ -932,31 +945,31 @@ async fn a_save_whose_outcome_is_not_known_is_not_confirmed() {
 /// not the box's.
 #[tokio::test]
 async fn each_write_answers_in_the_box_where_htmx_posted_it() {
-    let Some(mut older) = operated_saying(&CEILING, &[]).await else {
+    let Some(mut narrow) = operated_saying(&NARROW, &[]).await else {
         return;
     };
-    set_state(&older, "unloaded").await;
-    let s = older.rig.store().clone();
-    let path = format!("/agents/{}/prepare/prompt", older.karl);
-    let session = older.bea_session.clone();
+    set_state(&narrow, "unloaded").await;
+    let s = narrow.rig.store().clone();
+    let path = format!("/agents/{}/prepare/prompt", narrow.karl);
+    let session = narrow.bea_session.clone();
     for (action, form) in [
         (format!("{path}/save"), "the box's Save"),
         (path.clone(), "the box's Install prompt"),
         (
-            format!("/agents/{}/prepare/restore", older.karl),
+            format!("/agents/{}/prepare/restore", narrow.karl),
             "the box's Restore",
         ),
     ] {
         assert!(
             include_str!("surfaces/templates/prompt_box.html").contains(&format!(
                 "action=\"{}\" hx-post=\"{}\" hx-target=\"#prompt-box\" hx-swap=\"innerHTML\">",
-                action.replace(&older.karl, "{{ b.agent_id }}"),
-                action.replace(&older.karl, "{{ b.agent_id }}"),
+                action.replace(&narrow.karl, "{{ b.agent_id }}"),
+                action.replace(&narrow.karl, "{{ b.agent_id }}"),
             )),
             "{form}"
         );
     }
-    let (status, _, page) = send_as(&older.rig.app, "GET", &path, None, &session).await;
+    let (status, _, page) = send_as(&narrow.rig.app, "GET", &path, None, &session).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(
         page.contains("<div class=\"body\" id=\"prompt-box\">"),
@@ -964,7 +977,7 @@ async fn each_write_answers_in_the_box_where_htmx_posted_it() {
     );
 
     let (status, box_) = htmx_post(
-        &older.rig.app,
+        &narrow.rig.app,
         &format!("{path}/save"),
         "prompt=Be+brief.&base=0".into(),
         &session,
@@ -976,7 +989,7 @@ async fn each_write_answers_in_the_box_where_htmx_posted_it() {
     assert!(box_.contains("hx-target=\"#prompt-box\""), "{box_}");
 
     let (status, box_) = htmx_post(
-        &older.rig.app,
+        &narrow.rig.app,
         &format!("{path}/save"),
         "prompt=Be+brief.&base=1".into(),
         &session,
@@ -986,11 +999,11 @@ async fn each_write_answers_in_the_box_where_htmx_posted_it() {
     assert!(box_.contains(SAVE_UNCHANGED), "{box_}");
     assert!(box_.contains("\nBe brief.</textarea>"), "{box_}");
 
-    let (cay, cay_session) = signed_in(&older.rig.app, &s, &mut authenticator(), "cay").await;
-    let granted = host::grant_add(&s, &cay, "observer", Some(&older.karl), None).await;
+    let (cay, cay_session) = signed_in(&narrow.rig.app, &s, &mut authenticator(), "cay").await;
+    let granted = host::grant_add(&s, &cay, "observer", Some(&narrow.karl), None).await;
     assert!(granted.ok, "{}", granted.value);
     let (status, box_) = htmx_post(
-        &older.rig.app,
+        &narrow.rig.app,
         &format!("{path}/save"),
         "prompt=Keep+this.&base=1".into(),
         &cay_session,
@@ -1007,7 +1020,7 @@ async fn each_write_answers_in_the_box_where_htmx_posted_it() {
         "kept as typed: {box_}"
     );
     let (status, _, said) = send_as(
-        &older.rig.app,
+        &narrow.rig.app,
         "POST",
         &format!("{path}/save"),
         Some("prompt=Keep+this.&base=1".into()),
@@ -1016,7 +1029,7 @@ async fn each_write_answers_in_the_box_where_htmx_posted_it() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{said}");
     assert_eq!(said, why::SEED_NOT_GRANTED);
-    nothing_asked(&mut older.admin_con).await;
+    nothing_asked(&mut narrow.admin_con).await;
 }
 
 /// **A refused save keeps its base until the box is read again** (Spec
@@ -1034,17 +1047,17 @@ async fn each_write_answers_in_the_box_where_htmx_posted_it() {
 /// refuses, and its redrawn base is not 1.
 #[tokio::test]
 async fn a_refused_save_keeps_its_base_until_the_box_is_read_again() {
-    let Some(mut older) = operated_saying(&CEILING, &[]).await else {
+    let Some(mut narrow) = operated_saying(&NARROW, &[]).await else {
         return;
     };
-    set_state(&older, "unloaded").await;
-    let s = older.rig.store().clone();
-    let karl: AgentId = older.karl.parse().unwrap();
-    let path = format!("/agents/{}/prepare/prompt", older.karl);
+    set_state(&narrow, "unloaded").await;
+    let s = narrow.rig.store().clone();
+    let karl: AgentId = narrow.karl.parse().unwrap();
+    let path = format!("/agents/{}/prepare/prompt", narrow.karl);
     let save = format!("{path}/save");
-    let bea = older.bea_session.clone();
+    let bea = narrow.bea_session.clone();
     let post = |session: &str, form: String| {
-        let (app, session, save) = (older.rig.app.clone(), session.to_owned(), save.clone());
+        let (app, session, save) = (narrow.rig.app.clone(), session.to_owned(), save.clone());
         async move {
             let (status, _, page) = send_as(&app, "POST", &save, Some(form), &session).await;
             (status, decoded(&page))
@@ -1053,7 +1066,7 @@ async fn a_refused_save_keeps_its_base_until_the_box_is_read_again() {
     let (status, page) = post(&bea, format!("prompt={}&base=0", encoded("Be brief."))).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     let read = |session: &str| {
-        let (app, session, path) = (older.rig.app.clone(), session.to_owned(), path.clone());
+        let (app, session, path) = (narrow.rig.app.clone(), session.to_owned(), path.clone());
         async move {
             let (status, _, page) = send_as(&app, "GET", &path, None, &session).await;
             assert_eq!(status, StatusCode::OK, "{page}");
@@ -1098,7 +1111,7 @@ async fn a_refused_save_keeps_its_base_until_the_box_is_read_again() {
     let (status, page) = post(&bea, edit).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains("Saved: version 3, sha256 "), "{page}");
-    nothing_asked(&mut older.admin_con).await;
+    nothing_asked(&mut narrow.admin_con).await;
 }
 
 /// **The digest the agent holds is matched up to the latest version
@@ -1113,19 +1126,19 @@ async fn a_refused_save_keeps_its_base_until_the_box_is_read_again() {
 async fn the_held_digest_is_matched_up_to_the_latest_read() {
     use crate::link::prompt_box::PromptBack;
     use crate::surfaces::prompt_box::{OnAgent, Read, installed_said, saves_at};
-    let Some(older) = operated_saying(&CEILING, &[]).await else {
+    let Some(narrow) = operated_saying(&NARROW, &[]).await else {
         return;
     };
-    let s = older.rig.store().clone();
-    let karl: AgentId = older.karl.parse().unwrap();
-    let save = format!("/agents/{}/prepare/prompt/save", older.karl);
+    let s = narrow.rig.store().clone();
+    let karl: AgentId = narrow.karl.parse().unwrap();
+    let save = format!("/agents/{}/prepare/prompt/save", narrow.karl);
     for (text, base) in [("Be brief.", 0), ("Be kind.", 1)] {
         let (status, _, page) = send_as(
-            &older.rig.app,
+            &narrow.rig.app,
             "POST",
             &save,
             Some(format!("prompt={}&base={base}", encoded(text))),
-            &older.bea_session,
+            &narrow.bea_session,
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{page}");
@@ -1231,17 +1244,17 @@ async fn a_save_answers_though_the_box_is_not_read_again_in_time() {
     };
     const BOUND: std::time::Duration = std::time::Duration::from_millis(300);
     const STALL: std::time::Duration = std::time::Duration::from_secs(5);
-    let Some(mut older) = operated_saying(&CEILING, &[]).await else {
+    let Some(mut narrow) = operated_saying(&NARROW, &[]).await else {
         return;
     };
-    set_state(&older, "unloaded").await;
-    let save = format!("/agents/{}/prepare/prompt/save", older.karl);
+    set_state(&narrow, "unloaded").await;
+    let save = format!("/agents/{}/prepare/prompt/save", narrow.karl);
     let (status, _, page) = send_as(
-        &older.rig.app,
+        &narrow.rig.app,
         "POST",
         &save,
         Some(format!("prompt={}&base=0", encoded("Be brief."))),
-        &older.bea_session,
+        &narrow.bea_session,
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{page}");
@@ -1253,11 +1266,11 @@ async fn a_save_answers_though_the_box_is_not_read_again_in_time() {
     ] {
         let asked_at = tokio::time::Instant::now();
         let (status, _, page) = send_as(
-            &older.rig.app,
+            &narrow.rig.app,
             "POST",
             &save,
             Some(format!("prompt={}&base={base}", encoded(text))),
-            &older.bea_session,
+            &narrow.bea_session,
         )
         .await;
         let took = asked_at.elapsed();
@@ -1277,7 +1290,7 @@ async fn a_save_answers_though_the_box_is_not_read_again_in_time() {
     }
     REDRAW_BOUND_FOR_TEST.with(|b| b.set(None));
     SAVES_STALL_FOR_TEST.with(|s| s.set(None));
-    nothing_asked(&mut older.admin_con).await;
+    nothing_asked(&mut narrow.admin_con).await;
 }
 
 /// **A write's redraw shows no saved text to a person who may no longer
@@ -1406,18 +1419,18 @@ async fn an_answer_in_the_box_keeps_its_outcome_though_the_box_is_not_read() {
     };
     const BOUND: std::time::Duration = std::time::Duration::from_millis(300);
     const STALL: std::time::Duration = std::time::Duration::from_secs(5);
-    let Some(mut older) = operated_saying(&CEILING, &[]).await else {
+    let Some(mut narrow) = operated_saying(&NARROW, &[]).await else {
         return;
     };
-    set_state(&older, "unloaded").await;
-    let s = older.rig.store().clone();
-    let save = format!("/agents/{}/prepare/prompt/save", older.karl);
+    set_state(&narrow, "unloaded").await;
+    let s = narrow.rig.store().clone();
+    let save = format!("/agents/{}/prepare/prompt/save", narrow.karl);
     SAVES_FAIL_FOR_TEST.with(|f| f.set(true));
     let (status, box_) = htmx_post(
-        &older.rig.app,
+        &narrow.rig.app,
         &save,
         "prompt=Be+brief.&base=0".into(),
-        &older.bea_session,
+        &narrow.bea_session,
     )
     .await;
     SAVES_FAIL_FOR_TEST.with(|f| f.set(false));
@@ -1429,16 +1442,16 @@ async fn an_answer_in_the_box_keeps_its_outcome_though_the_box_is_not_read() {
         !box_.contains(TYPED_BELOW),
         "nothing kept as unsaved: {box_}"
     );
-    assert_eq!(saves(&older).await, 1);
+    assert_eq!(saves(&narrow).await, 1);
 
-    let (cay, cay_session) = signed_in(&older.rig.app, &s, &mut authenticator(), "cay").await;
-    let granted = host::grant_add(&s, &cay, "observer", Some(&older.karl), None).await;
+    let (cay, cay_session) = signed_in(&narrow.rig.app, &s, &mut authenticator(), "cay").await;
+    let granted = host::grant_add(&s, &cay, "observer", Some(&narrow.karl), None).await;
     assert!(granted.ok, "{}", granted.value);
     REDRAW_BOUND_FOR_TEST.with(|b| b.set(Some(BOUND)));
     SAVES_STALL_FOR_TEST.with(|s| s.set(Some(STALL)));
     let asked_at = tokio::time::Instant::now();
     let (status, box_) = htmx_post(
-        &older.rig.app,
+        &narrow.rig.app,
         &save,
         "prompt=Keep+this.&base=1".into(),
         &cay_session,
@@ -1457,7 +1470,7 @@ async fn an_answer_in_the_box_keeps_its_outcome_though_the_box_is_not_read() {
         box_.contains("\nKeep this.</textarea>"),
         "kept as typed: {box_}"
     );
-    nothing_asked(&mut older.admin_con).await;
+    nothing_asked(&mut narrow.admin_con).await;
 }
 
 /// **Restore names a loadable save point** (Spec 7.5): the frame carries
@@ -1546,16 +1559,11 @@ async fn restore_names_a_loadable_save_point() {
 /// 7.5): an observer reads the box and the list, Save, Install prompt and
 /// Restore disabled for the grant and the box read only; an agent not
 /// unloaded disables Install prompt and Restore for its operator while the
-/// box still reads back; a connection that did not state `prompt` draws the
-/// version line in place of the box's answer and the list, both verbs
-/// disabled and nothing asked, while the box still takes text (the
-/// operator's word of 2026-12-08).
+/// box still reads back.
 ///
 /// Perturbations: draw Install prompt offered whatever its reason, and the
 /// observer's page carries an enabled button; let Restore ignore the
-/// agent's state, and the running agent's page names one reason; say the
-/// box's line on the list too, and the older service's page names the
-/// prompt twice and the save points never.
+/// agent's state, and the running agent's page names one reason.
 #[tokio::test]
 async fn each_verb_is_offered_or_disabled_with_its_first_reason() {
     let Some(mut o) = rigged().await else {
@@ -1607,36 +1615,6 @@ async fn each_verb_is_offered_or_disabled_with_its_first_reason() {
         page.contains("<button type=\"submit\" class=\"verb\">Save</button>"),
         "{page}"
     );
-
-    let Some(mut older) = operated_saying(&CEILING, &[]).await else {
-        return;
-    };
-    set_state(&older, "unloaded").await;
-    let (status, _, page) = send_as(
-        &older.rig.app,
-        "GET",
-        &format!("/agents/{}/prepare/prompt", older.karl),
-        None,
-        &older.bea_session,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{page}");
-    let page = decoded(&page);
-    // **In plain words** (the operator's walk of 2026-12-08): the box's
-    // line says the appliance's admin service is older and a newer one
-    // can take a prompt, the box read only; the list's says so of the save
-    // points.
-    assert_eq!(page.matches(BEFORE_FOUR).count(), 1, "{page}");
-    assert_eq!(
-        page.matches(crate::surfaces::prompt_box::BEFORE_FOUR_SAVE_POINTS)
-            .count(),
-        1,
-        "{page}"
-    );
-    assert!(!page.contains(" readonly>"), "the box takes text: {page}");
-    assert!(!page.contains("operator contract"), "{page}");
-    assert_eq!(page.matches(why::BEFORE_FOUR).count(), 2, "{page}");
-    nothing_asked(&mut older.admin_con).await;
 }
 
 /// **The forms are decoded strictly** (the review of 2026-12-05): bytes

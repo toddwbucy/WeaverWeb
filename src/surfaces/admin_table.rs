@@ -167,9 +167,6 @@ pub fn closed_after_row(row: &Agent) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
 pub enum CloseRead {
     /// `show`, asked at the close.
     Show,
-    /// Nothing: the live admin-con states no `close_show` (Spec 8), as one
-    /// built before the capability does.
-    NotAsked,
     /// Nothing: the live ceiling does not grant `show`.
     OutsideCeiling,
 }
@@ -178,9 +175,6 @@ pub enum CloseRead {
 pub fn who_reads(read: CloseRead, it: &str) -> String {
     match read {
         CloseRead::Show => format!("show reads {it}"),
-        CloseRead::NotAsked => format!(
-            "this admin-con is asked no show at a close, so nothing reads {it} until the door opens or admin-con is admitted again"
-        ),
         CloseRead::OutsideCeiling => {
             format!("show, which would read {it}, is outside the live ceiling")
         }

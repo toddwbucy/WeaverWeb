@@ -80,7 +80,7 @@ impl CheckAsk for Listener {
     }
 
     fn takes(&self, agent: &AgentId) -> Option<bool> {
-        self.takes_checks(agent)
+        self.serves(agent)
     }
 
     fn carries(&self, agent: &AgentId) -> Option<bool> {

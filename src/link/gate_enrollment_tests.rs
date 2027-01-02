@@ -205,21 +205,20 @@ async fn next_request(fake: &mut Fake, person: &str) -> u64 {
 }
 
 /// **The two enrollment asks are carried by `install-loop` and sent only
-/// where the gate's capability and the ceiling carry them** (Spec 7.4,
+/// where the ceiling carries them** (Spec 7.4,
 /// 2.13): an observer's `gate_request` is refused as not granted, naming
-/// `install-loop`; an operator's on a connection that did not state `gate`
-/// is refused outside the ceiling though the ceiling names both lines, and
-/// on one whose ceiling is the ten, outside the ceiling; each is one record
+/// `install-loop`; an operator's on a connection whose ceiling is the ten,
+/// outside the ceiling; each is one record
 /// of the line asked, naming its reason. An operator's on a connection
 /// carrying both is sent, framed with the person's principal, though no
 /// role names `gate-request`.
 ///
 /// Perturbations: let the grant an enrollment's line needs be the line
-/// itself, and the operator's ask is refused as not granted; drop the `gate`
-/// capability's check in `connection_check`, and the second connection is
-/// sent the ask.
+/// itself, and the operator's ask is refused as not granted; drop the
+/// ceiling's check, and the second connection is sent the ask.
 #[tokio::test]
-async fn the_enrollment_asks_are_carried_by_install_loop_and_sent_only_where_gate_is_stated() {
+async fn the_enrollment_asks_are_carried_by_install_loop_and_sent_only_where_the_ceiling_has_them()
+{
     let Some(lab) = Lab::open().await else { return };
     let ask = |agent: AgentId, role: &'static str| {
         let (listener, store) = (lab.listener.clone(), lab.store.clone());
@@ -236,7 +235,6 @@ async fn the_enrollment_asks_are_carried_by_install_loop_and_sent_only_where_gat
 
     let ada = lab.register("ada").await;
     let mut fake = admitted(&lab, &ada, &TWELVE, &["loop", "gate"]).await;
-    assert_eq!(lab.listener.takes_gates(&ada.id), Some(true));
     let (_, refused) = ask(ada.id.clone(), "observer").await;
     assert!(
         matches!(&refused, Err(VerbError::NotGranted { verb }) if verb == "install-loop"),
@@ -260,22 +258,6 @@ async fn the_enrollment_asks_are_carried_by_install_loop_and_sent_only_where_gat
     assert_eq!(
         records[0].4.as_deref(),
         Some("the roles held on the agent do not carry the verb")
-    );
-
-    let karl = lab.register("karl").await;
-    let mut fake = admitted(&lab, &karl, &TWELVE, &["loop"]).await;
-    assert_eq!(lab.listener.takes_gates(&karl.id), Some(false));
-    let (_, refused) = ask(karl.id.clone(), "operator").await;
-    assert!(
-        matches!(&refused, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "gate-request"),
-        "{refused:?}"
-    );
-    nothing_sent(&mut fake).await;
-    let records = gate_records(&lab, &karl.id).await;
-    assert_eq!(
-        records[0].4.as_deref(),
-        Some("admin-con did not state the gate capability"),
-        "{records:?}"
     );
 
     let otto = lab.register("otto").await;

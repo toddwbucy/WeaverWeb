@@ -1648,7 +1648,7 @@ async fn contact_lost_with_an_agent_at_rest_raises_nothing() {
     stand(&rig, &karl, Some("unloaded"), false).await;
     drop(gate);
     down(&rig, &karl, Plane::Gate).await;
-    let gate = Connector::redial(&gate_config, &[], false).await;
+    let gate = Connector::redial(&gate_config, &[]).await;
     drop(admin_con);
     down(&rig, &karl, Plane::Admin).await;
     drop(gate);
@@ -1736,7 +1736,7 @@ async fn contact_lost_where_the_agent_may_be_up_is_raised() {
     losses(&rig, &karl, "admin", 4, "a load answered").await;
 
     // An admission whose `show` did not answer.
-    let mut c = Connector::redial(&admin_config, &both, false).await;
+    let mut c = Connector::redial(&admin_config, &both).await;
     let _ = take_verb(&mut c).await;
     drop(c);
     losses(&rig, &karl, "admin", 5, "the admission's show unanswered").await;

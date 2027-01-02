@@ -590,12 +590,11 @@ fn election_said(file: &SchemaFile) -> String {
 /// **Why Lay the schema is disabled, in the page's words** (Spec 6.5, act
 /// c), the first that holds: the grant, a schema laid, admin-con away, a
 /// running agent; any other of the lay's reasons as the Move pane says
-/// it. `takes` is whether the admin connection stated the move, none where
-/// none stands.
+/// it.
 pub(crate) fn lay_why(
     granted: &BTreeSet<String>,
     laid: bool,
-    takes: Option<bool>,
+    connected: bool,
     ceiling: &[String],
     load_state: Option<&str>,
     in_transition: bool,
@@ -609,7 +608,7 @@ pub(crate) fn lay_why(
     carried(
         "lay-schema",
         granted,
-        takes,
+        connected,
         ceiling,
         load_state,
         in_transition,
@@ -837,7 +836,7 @@ pub(crate) async fn column(
             let lay = match lay_why(
                 granted,
                 laid.is_some(),
-                seams.asker.takes_moves(id),
+                seams.asker.admitted(id),
                 &live_ceiling(row),
                 row.load_state.as_deref(),
                 row.in_transition_at.is_some(),
@@ -1723,40 +1722,33 @@ mod tests {
         let all: BTreeSet<String> = ["lay-schema".to_owned()].into_iter().collect();
         let ceiling = vec!["lay-schema".to_owned()];
         let down = Some("unloaded");
+        assert_eq!(lay_why(&all, false, true, &ceiling, down, false), None);
         assert_eq!(
-            lay_why(&all, false, Some(true), &ceiling, down, false),
-            None
-        );
-        assert_eq!(
-            lay_why(&BTreeSet::new(), true, None, &[], Some("loaded"), false),
+            lay_why(&BTreeSet::new(), true, false, &[], Some("loaded"), false),
             Some(NOT_IN_ROLES)
         );
         assert_eq!(
-            lay_why(&all, true, None, &[], Some("loaded"), false),
+            lay_why(&all, true, false, &[], Some("loaded"), false),
             Some(LAID)
         );
         assert_eq!(
-            lay_why(&all, false, None, &ceiling, Some("loaded"), false),
+            lay_why(&all, false, false, &ceiling, Some("loaded"), false),
             Some(NOT_CONNECTED)
         );
         assert_eq!(
-            lay_why(&all, false, Some(false), &ceiling, down, false),
-            Some(why::BEFORE_EIGHT)
-        );
-        assert_eq!(
-            lay_why(&all, false, Some(true), &[], down, false),
+            lay_why(&all, false, true, &[], down, false),
             Some(why::LAY_NOT_CEILING)
         );
         assert_eq!(
-            lay_why(&all, false, Some(true), &ceiling, Some("loaded"), false),
+            lay_why(&all, false, true, &ceiling, Some("loaded"), false),
             Some(LOADED)
         );
         assert_eq!(
-            lay_why(&all, false, Some(true), &ceiling, None, false),
+            lay_why(&all, false, true, &ceiling, None, false),
             Some(why::NOT_READ)
         );
         assert_eq!(
-            lay_why(&all, false, Some(true), &ceiling, down, true),
+            lay_why(&all, false, true, &ceiling, down, true),
             Some(why::IN_TRANSITION)
         );
         assert_eq!(NOT_IN_ROLES, "not in your roles");

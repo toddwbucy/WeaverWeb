@@ -104,7 +104,6 @@ pub(super) async fn kept(
     };
     let granted = store.verbs_on(&by.person_id, id).await;
     if !granted.is_ok_and(|verbs| verbs.contains(LINE))
-        || asker.takes_prompts(id) != Some(true)
         || asker.ceiling_carries(id, &[LINE]) != Some(true)
     {
         return Kept::NotKnown;

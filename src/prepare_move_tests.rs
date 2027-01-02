@@ -1112,57 +1112,15 @@ async fn a_row_out_of_the_laid_schema_is_refused_before_anything_is_sent() {
     assert_eq!(installs, 0);
 }
 
-/// **The move goes only to a connection that stated `move`** (Spec 7.9,
-/// 8): on a connection at version 7 the page says the appliance's admin is
-/// older, and a lay that reaches the held ask is refused as outside what
-/// the connection carries, nothing sent.
-///
-/// Perturbation (measured 2026-12-15): drop the `move` capability's check
-/// in `connection_check`, and the lay is asked of the version 7
-/// connection, the post answering past the server's wait rather than 403.
-#[tokio::test]
-async fn the_move_goes_only_to_a_connection_that_stated_move() {
-    let Some(mut o) = rigged_with(
-        &["show", "seed", "lay-schema", "install-state"],
-        &[capability::PROMPT],
-    )
-    .await
-    else {
-        return;
-    };
-    let s = o.rig.store().clone();
-    let karl: AgentId = o.karl.parse().unwrap();
-    let bea = o.bea.clone();
-    let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
-    crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
-    let app = o.rig.app.clone();
-    let said = page_on(&o, &app).await;
-    assert!(
-        said.contains(&disabled("Lay schema", "lay-why", why::BEFORE_EIGHT)),
-        "{said}"
-    );
-    let (status, _, said) = send_as(
-        &app,
-        "POST",
-        &format!("/agents/{}/prepare/schema/lay", o.karl),
-        Some(form(&moved, &sha256_hex(MOVED.as_bytes()))),
-        &o.bea_session,
-    )
-    .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{said}");
-    nothing_asked(&mut o.admin_con).await;
-}
-
-/// **At version 8 the prompt's install is judged on `install-state`'s
+/// **The prompt's install is judged on `install-state`'s
 /// line** (Spec 7.9): admin-con runs it there, so a ceiling carrying `seed`
 /// alone refuses it under the hold, nothing sent, and one carrying
 /// `install-state` without `seed` sends it.
 ///
-/// Perturbation (measured 2026-12-15): judge the install on `seed` at
-/// every version, and the ceiling of `seed` alone sends it, the post
+/// Perturbation (measured 2026-12-15): judge the install on `seed`, and the ceiling of `seed` alone sends it, the post
 /// answering past the server's wait rather than 403.
 #[tokio::test]
-async fn at_version_8_the_prompts_install_is_judged_on_install_state() {
+async fn the_prompts_install_is_judged_on_install_state() {
     for (ceiling, sent) in [
         (&["show", "seed"][..], false),
         (&["show", "install-state"][..], true),

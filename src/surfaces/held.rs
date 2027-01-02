@@ -60,13 +60,8 @@ pub(crate) struct HeldPanel {
 
 /// **Why a button for `line` is disabled**, the first condition that fails
 /// in the order the Spec lists them, or none where every one holds.
-fn why_not(
-    row: &Agent,
-    granted: &BTreeSet<String>,
-    takes_holds: Option<bool>,
-    line: &str,
-) -> Option<String> {
-    if !row.admin.connected || takes_holds.is_none() {
+fn why_not(row: &Agent, granted: &BTreeSet<String>, connected: bool, line: &str) -> Option<String> {
+    if !row.admin.connected || !connected {
         return Some(crate::surfaces::ADMIN_CON_AWAY.to_owned());
     }
     if !crate::surfaces::reading::live_ceiling(row)
@@ -78,21 +73,11 @@ fn why_not(
     if !granted.contains(line) {
         return Some(format!("your roles on this agent do not carry {line}"));
     }
-    if takes_holds == Some(false) {
-        return Some(
-            "admin-con did not state the hold capability: it speaks a version below 9".to_owned(),
-        );
-    }
     None
 }
 
-fn button(
-    row: &Agent,
-    granted: &BTreeSet<String>,
-    takes_holds: Option<bool>,
-    line: &str,
-) -> Button {
-    match why_not(row, granted, takes_holds, line) {
+fn button(row: &Agent, granted: &BTreeSet<String>, connected: bool, line: &str) -> Button {
+    match why_not(row, granted, connected, line) {
         Some(why) => Button { drawn: false, why },
         None => Button {
             drawn: true,
@@ -149,7 +134,7 @@ pub(crate) fn panel_of(
     now: DateTime<Utc>,
 ) -> Option<HeldPanel> {
     let hold = listener.hold(&row.agent_id)?;
-    let takes_holds = listener.takes_holds(&row.agent_id);
+    let connected = listener.admitted(&row.agent_id);
     let asking = hold.asking.map(|a| {
         format!(
             "The agent's service is busy: the server asks {} again every 2 s until a final answer or the hold clears, until 30 s past its deadline.",
@@ -174,8 +159,8 @@ pub(crate) fn panel_of(
         lapsed: hold.lapsed(now),
         asking,
         said: hold.said.clone(),
-        release: button(row, granted, takes_holds, HeldAnswer::Release.line()),
-        refuse: button(row, granted, takes_holds, HeldAnswer::Refuse.line()),
+        release: button(row, granted, connected, HeldAnswer::Release.line()),
+        refuse: button(row, granted, connected, HeldAnswer::Refuse.line()),
         run: hold.run,
         turn: hold.turn,
     })

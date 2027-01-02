@@ -24,10 +24,10 @@ use std::time::Duration;
 const RUN: &str = "0123456789abcdef";
 const TURN: &str = "t-7";
 
-/// admin-con with `ceiling`, stating `hold` where `holds` says so, admitted:
+/// admin-con with `ceiling`, admitted:
 /// its admission's `show` answered and landed, the replay caught up.
-async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], holds: bool) -> Fake {
-    let (mut fake, id) = admitting(lab, agent, ceiling, holds).await;
+async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str]) -> Fake {
+    let (mut fake, id) = admitting(lab, agent, ceiling).await;
     fake.send(FromClient::Verb {
         id,
         outcome: Some(show_answer(&agent.name, "idle", None)),
@@ -42,10 +42,10 @@ async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], holds: bool) 
 
 /// admin-con's hello, as [`admitted`] sends it, answered: the admission's
 /// `show` asked, its id, and the replay not yet caught up.
-async fn admitting(lab: &Lab, agent: &Registered, ceiling: &[&str], holds: bool) -> (Fake, u64) {
+async fn admitting(lab: &Lab, agent: &Registered, ceiling: &[&str]) -> (Fake, u64) {
     let mut fake = lab.connect(&agent.admin).await;
     fake.feeds(&agent.name);
-    let mut capabilities = vec![
+    let capabilities = vec![
         capability::FEED.to_owned(),
         capability::CLOSE_SHOW.to_owned(),
         capability::LOOP.to_owned(),
@@ -53,10 +53,8 @@ async fn admitting(lab: &Lab, agent: &Registered, ceiling: &[&str], holds: bool)
         capability::PROMPT.to_owned(),
         capability::CHECK.to_owned(),
         capability::MOVE.to_owned(),
+        capability::HOLD.to_owned(),
     ];
-    if holds {
-        capabilities.push(capability::HOLD.to_owned());
-    }
     fake.send(FromClient::Hello {
         agent: agent.name.clone(),
         plane: Plane::Admin,
@@ -173,9 +171,9 @@ fn a_held_turns_answer_is_judged_when_it_is_made() {
     }
 }
 
-/// **A held turn's answer is sent only where the ceiling, the capability
-/// and the grant carry it** (the contract's section 8.17, Spec 2.13): to an
-/// admin-con that stated no `hold`, and to one whose ceiling lacks the line,
+/// **A held turn's answer is sent only where the ceiling and the grant carry
+/// it** (the contract's section 8.17, Spec 2.13): to an admin-con whose
+/// ceiling lacks the line,
 /// it is refused outside the ceiling; to a person holding no grant on the
 /// agent it is refused as an unknown agent, and to one whose roles lack the
 /// line, the seeded `observer`, as not granted; nothing reaches admin-con,
@@ -183,36 +181,19 @@ fn a_held_turns_answer_is_judged_when_it_is_made() {
 /// line, its reason and no outcome. The seeded `operator` carries both
 /// lines.
 ///
-/// Perturbations (each measured 2026-12-16): drop the `hold` check in the
-/// listener, and the answer reaches the admin-con that stated none; seed
+/// Perturbations (each measured 2026-12-16): seed
 /// the two lines into `observer`, and the observer's answer is sent; write
 /// no refusal's record, and the refusals' rows are missing.
 #[tokio::test]
-async fn a_held_turns_answer_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it()
-{
+async fn a_held_turns_answer_is_sent_only_where_the_ceiling_and_the_grant_carry_it() {
     let Some(lab) = Lab::open().await else { return };
     let every = admin_service::lines();
     let less: Vec<&str> = (every.iter().copied())
         .filter(|line| *line != "release-turn")
         .collect();
 
-    let karl = lab.register("karl").await;
-    let mut fake = admitted(&lab, &karl, &every, false).await;
-    assert_eq!(lab.listener.takes_holds(&karl.id), Some(false));
-    let operator = person_as(&lab.store, &karl.id, Some("operator")).await;
-    let refused = lab
-        .listener
-        .held_turn_for_person(&operator, &karl.id, release())
-        .await;
-    assert!(
-        matches!(&refused, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "release-turn"),
-        "{refused:?}"
-    );
-    nothing_sent(&mut fake).await;
-
     let otto = lab.register("otto").await;
-    let mut fake = admitted(&lab, &otto, &less, true).await;
-    assert_eq!(lab.listener.takes_holds(&otto.id), Some(true));
+    let mut fake = admitted(&lab, &otto, &less).await;
     let operator = person_as(&lab.store, &otto.id, Some("operator")).await;
     let refused = lab
         .listener
@@ -225,7 +206,7 @@ async fn a_held_turns_answer_is_sent_only_where_the_ceiling_the_capability_and_t
     nothing_sent(&mut fake).await;
 
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &every, true).await;
+    let mut fake = admitted(&lab, &ada, &every).await;
     let nobody = person_as(&lab.store, &ada.id, None).await;
     let refused = lab
         .listener
@@ -251,16 +232,14 @@ async fn a_held_turns_answer_is_sent_only_where_the_ceiling_the_capability_and_t
         );
     }
     nothing_sent(&mut fake).await;
-    for agent in [&karl.id, &otto.id, &ada.id] {
+    for agent in [&otto.id, &ada.id] {
         let firsts = firsts(records(&lab, agent).await);
         assert!(firsts.is_empty(), "no first record: {firsts:?}");
     }
-    let hold = "admin-con did not state the hold capability";
     let ceiling = "outside the connection's ceiling";
     let grant = "no grant on the agent";
     let roles = "the roles held on the agent do not carry the verb";
     for (agent, expected) in [
-        (&karl.id, vec![("release-turn", hold)]),
         (&otto.id, vec![("release-turn", ceiling)]),
         (
             &ada.id,
@@ -304,7 +283,7 @@ async fn a_held_turns_answer_is_sent_only_where_the_ceiling_the_capability_and_t
 async fn a_role_carrying_refuse_turn_alone_is_refused_a_release_and_may_refuse() {
     let Some(lab) = Lab::open().await else { return };
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &admin_service::lines(), true).await;
+    let mut fake = admitted(&lab, &ada, &admin_service::lines()).await;
     let role = format!("refuser-{}", uuid::Uuid::new_v4().simple());
     sqlx::query(
         "INSERT INTO role (name, scope, verbs) VALUES ($1, 'agent', ARRAY['show', 'refuse-turn'])",
@@ -395,7 +374,7 @@ async fn a_role_carrying_refuse_turn_alone_is_refused_a_release_and_may_refuse()
 async fn a_held_turns_answer_reaches_admin_con_and_its_record_names_the_turn() {
     let Some(lab) = Lab::open().await else { return };
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &admin_service::lines(), true).await;
+    let mut fake = admitted(&lab, &ada, &admin_service::lines()).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
 
     let asked = {
@@ -523,7 +502,7 @@ async fn an_answer_naming_another_turn_is_refused_at_the_door() {
         ),
     ] {
         let agent = lab.register(name).await;
-        let mut fake = admitted(&lab, &agent, &admin_service::lines(), true).await;
+        let mut fake = admitted(&lab, &agent, &admin_service::lines()).await;
         let person = person_as(&lab.store, &agent.id, Some("operator")).await;
         let asked = {
             let (listener, id_, person_) = (lab.listener.clone(), agent.id.clone(), person.clone());
@@ -560,7 +539,7 @@ async fn an_answer_naming_another_turn_is_refused_at_the_door() {
 async fn a_held_turns_lines_are_never_asked_as_plain_verbs() {
     let Some(lab) = Lab::open().await else { return };
     let karl = lab.register("karl").await;
-    let mut fake = admitted(&lab, &karl, &admin_service::lines(), true).await;
+    let mut fake = admitted(&lab, &karl, &admin_service::lines()).await;
     let person = person_as(&lab.store, &karl.id, Some("operator")).await;
     for line in ["release-turn", "refuse-turn", "install-tables"] {
         let refused =
@@ -709,7 +688,7 @@ fn busy(id: u64) -> FromClient {
 async fn the_hold_is_read_from_the_trace_and_cleared_by_its_end() {
     let Some(lab) = Lab::open().await else { return };
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &admin_service::lines(), true).await;
+    let mut fake = admitted(&lab, &ada, &admin_service::lines()).await;
     assert!(lab.listener.hold(&ada.id).is_none());
     fake.trace_unread(&turn_path(200, RUN, held_payload(from_now(300_000))))
         .await;
@@ -755,7 +734,7 @@ async fn the_hold_is_read_from_the_trace_and_cleared_by_its_end() {
 async fn a_not_held_or_an_unloaded_show_clears_the_hold() {
     let Some(lab) = Lab::open().await else { return };
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &admin_service::lines(), true).await;
+    let mut fake = admitted(&lab, &ada, &admin_service::lines()).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
     fake.trace_unread(&turn_path(200, RUN, held_payload(from_now(300_000))))
         .await;
@@ -1019,7 +998,7 @@ async fn a_release_is_not_sent_behind_a_refusal_answered_at_once() {
 async fn a_hold_read_after_a_show_was_asked_stands_at_its_unloaded_answer() {
     let Some(lab) = Lab::open().await else { return };
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &admin_service::lines(), true).await;
+    let mut fake = admitted(&lab, &ada, &admin_service::lines()).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
     let shown = {
         let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
@@ -1077,7 +1056,7 @@ async fn a_busy_answer_is_asked_again_until_a_final_answer() {
     let Some(lab) = Lab::open().await else { return };
     lab.listener.set_hold_reask(Duration::from_millis(50));
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &admin_service::lines(), true).await;
+    let mut fake = admitted(&lab, &ada, &admin_service::lines()).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
     fake.trace_unread(&turn_path(200, RUN, held_payload(from_now(300_000))))
         .await;
@@ -1134,7 +1113,7 @@ async fn the_asking_again_stops_when_the_hold_clears_or_its_time_passes() {
     // Room for the hold's end to be read before the next ask.
     lab.listener.set_hold_reask(Duration::from_millis(1500));
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &admin_service::lines(), true).await;
+    let mut fake = admitted(&lab, &ada, &admin_service::lines()).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
     fake.trace_unread(&turn_path(200, RUN, held_payload(from_now(300_000))))
         .await;

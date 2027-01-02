@@ -1,53 +1,20 @@
 //! conforms: web-nothing-is-computed-at-read-time-unless-the-query-is-recorded
 //!
-//! The reads of `weaver-web-Spec` section 4, each an index hit over
-//! the schema of section 2, and none of them deriving a value: what a read
-//! returns was stored at ingest or authored, per section 2.7, and a reader
+//! The read of `weaver-web-Spec` section 4, an index hit over the schema of
+//! section 2, deriving no value: what it returns was stored at ingest or authored, per section 2.7, and a reader
 //! that wants a derived value asks the recorded query of section 2.6.
 //!
-//! **A read returns rows and not readings.** Position one is the click, the
-//! range is the timeline, and the tuple is the label on every reading. What the
-//! surface draws from them is the surface's, and the conversion between an
-//! ordinal and a position is the surface's too, per section 6.
+//! **A read returns rows and not readings.** What the surface draws from
+//! them is the surface's, per section 6.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 
 use super::Store;
-use super::key::{PositionKey, RunId, TurnId};
+use super::key::RunId;
 
-/// Read one: one position's alternatives, per section 2.1. This is
-/// `weaver-analysis field` served from the store rather than re-derived.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Alternatives {
-    pub key: PositionKey,
-    pub token_id: i64,
-    pub token_text: String,
-    /// Rides every generation unconditionally, per section 6.
-    pub entropy: f64,
-    /// Rides only where its election stands. Absent is absent and never zero.
-    pub surprisal: Option<f64>,
-    /// The ranked candidates with their mass, at the depth the declaration's
-    /// field election kept.
-    pub alternatives: serde_json::Value,
-    /// A rank and not a token, per section 2.1.
-    pub realized: i32,
-    pub residual: Option<Vec<u8>>,
-}
-
-/// Read two: one point of a contiguous range, per section 2.1. The timeline
-/// and the transcript.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PositionPoint {
-    pub position: i32,
-    pub token_id: i64,
-    pub token_text: String,
-    pub entropy: f64,
-    pub surprisal: Option<f64>,
-}
-
-/// Read three: the run's row, per section 2.2. The tuple is what identifies
+/// The run's row, per section 2.2. The tuple is what identifies
 /// the conditions, and lineage and the signature stand beside it outside
 /// tuple equality.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -148,7 +115,7 @@ pub struct Cursor {
     pub run: RunId,
 }
 
-/// One page of read five. `next` is `None` where the page reached the end
+/// One page of the run list. `next` is `None` where the page reached the end
 /// of what the filter admits, and is the key to resume from otherwise.
 #[derive(Debug, Clone, Serialize)]
 pub struct RunPage {
@@ -158,76 +125,9 @@ pub struct RunPage {
 }
 
 impl Store {
-    /// **Read one.** One position's alternatives, addressed by the whole key.
-    pub async fn alternatives_at(&self, key: &PositionKey) -> anyhow::Result<Option<Alternatives>> {
-        let row = sqlx::query(
-            "SELECT token_id, token_text, entropy, surprisal, alternatives, realized, residual \
-             FROM position WHERE run_id = $1 AND turn = $2 AND position = $3",
-        )
-        .bind(&key.run.0)
-        .bind(&key.turn.0)
-        .bind(key.position)
-        .fetch_optional(&self.pool)
-        .await?;
-        Ok(row.map(|r| Alternatives {
-            key: key.clone(),
-            token_id: r.get("token_id"),
-            token_text: r.get("token_text"),
-            entropy: r.get("entropy"),
-            surprisal: r.get("surprisal"),
-            alternatives: r.get("alternatives"),
-            realized: r.get("realized"),
-            residual: r.get("residual"),
-        }))
-    }
-
-    /// **Read two.** A contiguous range of positions within one turn,
-    /// inclusive at both ends, in position order.
-    pub async fn range(
-        &self,
-        run: &RunId,
-        turn: &TurnId,
-        from: i32,
-        to: i32,
-    ) -> anyhow::Result<Vec<PositionPoint>> {
-        let rows = sqlx::query(
-            "SELECT position, token_id, token_text, entropy, surprisal \
-             FROM position WHERE run_id = $1 AND turn = $2 \
-             AND position BETWEEN $3 AND $4 ORDER BY position",
-        )
-        .bind(&run.0)
-        .bind(&turn.0)
-        .bind(from)
-        .bind(to)
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows
-            .into_iter()
-            .map(|r| PositionPoint {
-                position: r.get("position"),
-                token_id: r.get("token_id"),
-                token_text: r.get("token_text"),
-                entropy: r.get("entropy"),
-                surprisal: r.get("surprisal"),
-            })
-            .collect())
-    }
-
-    /// **Read three.** The run's row.
-    pub async fn tuple(&self, run: &RunId) -> anyhow::Result<Option<RunTuple>> {
-        // The `run_tuple` view of migration 0006 names the column set, so
-        // this read is static and cannot drift from `run_tuple_from_row`.
-        let row = sqlx::query("SELECT * FROM run_tuple WHERE run_id = $1")
-            .bind(&run.0)
-            .fetch_optional(&self.pool)
-            .await?;
-        Ok(row.map(run_tuple_from_row))
-    }
-
-    /// **Read five.** Every run's tuple, filtered and paged. The one read
-    /// whose unit is the set rather than a member of it, per
-    /// `weaver-web-Spec` section 4, and the only one that answers a reader
-    /// who has neither a run nor an experiment.
+    /// **Every run's tuple, filtered and paged** (`weaver-web-Spec` section
+    /// 4): its unit is the set rather than a member of it, and it answers a
+    /// reader who names no run.
     ///
     /// **It derives nothing and records nothing.** Every column it returns
     /// is one section 2.2 already holds, so section 2.6's condition does not
@@ -861,76 +761,23 @@ pub(crate) mod tests {
         .expect("seed run");
     }
 
-    #[tokio::test]
-    async fn read_one_is_addressed_by_the_whole_key_and_absence_is_none() {
-        let Some(s) = store().await else { return };
-        seed_run(&s, "r-read1", None, None).await;
-        sqlx::query(
-            "INSERT INTO position (run_id, turn, position, token_id, token_text, entropy, surprisal, alternatives, realized) \
-             VALUES ('r-read1', 't-1', 154, 19026, 'Okay', 0.0024, NULL, '[{\"token\":19026,\"probability\":0.9998}]', 0) \
-             ON CONFLICT DO NOTHING",
-        )
-        .execute(&s.pool)
-        .await
-        .unwrap();
-
-        let key = PositionKey {
-            run: RunId("r-read1".into()),
-            turn: TurnId("t-1".into()),
-            position: 154,
-        };
-        let got = s
-            .alternatives_at(&key)
-            .await
-            .unwrap()
-            .expect("the row stands");
-        assert_eq!(got.token_id, 19026);
-        assert_eq!(got.realized, 0);
-        // Absent-not-empty: surprisal rode no election here and reads as None, never as zero.
-        assert_eq!(got.surprisal, None);
-
-        let elsewhere = PositionKey {
-            position: 155,
-            ..key
-        };
-        assert!(s.alternatives_at(&elsewhere).await.unwrap().is_none());
-    }
-
-    #[tokio::test]
-    async fn read_two_is_ordered_and_inclusive() {
-        let Some(s) = store().await else { return };
-        seed_run(&s, "r-read2", None, None).await;
-        for (p, e) in [(200, 0.5), (202, 0.7), (201, 0.6), (203, 0.8)] {
-            sqlx::query(
-                "INSERT INTO position (run_id, turn, position, token_id, token_text, entropy, alternatives, realized) \
-                 VALUES ('r-read2', 't-1', $1, 1, 'x', $2, '[]', 0) ON CONFLICT DO NOTHING",
-            )
-            .bind(p)
-            .bind(e)
-            .execute(&s.pool)
-            .await
-            .unwrap();
+    /// The row of `run` as the run list answers it.
+    async fn row_of(s: &Store, run: &str) -> RunTuple {
+        let mut after = None;
+        loop {
+            let page = s.runs(None, 200, after.as_ref()).await.unwrap();
+            if let Some(row) = page.runs.into_iter().find(|t| t.run.0 == run) {
+                return row;
+            }
+            after = Some(page.next.expect("the row stands"));
         }
-        let pts = s
-            .range(&RunId("r-read2".into()), &TurnId("t-1".into()), 201, 203)
-            .await
-            .unwrap();
-        assert_eq!(
-            pts.iter().map(|p| p.position).collect::<Vec<_>>(),
-            vec![201, 202, 203]
-        );
-        assert_eq!(pts[0].entropy, 0.6);
     }
 
     #[tokio::test]
-    async fn read_three_carries_the_seed_the_record_spells() {
+    async fn the_run_list_carries_the_seed_the_record_spells() {
         let Some(s) = store().await else { return };
         seed_run(&s, "r-read3", None, None).await;
-        let t = s
-            .tuple(&RunId("r-read3".into()))
-            .await
-            .unwrap()
-            .expect("the row stands");
+        let t = row_of(&s, "r-read3").await;
         // The suite's fixture seed is above i64::MAX and crosses as text unchanged.
         assert_eq!(t.seed.as_deref(), Some("14458752852352082704"));
         assert_eq!(t.parent_run, None);
@@ -938,7 +785,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn read_three_names_the_record_the_row_came_from() {
+    async fn the_run_list_names_the_record_the_row_came_from() {
         let Some(s) = store().await else { return };
         let digest = "a".repeat(64);
         sqlx::query(
@@ -951,7 +798,7 @@ pub(crate) mod tests {
         .execute(&s.pool)
         .await
         .unwrap();
-        let t = s.tuple(&RunId("r-named".into())).await.unwrap().unwrap();
+        let t = row_of(&s, "r-named").await;
         assert_eq!(t.record_session.as_deref(), Some("sess-1"));
         assert_eq!(t.record_digest.as_deref(), Some(digest.as_str()));
 
@@ -961,7 +808,7 @@ pub(crate) mod tests {
             .execute(&s.pool)
             .await
             .unwrap();
-        let t = s.tuple(&RunId("r-named".into())).await.unwrap().unwrap();
+        let t = row_of(&s, "r-named").await;
         assert_eq!(t.prefix_length, Some(154));
         let negative = sqlx::query("UPDATE run SET prefix_length = -1 WHERE run_id = 'r-named'")
             .execute(&s.pool)
@@ -976,7 +823,7 @@ pub(crate) mod tests {
 
         // Absent rather than defaulted where the emitter sent none.
         seed_run(&s, "r-unnamed", None, None).await;
-        let t = s.tuple(&RunId("r-unnamed".into())).await.unwrap().unwrap();
+        let t = row_of(&s, "r-unnamed").await;
         assert!(
             t.record_session.is_none() && t.record_digest.is_none() && t.prefix_length.is_none()
         );
@@ -997,11 +844,7 @@ pub(crate) mod tests {
         .execute(&s.pool)
         .await
         .unwrap();
-        let t = s
-            .tuple(&RunId("r-no-deposit".into()))
-            .await
-            .unwrap()
-            .unwrap();
+        let t = row_of(&s, "r-no-deposit").await;
         assert!(t.device.is_none(), "no deposit named, so no device model");
         let engine = t
             .engine
@@ -1026,7 +869,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// **Read five is bounded, ordered, and filtered on what is indexed.**
+    /// **The run list is bounded, ordered, and filtered on what is indexed.**
     ///
     /// The tie is the point: every run here is seeded in one transaction, so
     /// `ingested_at` defaults to one clock value for all of them, which is
@@ -1035,7 +878,7 @@ pub(crate) mod tests {
     ///
     /// conforms: web-the-run-list-is-paged-and-records-nothing
     #[tokio::test]
-    async fn read_five_pages_a_tie_whole_and_records_nothing() {
+    async fn the_run_list_pages_a_tie_whole_and_records_nothing() {
         let Some(s) = store().await else { return };
         // **One transaction, so the five share one clock.** `ingested_at`
         // defaults to `now()`, which is the transaction's timestamp and not
@@ -1123,7 +966,7 @@ pub(crate) mod tests {
     ///
     /// conforms: web-a-chip-filters-only-on-an-indexed-column
     #[tokio::test]
-    async fn read_five_filters_on_each_indexed_column() {
+    async fn the_run_list_filters_on_each_indexed_column() {
         let Some(s) = store().await else { return };
         seed_run(&s, "f-parent", None, None).await;
         seed_run(&s, "f-child", Some("f-parent"), Some(9)).await;

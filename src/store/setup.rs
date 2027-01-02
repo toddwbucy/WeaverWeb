@@ -193,17 +193,6 @@ const SELECT: &str = "SELECT s.setup_id, s.name, s.virtual_machine, p.name AS be
      FROM agent_setup s JOIN person p ON p.person_id = s.begun_by";
 
 impl Store {
-    /// **The setups left open**, the oldest first, for the start page and
-    /// The Pair step.
-    pub async fn open_setups(&self) -> anyhow::Result<Vec<Setup>> {
-        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "{SELECT} WHERE s.state = 'open' ORDER BY s.begun_at, s.setup_id"
-        )))
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows.iter().map(setup_of).collect())
-    }
-
     /// **The setups paired and not yet built** (Spec 6.6), the oldest first:
     /// an open one, or a confirmed one whose tuple's latest check did not
     /// pass, or none was made, with no schema laid. An agent set up before

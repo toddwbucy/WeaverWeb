@@ -225,22 +225,6 @@ impl Store {
         }))
     }
 
-    /// **The latest version of the agent's that has the digest**, or none:
-    /// which saved version a load's digest names.
-    pub async fn loop_version_of(
-        &self,
-        agent: &AgentId,
-        sha256: &str,
-    ) -> anyhow::Result<Option<i32>> {
-        Ok(sqlx::query_scalar(
-            "SELECT max(version) FROM agent_loop WHERE agent_id = $1 AND sha256 = $2",
-        )
-        .bind(agent.as_str())
-        .bind(sha256)
-        .fetch_one(&self.pool)
-        .await?)
-    }
-
     /// **Which loop ran at the agent's last load** (Spec 2.12, migration
     /// `0043`): `compiled` or the wire file's digest, with the load event's
     /// date; the member none and its date set where the last load event

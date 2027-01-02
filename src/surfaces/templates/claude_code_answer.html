@@ -1,13 +1,10 @@
-{#- **An ask's answer** (Spec 2.16), drawn where it was asked, the Loop
-    page strip's row (`#run-answer` for a send, a run and a stop,
+{#- **An ask's answer** (Spec 2.16), drawn where it was asked, the panel's
+    row (`#run-answer` for a run and a stop,
     `#read-answer` for a file, a test and the missing report) or the
     credential's pane, and on the answer's page for a post made without
     htmx, so the two cannot drift. The credential's status never carries its value. No inline
     script. -#}
 {%- match shown %}
-{%- when Shown::Sent with (run) %}
-<p><span class="status ok">sent</span> Run <span class="mono">{{ run }}</span> started.</p>
-<form method="post" action="/admin/claude-code/run" hx-post="/admin/claude-code/run" hx-target="#run-answer" hx-swap="innerHTML" hx-sync="this:drop" hx-disabled-elt="find button"><input type="hidden" name="run" value="{{ run }}"><button type="submit" class="verb">Read the run</button></form>
 {%- when Shown::Run with (run) %}
 <p>Run <span class="mono">{{ run.run }}</span> <span class="status {{ run.hue }}">{{ run.state }}</span>{% if let Some(code) = run.exit %} exit {{ code }}{% endif %}</p>
 <div class="row">

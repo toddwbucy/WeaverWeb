@@ -7,21 +7,6 @@ use crate::store::Store;
 use crate::store::key::AgentId;
 
 impl Store {
-    /// **The install's record**, beside its first: refused by the store's
-    /// checks where an identity, the digest or the size is of another shape.
-    pub async fn record_loop_install(
-        &self,
-        first: &str,
-        agent: &AgentId,
-        person_id: &str,
-        loop_id: &str,
-        sha256: &str,
-        bytes: usize,
-    ) -> anyhow::Result<()> {
-        self.record_named_loop_install(first, agent, person_id, loop_id, sha256, bytes, None, None)
-            .await
-    }
-
     /// **An install's record naming its loop and cap** (Spec 7.12;
     /// migration `0079`), where the install named either; none names
     /// neither, read as `default` at 8.

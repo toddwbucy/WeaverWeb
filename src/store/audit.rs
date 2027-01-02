@@ -184,8 +184,6 @@ pub enum Target<'a> {
     Passkey(&'a str),
     /// An alert, by its own identity (`al-`), for its acknowledgement.
     Alert(&'a str),
-    /// A declaration's row, by its own identity (`de-`), for its save.
-    Declaration(&'a str),
     /// The Hugging Face account, the console's one setting of its kind,
     /// naming no row as the authority does (Spec 2.15).
     HuggingFace,
@@ -200,24 +198,6 @@ pub enum Target<'a> {
     /// A version of an agent's loop, by its own identity (`lp-`), for its
     /// save (Spec 6.3).
     Loop(&'a str),
-    /// A version of an agent's loop object, by its own identity (`ob-`),
-    /// for its save (Spec 6.3, migration `0046`).
-    Object(&'a str),
-    /// A version of a drawn card, by its own identity (`dr-`), for its
-    /// save (Spec 6.3, migration `0049`).
-    Sketch(&'a str),
-    /// A move on the Loop page's board, by its row's own identity (`bp-`),
-    /// for the move (Spec 6.3, migration `0050`).
-    Place(&'a str),
-    /// A wire of the loop's drawing, by its row's own identity (`bw-`),
-    /// for its addition (Spec 6.3, migration `0059`).
-    Wire(&'a str),
-    /// A removal or restore on the loop's drawing, by its row's own
-    /// identity (`br-`) (Spec 6.3, migration `0060`).
-    Removal(&'a str),
-    /// An undo on the loop's drawing, by its row's own identity (`bu-`)
-    /// (Spec 6.3, migration `0060`).
-    Undo(&'a str),
     /// A turn of an agent's conversation with Claude Code, by its own
     /// identity (`ct-`), for the server's follow of it (Spec 2.16,
     /// migration `0052`).
@@ -270,18 +250,11 @@ impl Target<'_> {
             Target::Role(_) => "role",
             Target::Passkey(_) => "passkey",
             Target::Alert(_) => "alert",
-            Target::Declaration(_) => "declaration",
             Target::HuggingFace => "hugging_face",
             Target::ModelPull(_) => "model_pull",
             Target::Setup(_) => "setup",
             Target::Ask(_) => "ask",
             Target::Loop(_) => "loop",
-            Target::Object(_) => "object",
-            Target::Sketch(_) => "sketch",
-            Target::Place(_) => "place",
-            Target::Wire(_) => "wire",
-            Target::Removal(_) => "removal",
-            Target::Undo(_) => "undo",
             Target::Turn(_) => "turn",
             Target::AppPrompt => "app_prompt",
             Target::ClaudeMode => "claude_mode",
@@ -308,17 +281,10 @@ impl Target<'_> {
             | Target::Role(id)
             | Target::Passkey(id)
             | Target::Alert(id)
-            | Target::Declaration(id)
             | Target::ModelPull(id)
             | Target::Setup(id)
             | Target::Ask(id)
             | Target::Loop(id)
-            | Target::Object(id)
-            | Target::Sketch(id)
-            | Target::Place(id)
-            | Target::Wire(id)
-            | Target::Removal(id)
-            | Target::Undo(id)
             | Target::SystemPrompt(id)
             | Target::StateEntry(id)
             | Target::StateDraft(id)

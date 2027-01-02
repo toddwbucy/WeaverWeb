@@ -8403,7 +8403,7 @@ hold, and the server logs why.
   and on a `show` answering unloaded after the hold was read, or, for a hold rebuilt from an
   opening's replay, on any `show` answering unloaded (section 7.10).
 - **The hold lives in the server's memory**, per agent, read from the trace the listener
-  already reads. A server restart rebuilds it from the lines the catch takes in again. The hold itself is never stored; each answer is audited (section 7.10).
+  already reads. After a server restart it is read from the stored file of the run that stands. The hold itself is never stored; each answer is audited (section 7.10).
 - **The hold's banner** (section 2.14) names it on the agent's pages, its link the data
   cycle's chat (`/agents/{agent}/cycle#chat`), and names a hold that comes later.
 
@@ -11330,7 +11330,11 @@ migration `0076`), as a person's held ask, as a verb is (section 2.13):
 
 **The hold in the server's view** (`link::hold`, s107c) is read from the trace the listener
 already reads, live or replayed, one per agent, since the agent runs one turn at a time. It is
-kept in memory alone and never stored, and a restart rebuilds it from the lines the catch takes in again. A `held`
+kept in memory alone and never stored. **After a restart of the server** the feed goes on from
+the last line stored, so the record of a hold does not come again: at the agent's first opening
+the catch reads the last `turn.path` from the stored file of the run that stands, in the file's
+last 1 MiB, since a held agent writes nothing new. A `held` there sets the hold, but not where
+the agent's row reads `unloaded`. A `held`
 record sets it. **It clears** on the trace's `released` or `refused` for its run and turn,
 whoever answered and whatever the refusal names; on any record of another run, which is the
 first record of a later run; on a `not_held` naming it; and on a `show` asked after the hold was

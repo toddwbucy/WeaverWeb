@@ -214,6 +214,22 @@ async fn the_prepare_address_answers_the_agents_loop_address() {
             "{query}"
         );
     }
+    // **Each address of the old Loop page** leads to the loop editor; an
+    // agent out of its identity's shape is refused.
+    for rest in ["panes", "drafts/put_turn", "install", "reload"] {
+        for (agent, wants) in [
+            (o.karl.as_str(), StatusCode::SEE_OTHER),
+            ("ag-KARL", StatusCode::BAD_REQUEST),
+        ] {
+            let at = format!("/agents/{agent}/loop/{rest}");
+            let (status, headers, said) = plain(&o.rig.app, "GET", &at, None, &o.bea_session).await;
+            assert_eq!(status, wants, "{at}: {said}");
+            if wants == StatusCode::SEE_OTHER {
+                let editor = format!("/agents/{agent}/cycle?open=loop");
+                assert_eq!(headers[header::LOCATION], editor.as_str(), "{at}");
+            }
+        }
+    }
     // **The Rows and install tab is the one current page** on its own page:
     // the rail marks the database without `aria-current`, the strip's tab
     // carries it.

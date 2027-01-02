@@ -276,8 +276,8 @@ impl Store {
         .await?)
     }
 
-    /// **The setup paired to `agent`**, the latest begun, or `None`: the
-    /// Loop page's rail, which shows the setup as it stands now (Spec 6.3).
+    /// **The setup paired to `agent`**, the latest begun, or `None`:
+    /// the setup as it stands now.
     pub async fn setup_of_agent(&self, agent: &str) -> anyhow::Result<Option<Setup>> {
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "{SELECT} WHERE s.agent_id = $1 ORDER BY s.begun_at DESC, s.setup_id DESC LIMIT 1"
@@ -289,7 +289,7 @@ impl Store {
     }
 
     /// **The confirmed setup paired to `agent`**, the latest begun, or
-    /// `None`: the Loop page's deployment record (Spec 6.3). A `replace
+    /// `None`: the agent's deployment record (Spec 6.2). A `replace
     /// box` pairs an open setup to an agent whose confirmed one still
     /// stands, so the record is read from the confirmed one, never from
     /// whichever setup was begun last.

@@ -58,18 +58,6 @@ pub enum Ask {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
     },
-    /// **One file of a draft pair written by a person** (Spec 2.16, 6.3;
-    /// the operator's ruling 3 of 2026-12-12): `<name>.py` or
-    /// `test_<name>.py` at the agent's folder's root, written only where it
-    /// still holds the bytes `expected` names, a SHA-256 or `absent`.
-    /// Admitted while a run is in flight: no lock between a person and
-    /// Claude Code.
-    Write {
-        agent: String,
-        path: String,
-        text: String,
-        expected: String,
-    },
     /// The missing-primitives report the last run wrote.
     Missing {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -156,7 +144,6 @@ impl Ask {
             Ask::Send { .. } => "send",
             Ask::Run { .. } => "run",
             Ask::Read { .. } => "read",
-            Ask::Write { .. } => "write",
             Ask::Missing { .. } => "missing",
             Ask::Memory { .. } => "memory",
             Ask::Stop { .. } => "stop",
@@ -270,8 +257,7 @@ impl ConsoleAsk {
             )
             | ConsoleAsk::Test(TestAsk::Test { agent, .. }) => agent.as_deref(),
             ConsoleAsk::Claude(
-                Ask::Write { agent, .. }
-                | Ask::LayState { agent, .. }
+                Ask::LayState { agent, .. }
                 | Ask::List { agent }
                 | Ask::LayReference { agent, .. }
                 | Ask::HooksOpen { agent, .. }
@@ -335,9 +321,8 @@ pub enum Answer {
         exit: Option<i32>,
         files: Vec<Written>,
         /// **The digest of what the run ran under**, the fixed prompt and the
-        /// app prompt (`run::prompt_sha256`, Spec 2.16), lowercase hex:
-        /// what an object saved from the run's
-        /// pair names (Spec 6.3). Absent from a service built before it.
+        /// app prompt (`run::prompt_sha256`, Spec 2.16), lowercase hex.
+        /// Absent from a service built before it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt_sha256: Option<String>,
         /// **The run's events after the `since` asked**, each one JSON
@@ -363,15 +348,6 @@ pub enum Answer {
     },
     Missing {
         missing: Vec<Primitive>,
-    },
-    /// **A draft's file written** by `write`: its path, its size, its
-    /// SHA-256 now, and the SHA-256 it held before, none where it stood
-    /// not.
-    Written {
-        path: String,
-        size: u64,
-        sha256: String,
-        previous: Option<String>,
     },
     /// **The prepared state laid**: the files written and the files
     /// removed.
@@ -419,8 +395,8 @@ pub enum Answer {
         output_bytes: u64,
         /// **The Python the runner checked the test's against**, its major
         /// and minor version, and **the digests of the two files it ran**,
-        /// the wire's and the test's, lowercase hex: what a pass is recorded
-        /// against (Spec 6.3). Absent from a runner built before them.
+        /// the wire's and the test's, lowercase hex
+        /// (Spec 2.16). Absent from a runner built before them.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         python: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

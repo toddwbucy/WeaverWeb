@@ -157,7 +157,7 @@ pub fn routes(seams: Seams, analysis: super::analysis::Seams) -> Router<Store> {
     let (drop_seams, days_seams) = (seams.clone(), seams.clone());
     let points_seams = seams.clone();
     let (pack_seams, pack_analysis) = (seams.clone(), analysis.clone());
-    let (loop_seams, prepare_seams) = (seams.clone(), seams.clone());
+    let prepare_seams = seams.clone();
     let (cycle_seams, talk_seams) = (seams.clone(), seams.clone());
     let import_seams = seams.clone();
     let rows_seams = seams.clone();
@@ -166,7 +166,6 @@ pub fn routes(seams: Seams, analysis: super::analysis::Seams) -> Router<Store> {
     let (banner_seams, planes_seams, run_seams) = (seams.clone(), seams.clone(), seams);
     Router::new()
         .merge(super::cycle::routes(cycle_seams))
-        .merge(super::loop_page::routes(loop_seams))
         .merge(super::talk::routes(talk_seams))
         .merge(super::prepare::routes(prepare_seams))
         .merge(super::prepare_import::routes(import_seams))
@@ -1594,7 +1593,7 @@ pub(super) struct Placed {
 /// **A lifecycle verb**: the roles' vocabulary without `turn`, which is a
 /// turn's and not a verb's, without the loop's two lines, which are asked
 /// by frames of their own carrying the wire file or reading it back (Spec
-/// 7.4), without the prompt's three lines, which the Loop page alone
+/// 7.4), without the prompt's three lines, which the prompt box alone
 /// asks (Spec 7.5), without the model's check, which Confirm's pane alone
 /// asks (Spec 7.6), without the move's two lines, which the schema's
 /// page alone asks (Spec 7.9), without a held turn's two answers,

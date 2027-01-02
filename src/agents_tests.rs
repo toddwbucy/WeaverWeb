@@ -292,42 +292,10 @@ impl Rig {
 
     /// **The reading surface and Claude Code's asks with the switch on**,
     /// on this rig's store and listener, Claude Code's client dialing the
-    /// sockets given: the loop page's From a draft pane and its route
-    /// (Spec 7.4). Sessions opened through [`Rig::app`] serve here too.
+    /// sockets given. Sessions opened through [`Rig::app`] serve here too.
     pub(crate) fn with_claude_code(&self, client: crate::claude::client::Client) -> axum::Router {
-        self.with_claude(client, true)
-    }
-
-    /// **The reading surfaces' seams on this rig's listener**, as the
-    /// server hands them to the hooks' door (Spec 2.17).
-    pub(crate) fn reading_seams(&self) -> crate::surfaces::reading::Seams {
-        crate::surfaces::reading::Seams {
-            policy: gate::Policy {
-                origin: Some(ORIGIN.to_owned()),
-                idle: Duration::from_secs(3600),
-                absolute: Duration::from_secs(12 * 3600),
-                write_bound: Duration::from_secs(60),
-                standing: None,
-                steps: Default::default(),
-            },
-            windows: self.listener.windows().clone(),
-            recheck: TEST_RECHECK,
-            asker: self.listener.clone(),
-            authority: self.authority.clone(),
-            cfg: Arc::new(server_config(self.dir.path(), self.listener.address())),
-        }
-    }
-
-    /// **The drafts' paths alone, Claude Code's column off** (the
-    /// operator's ruling 2 of 2026-12-12): both sockets named, the switch
-    /// off, mounted as the server mounts them.
-    pub(crate) fn with_drafts(&self, client: crate::claude::client::Client) -> axum::Router {
-        self.with_claude(client, false)
-    }
-
-    fn with_claude(&self, client: crate::claude::client::Client, column: bool) -> axum::Router {
         let mut cfg = server_config(self.dir.path(), self.listener.address());
-        cfg.claude_code = column;
+        cfg.claude_code = true;
         cfg.claude_socket = Some(client.claude_socket().to_owned());
         cfg.wire_test_socket = Some(client.wire_test_socket().to_owned());
         let policy = gate::Policy {
@@ -356,16 +324,32 @@ impl Rig {
             policy: policy.clone(),
             client,
         };
-        let claude_code = if column {
-            crate::surfaces::claude_code::routes(seams)
-        } else {
-            crate::surfaces::claude_code::drafts_routes(seams)
-        };
+        let claude_code = crate::surfaces::claude_code::routes(seams);
         gate::guard(
             crate::surfaces::script_policy(reading.merge(claude_code))
                 .with_state(self.fresh.store.clone()),
             policy,
         )
+    }
+
+    /// **The reading surfaces' seams on this rig's listener**, as the
+    /// server hands them to the hooks' door (Spec 2.17).
+    pub(crate) fn reading_seams(&self) -> crate::surfaces::reading::Seams {
+        crate::surfaces::reading::Seams {
+            policy: gate::Policy {
+                origin: Some(ORIGIN.to_owned()),
+                idle: Duration::from_secs(3600),
+                absolute: Duration::from_secs(12 * 3600),
+                write_bound: Duration::from_secs(60),
+                standing: None,
+                steps: Default::default(),
+            },
+            windows: self.listener.windows().clone(),
+            recheck: TEST_RECHECK,
+            asker: self.listener.clone(),
+            authority: self.authority.clone(),
+            cfg: Arc::new(server_config(self.dir.path(), self.listener.address())),
+        }
     }
 
     /// **The reading surface with Install state switched on** (Spec 7.9),

@@ -113,23 +113,9 @@ pub mod link;
 pub mod listen;
 #[cfg(test)]
 mod listen_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_assemble_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_draft_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_hand_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_install_tests;
 pub mod loop_library;
 #[cfg(all(test, feature = "passkeys"))]
-mod loop_object_surface_tests;
-#[cfg(all(test, feature = "passkeys"))]
 mod loop_proposal_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_tests;
-#[cfg(all(test, feature = "passkeys"))]
-mod loop_tie_tests;
 pub mod marks;
 #[cfg(test)]
 mod marks_tests;

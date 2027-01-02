@@ -921,7 +921,7 @@ async fn an_admin_holding_no_role_is_not_sent_to_the_agents_pages() {
 /// whose target is the grant and whose outcome is `ok`, by the person.
 ///
 /// Perturbation: write no grant at Confirm, as main did before this act,
-/// and the loop page answers "no such agent" (404).
+/// and the agent's page answers "no such agent" (404).
 #[tokio::test]
 async fn the_person_who_confirms_opens_the_agent_page_the_agent_step_links() {
     let Some((rig, ada, setup, version, _kept)) = at_confirm_on(true).await else {

@@ -147,8 +147,6 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/surfaces/analysis_replay.rs", "settled", Reads), // the agent's next `show`, after an answer that was lost
     ("src/surfaces/analysis_replaying.rs", "hear", Join),  // the agent's `show`, which runs on
     ("src/surfaces/keeping.rs", "press", Join), // the ask of what the agent keeps, which runs on
-    ("src/surfaces/loop_install.rs", "install", Join), // the install, 202 pending
-    ("src/surfaces/loop_install.rs", "read", Join), // the read, 202 pending
     ("src/surfaces/cycle_channels.rs", "asked", Join), // a channel's sets on the cycle page, 202 pending
     ("src/surfaces/cycle_loops.rs", "ask", Join), // a loop's ask on the cycle page, 202 pending
     ("src/surfaces/cycle_tables.rs", "install", Join), // the tables' install on the cycle page, 202 pending
@@ -164,7 +162,6 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/surfaces/prompt_box.rs", "redrawn", Reads), // the saves' and the page's store reads after a write, the write answered past it
     ("src/surfaces/prompt_box.rs", "install_asked", Join), // the seed, 202 pending
     ("src/surfaces/prompt_box.rs", "restore_asked", Join), // the named restore, 202 pending
-    ("src/surfaces/loop_page.rs", "reload", Join),    // the reload, 202 pending
     ("src/surfaces/reading.rs", "verb_shown", Join),  // a verb's answer, 202
     ("src/surfaces/reading.rs", "turn_shown", Join),  // a turn's answer, 202
     ("src/surfaces/trace_settings.rs", "landed_within", Channel), // the trace setting's answer

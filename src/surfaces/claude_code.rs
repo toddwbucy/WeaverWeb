@@ -45,7 +45,6 @@ use crate::store::claude_conversation::{
 };
 use crate::surfaces::admin::{fault, first_of, refused, step_four, step_four_with, writer};
 use crate::surfaces::gate::{Policy, Session};
-use sha2::Digest as _;
 
 /// The longest path a `read` may carry, and the longest run identity a
 /// `run` or a `stop` may: the row's own bounds.
@@ -64,30 +63,13 @@ pub struct Seams {
 /// over the two configured sockets. A switch on without both sockets is
 /// the config's refusal.
 pub fn routes_for(cfg: &ServerConfig, policy: Policy) -> anyhow::Result<Option<Router<Store>>> {
-    let column = cfg.claude_code;
-    Ok(cfg.drafts_sockets()?.map(|(claude, wire_test)| {
+    Ok(cfg.claude_code_sockets()?.map(|(claude, wire_test)| {
         let seams = Seams {
             policy,
             client: Client::new(claude, wire_test),
         };
-        if column {
-            routes(seams)
-        } else {
-            drafts_routes(seams)
-        }
+        routes(seams)
     }))
-}
-
-/// **The drafts' paths alone** (Spec 2.16, 6.3; the operator's ruling 2 of
-/// 2026-12-12): a draft read, written and tested, and a draft saved as a
-/// loop or an object, mounted wherever both sockets are named, so a person
-/// works a draft by hand with Claude Code's column off. Each still takes
-/// the ask core's admin gate and records.
-pub fn drafts_routes(seams: Seams) -> Router<Store> {
-    super::loop_draft::routes(seams.clone())
-        .merge(super::loop_object::routes(seams.clone()))
-        .merge(super::loop_hand::routes(seams))
-        .layer(DefaultBodyLimit::max(service::REQUEST_BOUND))
 }
 
 /// **Whether the bar names Claude Code's pages**: on the pages themselves,
@@ -119,8 +101,7 @@ pub fn routes(seams: Seams) -> Router<Store> {
     super::claude_code_pages::routes(seams.clone())
         .merge(super::app_prompt::routes(seams.clone()))
         .merge(super::agent_path::routes(seams.clone()))
-        .merge(super::claude_conversation::routes(seams.clone()))
-        .merge(drafts_routes(seams))
+        .merge(super::claude_conversation::routes(seams))
         .layer(DefaultBodyLimit::max(service::REQUEST_BOUND))
 }
 
@@ -220,46 +201,6 @@ fn row_of(ask: &ConsoleAsk) -> Result<AskRow, (StatusCode, &'static str)> {
             row.path = Some(path.clone());
             row.agent_id = agent.clone();
         }
-        // **A person's write** (Spec 2.16, 6.3): one file of a pair, its
-        // text measured here so the record names its digest and size.
-        ConsoleAsk::Claude(Ask::Write {
-            agent,
-            path,
-            text,
-            expected,
-        }) => {
-            if !crate::store::identity::is_agent_id(agent) {
-                return Err((
-                    StatusCode::BAD_REQUEST,
-                    "an agent is ag- and sixteen lowercase hex",
-                ));
-            }
-            if crate::claude::drafts::pair_file(path).is_none() {
-                return Err((
-                    StatusCode::BAD_REQUEST,
-                    "a person writes <name>.py or test_<name>.py of a draft pair",
-                ));
-            }
-            if crate::claude::drafts::Expected::parse(expected).is_none() {
-                return Err((
-                    StatusCode::BAD_REQUEST,
-                    "expected is a SHA-256 in lowercase hex, or absent",
-                ));
-            }
-            if text.len() > crate::claude::drafts::WRITE_BOUND {
-                return Err((
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "a draft's file is written at most 256 KiB",
-                ));
-            }
-            row.path = Some(path.clone());
-            row.agent_id = Some(agent.clone());
-            row.expected = Some(expected.clone());
-            row.text_sha256 = Some(crate::claude::drafts::hex(&sha2::Sha256::digest(
-                text.as_bytes(),
-            )));
-            row.text_bytes = i32::try_from(text.len()).ok();
-        }
         ConsoleAsk::Claude(Ask::CredentialSet { kind, value }) => {
             let size = value.expose().len();
             if size > crate::claude::credential::VALUE_BOUND {
@@ -335,24 +276,14 @@ pub(crate) struct AskedFrom {
 pub const NOT_AN_ENTRY: &str =
     "The entry the send is tied to is not one of this agent's live state entries.";
 
-/// **The mark of an ask that the service did not answer**, and whether it was
-/// sent, so a page that took a person's text draws it again.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct NoAnswer {
-    pub(crate) sent: bool,
-}
-
-fn no_answer(sent: bool, said: String) -> Response {
-    let mut answer = (StatusCode::BAD_GATEWAY, said).into_response();
-    answer.extensions_mut().insert(NoAnswer { sent });
-    answer
+fn no_answer(said: String) -> Response {
+    (StatusCode::BAD_GATEWAY, said).into_response()
 }
 
 /// **[`asked`], its answer handed on**: the same order and records, and
 /// then `then` with the session, the ask's identity and the service's
-/// answer, so a write that follows the ask, a draft saved as a loop
-/// (Spec 7.4), runs inside the ask's bounded step and can name it. A send
-/// is asked from the Loop page.
+/// answer, so a write that follows the ask runs inside the ask's bounded
+/// step and can name it. A send is asked from the agent's Claude Code page.
 pub(crate) async fn asked_then(
     store: Store,
     seams: &Seams,
@@ -621,12 +552,12 @@ pub(crate) async fn asked_then_from(
                         "an ask to Claude Code's services was sent and had no answer, its outcome unknown and {first} left with none: {unanswered}"
                     );
                     let said = format!("{unanswered}; whether the service acted on the ask is unknown");
-                    return no_answer(true, said);
+                    return no_answer(said);
                 }
                 Err(unanswered) => {
                     tracing::warn!(%action, "an ask to Claude Code's services was not sent: {unanswered}");
                     failed(&store, &first).await;
-                    return no_answer(false, unanswered.to_string());
+                    return no_answer(unanswered.to_string());
                 }
             };
             let run = match &answer {
@@ -666,48 +597,6 @@ pub(crate) async fn asked_then_from(
                     None => (None, false),
                 };
             }
-            // **A person's write lands with its outcome** (migration `0071`):
-            // the file's digest as the service answered it, kept only where it
-            // is the digest of the text the server sent at the path it sent, so
-            // the record never names bytes or a file the person did not write.
-            let written = match (&answer, &row) {
-                (
-                    Answer::Written {
-                        path,
-                        sha256,
-                        previous,
-                        ..
-                    },
-                    AskRow {
-                        agent_id: Some(agent_id),
-                        path: Some(sent_path),
-                        text_sha256: Some(sent),
-                        text_bytes: Some(bytes),
-                        ..
-                    },
-                ) if sha256 == sent
-                    && path == sent_path
-                    && previous
-                        .as_deref()
-                        .is_none_or(crate::claude::asks::is_sha256) =>
-                {
-                    Some(crate::store::claude::DraftWritten {
-                        agent_id: agent_id.clone(),
-                        path: path.clone(),
-                        sha256: sha256.clone(),
-                        previous: previous.clone(),
-                        bytes: *bytes,
-                    })
-                }
-                (Answer::Written { .. }, _) => {
-                    tracing::warn!(
-                        %action,
-                        "weaver-claude answered a write with a digest or a path not of what was sent, so no person's save is recorded against the file"
-                    );
-                    None
-                }
-                _ => None,
-            };
             if let Answer::Refused { word, .. } = &answer {
                 failed(&store, &first).await;
                 // **A session Claude Code lost**: the conversation's next one
@@ -731,7 +620,6 @@ pub(crate) async fn asked_then_from(
                     &session.person_id,
                     run,
                     turn.as_ref().map(|(_, turn)| turn),
-                    written.as_ref(),
                 )
                 .await
                 .map(|follow| {

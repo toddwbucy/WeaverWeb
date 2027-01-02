@@ -274,7 +274,7 @@ print("FILES", sorted(os.listdir(".")))
 "#;
     rig.plant("wire", WIRE, test);
     let answer = rig.test("wire").await;
-    // **What the pass is recorded against** (Spec 6.3): the Python the
+    // **What the answer says it ran** (Spec 2.16): the Python the
     // runner checked and the digests of the two files it laid.
     let Answer::Tested {
         python,
@@ -1106,119 +1106,5 @@ fn the_runners_config_is_absolute() {
     ] {
         std::fs::write(&path, good.replace(from, to)).unwrap();
         assert!(TesterConfig::load(&path).is_err(), "{to}");
-    }
-}
-
-/// An object version as the assembler reads it, its digests unread here:
-/// a leg per ask, `turn` standing for `board.turn`'s two, a decode and the
-/// end.
-fn part(n: u8, name: &str, ask: &str, body: &str) -> crate::store::loop_object::LoopObject {
-    use crate::store::loop_object::{Card, Leg, LoopObject, Symbol};
-    let asks: &[&str] = if ask == "turn" {
-        &["decode", "end"]
-    } else {
-        &[ask]
-    };
-    LoopObject {
-        object_id: format!("ob-{n:016x}"),
-        name: name.into(),
-        version: 1,
-        card: Card {
-            symbol: Symbol::Process,
-            from: "gate".into(),
-            to: "decoder".into(),
-            legs: asks
-                .iter()
-                .map(|ask| Leg {
-                    when: "always".into(),
-                    verb: "ask".into(),
-                    noun: (*ask).into(),
-                    ask: (*ask).into(),
-                    keeps: "none".into(),
-                })
-                .collect(),
-        },
-        card_sha256: String::new(),
-        python: format!("import weaver_board\n\ndef {name}(board, text):\n{body}"),
-        python_sha256: String::new(),
-        test: String::new(),
-        test_sha256: String::new(),
-        prompt_sha256: None,
-        sha256: format!("{n:064x}"),
-        saved_by: "bea".into(),
-        saved_at: chrono::Utc::now(),
-    }
-}
-
-/// **An assembled file runs as a wire file** (Spec 6.3; the checkpoint's
-/// act C3): three objects assembled, the file run by the runner against the
-/// pre-push check's stand-in, which serves one pass. The objects are called
-/// in order, the pass ends with the turn's decode carrying the text and its
-/// end replying with that decode, and the object
-/// after the one that ends the pass is not called, since a call of it would
-/// ask after the pass ended and raise.
-///
-/// Perturbation: write the assembler's `on_turn` without its `board.ended`
-/// check, and the third object's ask raises after the turn.
-#[tokio::test]
-async fn an_assembled_file_runs_as_a_wire_file() {
-    let file = crate::store::loop_assembly::assemble(&[
-        part(1, "check_room", "fullness", "    board.fullness()\n"),
-        part(
-            2,
-            "put_turn",
-            "turn",
-            "    board.turn([{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": text}]}])\n",
-        ),
-        part(3, "after_turn", "shape", "    board.shape()\n"),
-    ])
-    .unwrap();
-    let rig = Rig::new(limits()).await;
-    rig.plant(
-        "assembled",
-        &file,
-        r#"import fake_harness
-import assembled
-
-r = fake_harness.run_pass(assembled.on_turn, "hello")
-assert r.raised is None, r.raised
-assert r.ended_by == "end", r
-assert r.asks == ["fullness", "decode", "end"], r.asks
-assert r.reply == {"decode": 1}, r.reply
-assert r.delta[0]["content"][0]["text"] == "hello", r.delta
-print("RAN")
-"#,
-    );
-    let (state, exit, _, output, _) = tested(rig.test("assembled").await);
-    assert_eq!((state, exit), (TestState::Passed, Some(0)), "{output}");
-    assert!(output.contains("RAN"), "{output}");
-}
-
-/// **Every builtin an object could be named after is reserved**: each
-/// lower-case name in the runner's Python's builtins (`python3 -I`, as the
-/// runner runs a test) is in the name rule's list, so no object hides a
-/// builtin from another in the assembled file (Spec 6.3).
-///
-/// Perturbation: leave `len` off the list, and the runner's Python names a
-/// builtin the rule does not reserve.
-#[test]
-fn every_builtin_of_the_runners_python_is_reserved() {
-    let out = std::process::Command::new(python3())
-        .args([
-            "-I",
-            "-c",
-            "import builtins; print(' '.join(n for n in dir(builtins) if n[:1].islower()))",
-        ])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    let named = String::from_utf8(out.stdout).unwrap();
-    let names: Vec<&str> = named.split_whitespace().collect();
-    assert!(names.contains(&"len"), "{named}");
-    for name in names {
-        assert!(
-            crate::store::loop_object::BUILTINS.contains(&name),
-            "the runner's Python's builtin {name} is not reserved"
-        );
     }
 }

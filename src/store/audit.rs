@@ -229,7 +229,7 @@ pub enum Target<'a> {
     /// `0054`).
     ClaudeMode,
     /// A saved version of an agent's system prompt, by its row's own
-    /// identity (`sp-`), for its save (Spec 6.3, migration `0064`).
+    /// identity (`sp-`), for its save (Spec 6.4, migration `0064`).
     SystemPrompt(&'a str),
     /// A version of a declared state entry, by the entry's identity
     /// (`se-`), for its declaring, revising and retiring (Spec 6.4,

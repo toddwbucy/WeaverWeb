@@ -30,6 +30,7 @@ use crate::surfaces::cycle::{
     NO_ENTRY, NOT_IN_THIS_VERSION, STATE_SAID,
 };
 use crate::traceview::TraceEvent;
+use crate::verbs_tests::operated;
 
 const UNKNOWN: &str = "ag-0123456789abcdef";
 
@@ -1435,4 +1436,34 @@ async fn a_view_of_a_run_not_held_takes_no_runless_event() {
     land(&rig, &karl, Some("r9"), 4, "model.output", "mine");
     let got = until(&mut stream, "ev-4").await;
     assert!(got.contains("ev-4"), "{got}");
+}
+
+/// **The agent page leads to where the agent is changed**, for every grant
+/// holder: the data cycle and the agent's database, each in plain words, and
+/// neither the panes page nor a form for a turn, which Talk has, though
+/// gate-con is connected and the reader's role carries `turn`.
+///
+/// Perturbation: draw the turn's form again, or drop either of the two links,
+/// and it fails.
+#[tokio::test]
+async fn the_agent_page_leads_to_where_the_agent_is_changed() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let _gate = crate::verbs_tests::dial_gate(&o).await;
+    let uri = format!("/agents/{}", o.karl);
+    let (status, _, page) = send_as(&o.rig.app, "GET", &uri, None, &o.bea_session).await;
+    assert!(page.contains("both planes connected"), "{page}");
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let at = page.find("id=\"change-agent\"").expect("the box");
+    let pane = &page[at..at + page[at..].find("</section>").unwrap()];
+    for link in [
+        format!("<a href=\"{uri}/cycle\">Its loop, tables and queries</a>"),
+        format!("<a href=\"{uri}/loop?database=open\">Its rows, prompt and memory</a>"),
+    ] {
+        assert!(pane.contains(&link), "{link}: {pane}");
+    }
+    assert!(!page.contains(&format!("action=\"{uri}/turn\"")), "{page}");
+    let talk = format!("<a href=\"/workbench/talk/{}\">", o.karl);
+    assert!(page.contains(&talk), "{page}");
 }

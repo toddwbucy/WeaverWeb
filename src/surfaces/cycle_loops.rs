@@ -15,7 +15,7 @@
 //! - `POST /agents/{agent}/cycle/loops/install`, `name`, `max_decodes` and
 //!   `loop_id`: the saved version the button named laid as that loop at
 //!   that cap (`install-loop`), never a version saved after the page was
-//!   drawn, through `gate_enrollment::Console` as the Loop tab's install, so
+//!   drawn, through `gate_enrollment::Console`, so
 //!   gate-con's enrollment after it stands and the answer says what came of
 //!   it;
 //! - `POST /agents/{agent}/cycle/loops/remove`, `name`: the loop removed
@@ -41,16 +41,13 @@
 //! one record. The answer page says each laid loop against the latest
 //! `load` the window holds, by name and digest (`cycle::loop_status`). An
 //! install or a removal changes no running agent: the next load runs what
-//! is laid, and the page says so. The old Loop tab keeps installing and
-//! reading `default` alone (the operator's answer Q4).
+//! is laid, and the page says so.
 //!
-//! **A loop's install, said**: the sentences an install says here, on the
-//! board's Install while it stands and through the hooks' door
+//! **A loop's install, said**: the sentences an install says here and
+//! through the hooks' door
 //! ([`NO_SUCH_VERSION`], [`NOTHING_SAVED`], [`INSTALL_NOT_GRANTED`],
 //! [`NOT_CONFIRMED`], [`GATE_NOT_ASKED_UNCONFIRMED`]), the `lp-` identity's
-//! shape ([`is_loop_id`]) and what came of gate-con (`gate_said`). They
-//! stood in `surfaces::loop_install` until the three old views began to
-//! retire (the operator's ruling of 2026-12-18), as did [`views`], which
+//! shape ([`is_loop_id`]), what came of gate-con (`gate_said`), and [`views`], which
 //! offers Install and Read back or says why not, with its sentences.
 
 use std::collections::BTreeSet;
@@ -156,7 +153,7 @@ pub(crate) const INSTALL_NOT_CEILING: &str =
 /// Why a read is not offered: the ceiling.
 pub(crate) const READ_NOT_CEILING: &str = "The connection's ceiling does not grant read-loop.";
 
-/// **An ask's pane on the loop page**: offered, or disabled with its
+/// **An ask's pane**: offered, or disabled with its
 /// reason, since a page offers or disables an ask and never hides one.
 /// Presentation alone: each ask checks everything again.
 pub struct AskView {

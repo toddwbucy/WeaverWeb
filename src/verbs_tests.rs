@@ -2599,9 +2599,9 @@ async fn the_polls_draw_their_refusal_in_their_pane() {
 }
 
 /// **The page's plain forms never offer or take the loop's two lines or
-/// the prompt's three** (Spec 7.4, 7.5): the loop's are asked by frames of
-/// their own carrying the wire file or reading it back, and the prompt's
-/// from the Loop page alone. An operator whose role and ceiling carry all
+/// the prompt's three** (Spec 7.4, 7.5): the loop's are asked by the
+/// data cycle's forms, and the prompt's
+/// from the database page alone. An operator whose role and ceiling carry all
 /// five sees none among the agent page's verbs, and a post naming any is
 /// refused `not a lifecycle verb` with no record and no frame.
 /// So too the move's two (Spec 7.9), and a held turn's two answers (the

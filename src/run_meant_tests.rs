@@ -165,14 +165,6 @@ async fn each_form_carries_the_run_that_its_page_shows() {
     let old = Some(form(&[("verb", "force-unload"), ("run", STOOD)]));
     let (status, _, shown) = send_hx(&o.rig.app, "POST", &uri, old, &o.bea_session).await;
     assert_eq!(status, StatusCode::CONFLICT, "{shown}");
-    let input = format!(r#"/loop/reload"><input type="hidden" name="run" value="{NEXT}">"#);
-    let panes = page(&o, "/loop/panes").await;
-    assert!(panes.contains(&input), "{panes}");
-    let uri = format!("/agents/{}/loop/reload", o.karl);
-    let old = Some(form(&[("run", STOOD)]));
-    let (status, _, shown) = send_as(&o.rig.app, "POST", &uri, old, &o.bea_session).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{shown}");
-    assert!(shown.contains("another run of the agent"), "{shown}");
     no_frame(&mut o.admin_con).await;
 }
 

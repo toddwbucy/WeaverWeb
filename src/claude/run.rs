@@ -82,9 +82,9 @@ pub const OUTPUT_DRAIN: Duration = Duration::from_secs(2);
 
 /// The run's fixed prompt; the message and its context follow on standard
 /// input. It names the loop contract's version the drafts are written for,
-/// `weaver-loop/3` since WeaverAgent's `cffb87ef` (Spec 6.3), so an
-/// object's prompt digest says which version its pair was written under.
-pub const RUN_PROMPT: &str = "The task and its context are on standard input. Work only in the current folder. Each wire you write is for version 3 of the loop contract, weaver-loop/3, and its test runs one pass of it through fake_harness.run_pass. The folder reference/ holds the board, the stand-in and the contract, to read and never to edit.";
+/// `weaver-loop/3` since WeaverAgent's `cffb87ef` (Spec 2.16), so a
+/// run's prompt digest says which version its pair was written under.
+pub const RUN_PROMPT: &str = "The task and its context are on standard input. Work only in the current folder. Each loop you write is for version 3 of the loop contract, weaver-loop/3, and its test runs one pass of it through fake_harness.run_pass. The folder reference/ holds the board, the stand-in and the contract, to read and never to edit.";
 
 /// **The shipped app prompt** (the operator's ruling of 2026-12-05, Spec
 /// 2.16): Weaver Web's prose for its own Claude Code, saying what the
@@ -123,7 +123,7 @@ const _: () = assert!(DEVELOPMENT_APP_PROMPT.len() <= APP_PROMPT_BOUND);
 pub const APP_PROMPTS_DIR: &str = "app-prompts";
 
 /// **The digest of what a run runs under**: the fixed prompt and the app
-/// prompt it was given, so an object's prompt digest says both.
+/// prompt it was given, so a run's prompt digest says both.
 pub fn prompt_sha256(app_prompt: &str) -> String {
     let mut fixed = RUN_PROMPT.as_bytes().to_vec();
     fixed.extend_from_slice(b"\n\n");
@@ -1192,63 +1192,6 @@ impl Runner {
         })
     }
 
-    /// **`write`** (Spec 2.16, 6.3; the operator's ruling 3 of
-    /// 2026-12-12): one file of a draft pair at the agent's folder's root,
-    /// written where it still holds what `expected` names. The agent's
-    /// folder is made at its first write, as at its first send. Admitted
-    /// while a run is in flight, since no lock stands between a person and
-    /// Claude Code.
-    pub async fn write(
-        &self,
-        agent: &str,
-        path: String,
-        text: String,
-        expected: &str,
-    ) -> Result<Answer, Refusal> {
-        if drafts::pair_file(&path).is_none() {
-            return Err(Refusal::new(
-                "not_a_draft",
-                "a person writes one file of a draft pair, <name>.py or test_<name>.py, at the agent's folder's root",
-            ));
-        }
-        let Some(expected) = drafts::Expected::parse(expected) else {
-            return Err(Refusal::new(
-                "malformed",
-                "expected is a SHA-256 in lowercase hex, or absent",
-            ));
-        };
-        if text.len() > drafts::WRITE_BOUND {
-            return Err(Refusal::new(
-                "too_large",
-                format!(
-                    "a draft's file is written at most {} bytes",
-                    drafts::WRITE_BOUND
-                ),
-            ));
-        }
-        if text.contains('\r') || text.contains('\0') {
-            return Err(Refusal::new(
-                "malformed",
-                "a draft's file holds neither a carriage return nor a NUL",
-            ));
-        }
-        let (_, dir) = self.folder_dir(Some(agent), true)?;
-        let dir = dir.ok_or_else(|| Refusal::new("not_found", "no agent's folder stands"))?;
-        let name = path.clone();
-        let size = text.len() as u64;
-        let (previous, sha256) = tokio::task::spawn_blocking(move || {
-            drafts::write_pair_file(&dir, &name, text.as_bytes(), &expected)
-        })
-        .await
-        .map_err(|e| Refusal::new("failed", e.to_string()))??;
-        Ok(Answer::Written {
-            path,
-            size,
-            sha256,
-            previous,
-        })
-    }
-
     /// **`read`**: one file of the drafts folder, or of the agent's
     /// folder in it.
     pub async fn read(&self, path: String, agent: Option<&str>) -> Result<Answer, Refusal> {
@@ -1789,17 +1732,17 @@ fn stand_in_only(cfg: &ClaudeConfig) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    /// **The section of a prompt on which objects to work on**: from its
+    /// **The section of a prompt on how the loop is changed**: from its
     /// heading to the next.
-    fn objects_section(prompt: &str) -> Option<&str> {
-        let at = prompt.find("\n## Which objects you may work on\n")?;
+    fn changes_section(prompt: &str) -> Option<&str> {
+        let at = prompt.find("\n## How the loop is changed\n")?;
         let rest = &prompt[at + 1..];
         let end = rest[3..].find("\n## ").map_or(rest.len(), |e| e + 3);
         Some(&rest[..end])
     }
 
-    /// **Both modes' prompts carry the same rules of which objects to work
-    /// on** (Spec 2.16): the development prompt carries the application's
+    /// **Both modes' prompts carry the same rules of how the loop is
+    /// changed** (Spec 2.16): the development prompt carries the application's
     /// section whole, after its drafts and before the source it may read, the
     /// person named the developer, as this deployment names them, and nothing
     /// else changed.
@@ -1807,17 +1750,14 @@ mod tests {
     /// Perturbation: remove the section from the development prompt, and
     /// it is missing.
     #[test]
-    fn both_prompts_say_which_objects_may_be_worked_on() {
-        let app = objects_section(APP_PROMPT).expect("the application's prompt carries it");
+    fn both_prompts_say_how_the_loop_is_changed() {
+        let app = changes_section(APP_PROMPT).expect("the application's prompt carries it");
         let development =
-            objects_section(DEVELOPMENT_APP_PROMPT).expect("the development prompt carries it");
-        let changed = app
-            .replace("The operator", "The developer")
-            .replace("the operator", "the developer");
-        assert_eq!(development, changed);
+            changes_section(DEVELOPMENT_APP_PROMPT).expect("the development prompt carries it");
+        assert_eq!(development, app.replace("the operator", "the developer"));
         let at = |heading: &str| DEVELOPMENT_APP_PROMPT.find(heading).expect(heading);
-        assert!(at("## Drafts, as in the application") < at("## Which objects you may work on"));
-        assert!(at("## Which objects you may work on") < at("## The source you may read"));
+        assert!(at("## Drafts, as in the application") < at("## How the loop is changed"));
+        assert!(at("## How the loop is changed") < at("## The source you may read"));
     }
 
     /// **Both prompts say the console stands on two pages as one

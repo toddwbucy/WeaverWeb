@@ -7,7 +7,7 @@
 //!
 //! - `GET /admin/claude-code`, **the panel**: that the switch is on, read
 //!   from the config, which no page writes; that Claude Code is asked from
-//!   the conversation of each agent's Loop page (`claude_conversation`),
+//!   the conversation of each agent's Claude Code page (`claude_conversation`),
 //!   whose turns' Stop and Read post to this module's routes; and the
 //!   credential's link.
 //! - `GET /admin/claude-code/credential`, **the credential**: its status,
@@ -537,12 +537,6 @@ impl Shown {
                         .to_owned(),
                 }
             }
-            // **A person's write is the draft page's own ask**
-            // (`loop_hand`), never a panel form's.
-            Answer::Written { .. } => Shown::Refused {
-                word: "other".to_owned(),
-                message: "weaver-claude answered a write, which no panel form asks".to_owned(),
-            },
             // **The memory is drawn by its own views** (`claude_memory`),
             // never through a panel form.
             Answer::Memory { .. } => Shown::Refused {

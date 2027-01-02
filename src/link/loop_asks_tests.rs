@@ -24,7 +24,7 @@ use super::tests::{
 use crate::store::AgentId;
 use serde_json::json;
 
-/// A saved version's identity, of the Loop page's shape.
+/// A saved version's identity, of its `lp-` shape.
 const LOOP_ID: &str = "lp-0123456789abcdef";
 
 /// The ten lines of the operator contract's version 2.

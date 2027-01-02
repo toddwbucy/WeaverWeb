@@ -52,7 +52,7 @@ and sit under `system/`, laid out as the artifact keeps them:
 | `system/palettes.md` | the palette of 2026-12-04, every role's values and every measured contrast pair |
 | `system/stages.md` | the eight stages pane by pane, each with its backing on 2026-11-07 |
 | `system/declare.md` | Declare, the Workbench's steps from Pair to Build: what each step asks and the rules they share |
-| `system/components/` | the pane grammar's stylesheet (`bundle.css`, served with `tokens.css` as `assets/surfaces/instrument.css`) and one preview with guidelines per piece: Cover, Masthead, StageRail, Marks, Controls, Pane, Workspace, ObservePane, LoopPage. A preview opened from the tree draws in the system's fallback faces, since the fonts are served at `/assets/fonts/` |
+| `system/components/` | the pane grammar's stylesheet (`bundle.css`, served with `tokens.css` as `assets/surfaces/instrument.css`) and one preview with guidelines per piece: Cover, Masthead, StageRail, Marks, Controls, Pane, Workspace, ObservePane. A preview opened from the tree draws in the system's fallback faces, since the fonts are served at `/assets/fonts/` |
 
 The working copies are two private artifacts, shared from their own pages:
 

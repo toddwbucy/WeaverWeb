@@ -1155,7 +1155,7 @@ async fn a_hold_that_stands_is_known_after_the_servers_restart() {
     let Some(mut a) = super::feed_agent_tests::Agent::standing(&["show"], "active").await else {
         return;
     };
-    a.feed.run();
+    // The feed's own line and its run's are 1 and 2.
     a.feed.event_of(RUN, 1, "load");
     let held = turn_path(2, RUN, held_payload(from_now(300_000)));
     a.feed.line("event", held.raw);

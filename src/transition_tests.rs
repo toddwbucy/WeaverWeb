@@ -672,15 +672,13 @@ async fn read_unhurried(c: &mut Connector, what: &str) -> Option<ToClient> {
 /// have bounds of the server's, whose sum may pass any short wait, and the
 /// server closes a connection that it leaves without a frame.
 async fn take_verb_unhurried(c: &mut Connector) -> (u64, String, Principal) {
-    loop {
-        match read_unhurried(c, "a verb").await {
-            Some(ToClient::Verb {
-                id,
-                verb,
-                principal,
-            }) => return (id, verb, principal),
-            other => panic!("expected a verb frame, got {other:?}"),
-        }
+    match read_unhurried(c, "a verb").await {
+        Some(ToClient::Verb {
+            id,
+            verb,
+            principal,
+        }) => (id, verb, principal),
+        other => panic!("expected a verb frame, got {other:?}"),
     }
 }
 

@@ -279,10 +279,28 @@ async fn a_held_ask_refuses_the_press() {
     // asked before, the person's show is refused as not connected.
     assert_eq!(ceiling_of(&rig, &karl, 1).await, vec!["show".to_owned()]);
     let (_, first) = row(&rig, &karl).await;
+    // The server's own two, at the admission and at the door's opening, are
+    // landed first: one made slow would hold the connection past the
+    // person's answer.
+    let mut landed = 0i64;
+    for _ in 0..250 {
+        landed = sqlx::query_scalar(
+            "SELECT count(*) FROM audit WHERE action = 'show' AND answers IS NOT NULL \
+             AND target_id = $1",
+        )
+        .bind(&karl)
+        .fetch_one(&rig.store().pool)
+        .await
+        .unwrap();
+        if landed >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(landed >= 2, "the server's shows landed: {landed}");
     laid.service
         .with(|s| s.slow = Some(("show".to_owned(), Duration::from_secs(2))));
-    // The server's own `show` at the door's opening may have run already:
-    // the person's is the next one.
+    // The person's is the next one.
     let shows = || {
         laid.service
             .with(|s| s.ran.iter().filter(|(v, _)| v == "show").count())

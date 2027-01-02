@@ -21,7 +21,7 @@ use crate::host;
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::{
     FromClient, KeptPrompt, Principal, ToClient, UnkeptPrompt, UnknownPrompt, VerbOutcome,
-    WireBytes, capability,
+    WireBytes,
 };
 use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;

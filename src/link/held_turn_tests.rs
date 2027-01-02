@@ -835,7 +835,7 @@ fn turn_refused(id: u64, agent: &str) -> FromClient {
 async fn held_for_presses(lab: &Lab) -> (Registered, Fake, Asker) {
     lab.listener.set_hold_reask(Duration::from_millis(400));
     let ada = lab.register("ada").await;
-    let mut fake = admitted(lab, &ada, &admin_service::lines(), true).await;
+    let mut fake = admitted(lab, &ada, &admin_service::lines()).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
     fake.trace_unread(&turn_path(200, RUN, held_payload(from_now(300_000))))
         .await;

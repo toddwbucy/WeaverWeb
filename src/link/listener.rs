@@ -3658,6 +3658,16 @@ impl Listener {
             .map(|c| c.heard.lock().unwrap().elapsed())
     }
 
+    /// **The uid the agent's gate-con runs as** (Spec 6.6, 8): `None` where
+    /// no admitted gate connection stands, and `Some(None)` where one does
+    /// whose hello stated none.
+    pub fn gate_uid(&self, agent: &AgentId) -> Option<Option<u32>> {
+        let live = self.inner.live.lock().unwrap();
+        live.get(&(agent.clone(), Plane::Gate))
+            .filter(|c| c.ready)
+            .map(|c| c.uid)
+    }
+
     /// **Whether an agent's service stands behind the live admin connection**
     /// (Spec 7.2, 8): its hello stated the feed. `None` where no admitted one
     /// stands.
@@ -9605,6 +9615,8 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         }
     };
     let ceiling_copy: Option<Vec<String>> = ceiling.as_deref().map(|c| c.iter().cloned().collect());
+    // A feed line's parts as they arrive.
+    let mut feed_parts = crate::link::feed_parts::Parts::default();
     // **A close's `show` is asked where the ceiling grants it** (Spec 7.2, 8).
     let close_shows = ceiling.as_deref().is_some_and(|c| c.contains("show"));
     // **A replay goes only to an admin-con that states `replay`** (Spec

@@ -16,9 +16,7 @@ use crate::cycle::{
 };
 use crate::host;
 use crate::link::admin_service::{ListedLoop, sha256_hex};
-use crate::link::frames::{
-    FromClient, LaidLoop, ToClient, VerbFault, VerbOutcome, WireBytes, capability,
-};
+use crate::link::frames::{FromClient, LaidLoop, ToClient, VerbFault, VerbOutcome, WireBytes};
 use crate::link::gate_enrollment::Gate;
 use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;

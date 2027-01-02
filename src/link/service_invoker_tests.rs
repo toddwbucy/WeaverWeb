@@ -15,6 +15,7 @@ use super::admin_service::{Purpose, word};
 use super::fake_service::{FakeService, Script};
 use super::frames::VerbFault;
 use super::listener::VerbError;
+use super::service_invoker::ServiceInvoker;
 use super::tests::{Lab, SOON};
 use serde_json::json;
 use std::path::PathBuf;

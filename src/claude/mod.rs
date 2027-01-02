@@ -5,8 +5,7 @@
 //! conforms: web-wire-test-held-apart-agent-python
 //! conforms: web-wire-test-board-byte-for-byte
 //!
-//! **`weaver-claude`: Claude Code beside the console** (Spec 2.16 and 8.4;
-//! `docs/project/brief-2026-11-30-claude-code-on-the-console.md`). A
+//! **`weaver-claude`: Claude Code beside the console** (Spec 2.16 and 8.4). A
 //! service of its own, run by its own unit and never by the server, that
 //! runs Claude Code on the drafts folder and keeps the one credential
 //! Claude Code spends. It listens on a local stream socket whose one client

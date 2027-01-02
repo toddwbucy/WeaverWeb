@@ -1,4 +1,4 @@
-The masthead is the server's bar on every page, in two rows: on top, brand, the agent switcher, four tabs, the open-alert count, the settings, who is signed in and sign out; beneath, the sub-tabs of the page's tab. Under both rows, an availability banner for each plane the server cannot reach.
+The masthead is the server's bar on every page, in two rows: on top, brand, four tabs, the open-alert count, the settings, who is signed in and sign out; beneath, the sub-tabs of the page's tab. Under both rows, an availability banner for each plane the server cannot reach.
 
 - The consumer provides the pages the person's grants reach, the open-alert count and the person's name and highest role.
 - The current page is `.here`: `fg` with an `accent` underline. Every other link is `dim`.

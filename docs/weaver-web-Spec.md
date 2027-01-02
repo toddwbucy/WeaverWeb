@@ -7825,13 +7825,9 @@ or save a whole loop as a wire file." A name an object version bears saves its n
 step removed or not (`loop_object::drawn`). A step stands where its name's latest removal act is
 not a removal.
 
-**What Claude Code is told of a step's asks** (`surfaces::contracts`,
-`surfaces::step_contracts`): each ask of a step's legs is named with what answers it and the
+**What Claude Code is told of a step's asks** (`surfaces::step_contracts`): each ask of a step's legs is named with what answers it and the
 contracts behind it by their document IDs, as `weaver-harness-loop-contract` section 2.2 says.
-Weaver Web carries the documents, byte for byte from WeaverAgent's main `28631568` (the organ
-channel's from `982f5264`), with each one's status, version and digest held to the copy;
-`weaver-gate-world-contract` is listed and not carried, since it names a box's own accounts and
-groups.
+Weaver Web carries that one contract, and a test holds each landing to its words.
 
 **The system prompt's box** stands on the Prepare state page (the prompt box, child 3;
 `surfaces::prompt_box`). Setting up an agent is administrative, so the prompt goes
@@ -8776,16 +8772,6 @@ tag: perturbation
 edge: asserts
 from: weaver-web
 to: web-claude-code-conversation-is-drawn-from-the-store
-```
-
-```graph
-node: web-each-contract-the-board-names-is-carried-or-said-not-carried
-kind: assertion
-tag: perturbation
-
-edge: asserts
-from: weaver-web
-to: web-each-contract-the-board-names-is-carried-or-said-not-carried
 ```
 
 ```graph
@@ -18855,7 +18841,6 @@ ran.
 | both app prompts say the console stands on the agent's Claude Code page and the Prepare state page as one conversation, the note's `Asked from:` line, the note the same whichever page asked and `proposed-state.json` read back from either (sections 2.16, 6.4) | `src/claude/run.rs`, `both_prompts_say_the_console_stands_on_two_pages`: drop the passage from the development text, and the test fails (measured 2026-12-11) |
 | a development run given each source copy the config names to read and denied every write to it by `//` and its absolute path, an app run given none; the copies named, absolute and apart from the writable folders; what a run knew taken at its send and answered with it, the memory's digests and the copies' commits in development alone; the console landing it on the turn where it is of its shape and the turn's mode, and drawing it in one line; the unit's `ReadOnlyPaths=` naming the copies and its address lines one each (sections 2.16, 6.3 and 8.4) | perturbations, each measured 2026-12-05: in `src/claude_tests.rs`, `a_development_run_reads_the_sources_and_its_answer_says_what_it_knew`: deny the copies with one `/`, and the denials name no absolute path; key the memory by the folder's name alone, and the agent memory's digest is none; take any `COMMIT` text as a commit, and the copy whose `COMMIT` is not one names it; `a_configs_source_copies_are_named_absolute_and_apart`: drop the check that a copy stands apart, and a copy within the drafts passes; in `src/claude_column_tests.rs`, `a_turn_records_what_its_run_knew_and_draws_it_in_one_line`: land the provenance unchecked, and the malformed one fails the turn's write; draw no line, and the box says nothing of what the run knew; in `src/claude_units_tests.rs`, `weaver_claudes_unit_carries_every_directive_spec_8_4_names`: drop `ReadOnlyPaths=@SOURCE_COPIES@`, and it fails; `a_configs_source_copies_are_named_absolute_and_apart` too: compare the paths as written alone, and a copy linked to the drafts passes |
 | `memory` reading Claude Code's user-level memory and, with an agent, the files of its memory of that agent's folder, never following a link and carrying text within its bounds; the two views, the shared on IAM's Claude Code page and the agent's in the Claude Code panel, each its page's post at its load, one ask and one record, the text escaped, for the admin alone (sections 2.16 and 6.3) | perturbations, each measured 2026-12-05: in `src/claude_tests.rs`, `memory_reads_claudes_memory_read_only`: follow links, and the link's target is read through it; carry text past the bound, and the large file's text is answered; in `src/claude_column_tests.rs`, `claudes_memory_is_shown_read_only_in_two_views`: draw the shared memory in the agent's view, and the agent's file is missing; escape nothing, and the text is markup; drop the panel's hook, and the page loads no view; drop IAM's, and its page loads none; in `src/claude_tests.rs`, `memory_reads_claudes_memory_read_only` too: follow a linked memory folder, and its files are listed; leave `cut` unset for a file's text past its bound, and the answer says nothing was left out; in `src/claude_column_tests.rs`, `claudes_memory_is_shown_read_only_in_two_views` too: answer the bare fragment without htmx, and the post has no page or way back |
-| each contract of the platform is carried byte for byte at WeaverAgent's main `28631568` (the organ channel's at `982f5264`), its digest, document ID, status and version checked against the copy, or, the gate-world contract alone, listed and said not carried with why (section 6.3) | perturbations in `src/surfaces/contracts.rs`, `every_carried_copy_is_the_document_at_its_pin`: change one byte of a carried copy, and its digest fails |
 | a step stands on its name and its symbol alone: its ends and legs may be empty; code held against it is not compared on its ends or asks; an object's card still needs both ends and a leg (section 6.3) | perturbation in `src/store/loop_object.rs`, `a_steps_card_stands_on_its_symbol_alone`: compare a coded end against an empty drawn end, or asks against a step with no legs, and a difference is named (measured 2026-12-08) |
 | an end a drawn card leaves empty is its wires': the lowest-numbered flow wire into it gives its start and the lowest-numbered flow wire out of it its end, read at the save, never stored on the card; a card its wires do not complete refused 422 with its start, its end and a leg together before either read, the form checking the card's shape alone; the filled card is checked whole, its length among it, a card the wires make too long refused 422 with the bound's sentence and never a fault; a card whose wires would take an end from a step named for a fixed piece refused; a step placed with no ends, its asks then drawn, wired from `turn-in` and to `turn-ends`, takes the save and lands an object from `turn-in` to `turn-ends`, its own card keeping its ends empty (section 6.3) | perturbations in `src/loop_tie_tests.rs`: `a_step_with_no_ends_takes_its_draft_by_its_wires`: take no end from the wires at the save, and the last save is refused; write the filled ends onto the step's card at the save, and the test fails; `a_card_too_long_once_its_wires_fill_it_is_refused_as_input`: take the filled card without checking it whole, and the save answers 500; `a_card_wired_from_a_step_named_for_a_fixed_piece_is_refused`: take every end the wires give, and the save lands (each measured 2026-12-08, CodeRabbit on #384, rounds 3 to 5) |
 | each ask a step's legs name is said with what answers it and the contracts behind it, as the carried loop contract's closed list and its words say, the list a constant held to the copy's table; an ask outside the list flagged, `classify` and `score` as the harness's own (section 6.3) | perturbations in `src/surfaces/step_contracts.rs`, `the_closed_list_is_the_carried_copys_table`: write `decode` in `shape`'s place, and it fails; `each_ask_lands_where_the_carried_loop_contract_says`: land `decode` on the state member's contract, and it fails; `an_ask_outside_the_closed_list_is_flagged`: give every ask a landing, and `turn` is not flagged |

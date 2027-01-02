@@ -104,7 +104,6 @@ pub fn flag(ask: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::surfaces::contracts;
 
     fn copy() -> String {
         let text = std::str::from_utf8(crate::claude::fixtures::CONTRACT).unwrap();
@@ -139,9 +138,10 @@ mod tests {
     }
 
     /// **Each ask lands where the carried loop contract says** (Spec 6.3):
-    /// every ask of the closed list has a landing, each contract it names
-    /// is one `surfaces::contracts` holds, and the words it cites are in
-    /// the copy.
+    /// every ask of the closed list has a landing, the words it cites are
+    /// in the copy, and each contract those words name is one the landing
+    /// names. The copy names each of them but the gate's, whose part of a
+    /// pass the loop never sees.
     ///
     /// Perturbation: land `decode` on the state member's contract, and its
     /// words name the decode contract, which the landing does not.
@@ -153,13 +153,14 @@ mod tests {
             let evidence = l.evidence.split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(copy.contains(&evidence), "{ask}: {evidence}");
             for id in l.contracts {
-                assert!(contracts::contract(id).is_some(), "{ask}: {id}");
+                assert!(
+                    copy.contains(&format!("`{id}`")) || *id == "weaver-harness-gate-contract",
+                    "{ask}: {id}"
+                );
             }
             // Where the copy's words name a contract, the landing names it.
-            for c in contracts::CONTRACTS.iter() {
-                if l.evidence.contains(c.id) {
-                    assert!(l.contracts.contains(&c.id), "{ask}: {}", c.id);
-                }
+            for said in l.evidence.split('`').filter(|w| w.ends_with("-contract")) {
+                assert!(l.contracts.contains(&said), "{ask}: {said}");
             }
         }
         assert_eq!(

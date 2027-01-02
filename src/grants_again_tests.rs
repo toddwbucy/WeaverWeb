@@ -505,7 +505,8 @@ async fn a_connection_closing_to_read_the_grants_takes_no_new_work() {
 /// 2.13; issue #473): an admin-con that lacks a line in its ceiling is
 /// offered the close. The replay's line and the keeping's are counted only
 /// where its hello stated them, since its next hello would not declare them
-/// either. A grant that names no admin line counts nowhere. The enrollment's
+/// either, and an appliance that has no agent yet carries the lifecycle verbs
+/// alone. A grant that names no admin line counts nowhere. The enrollment's
 /// two lines count for a person who holds `install-loop`, since no role names
 /// them.
 ///
@@ -545,6 +546,10 @@ async fn only_the_lines_this_connection_carries_are_counted() {
         };
         let granted = std::collections::BTreeSet::from([grant.to_owned(), "turn".to_owned()]);
         for stated in [true, false] {
+            // One reading serves a line that needs no capability.
+            if !stated && needs.is_none() {
+                continue;
+            }
             let mut capabilities = vec![capability::CLOSE_SHOW.to_owned()];
             if let Some(needs) = needs.filter(|_| stated) {
                 capabilities.push(needs.to_owned());
@@ -555,18 +560,8 @@ async fn only_the_lines_this_connection_carries_are_counted() {
                     .await;
             admin_con = admission(dialed, &["show"]).await;
             // The admission's own `show` lands before the check reads it.
-            let until = tokio::time::Instant::now() + Duration::from_secs(5);
-            let offered = loop {
-                match o.rig.listener.grants_again_offered(&id, &granted) {
-                    Err(GrantsAgain::Busy | GrantsAgain::NotConnected)
-                        if tokio::time::Instant::now() < until =>
-                    {
-                        tokio::time::sleep(Duration::from_millis(20)).await;
-                    }
-                    offered => break offered,
-                }
-            };
-            if stated || needs.is_none() {
+            let offered = settled(&o.rig, &id, &granted).await;
+            if stated {
                 assert!(offered.is_ok(), "{line} under {needs:?}: {offered:?}");
             } else {
                 assert_eq!(
@@ -575,6 +570,39 @@ async fn only_the_lines_this_connection_carries_are_counted() {
                     "{line} without {needs:?}"
                 );
             }
+        }
+    }
+    // An appliance that has no agent yet states no feed: it carries the
+    // lifecycle verbs alone.
+    drop(admin_con);
+    let _admin_con = Connector::redial_saying(&o.admin_config, &[], None, None).await;
+    for (line, offered) in [
+        ("validate", Ok(())),
+        ("install-loop", Err(GrantsAgain::NothingOutside)),
+        ("check-model", Err(GrantsAgain::NothingOutside)),
+    ] {
+        let granted = std::collections::BTreeSet::from([line.to_owned()]);
+        let said = settled(&o.rig, &id, &granted).await.map(|_| ());
+        assert_eq!(said, offered, "{line}");
+    }
+}
+
+/// What the listener answers on `granted` once the connection is ready and
+/// no ask is outstanding.
+async fn settled(
+    rig: &Rig,
+    id: &AgentId,
+    granted: &std::collections::BTreeSet<String>,
+) -> Result<i64, GrantsAgain> {
+    let until = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        match rig.listener.grants_again_offered(id, granted) {
+            Err(GrantsAgain::Busy | GrantsAgain::NotConnected)
+                if tokio::time::Instant::now() < until =>
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            offered => return offered,
         }
     }
 }

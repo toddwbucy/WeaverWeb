@@ -981,7 +981,6 @@ fn hello(plane: Plane) -> FromClient {
     FromClient::Hello {
         agent: "karl".into(),
         plane,
-        tail: None,
         door: admin.then_some(false),
         ceiling: admin.then(Vec::new),
         no_transfer: None,

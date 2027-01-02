@@ -35,7 +35,6 @@ fn gate_hello(agent: &Registered) -> FromClient {
     FromClient::Hello {
         agent: agent.name.clone(),
         plane: Plane::Gate,
-        tail: None,
         ceiling: None,
         door: None,
         no_transfer: None,

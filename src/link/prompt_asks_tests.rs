@@ -22,7 +22,7 @@ use super::frames::{
 use super::listener::VerbError;
 use super::prompt_box::{PromptBack, PromptInstall, SaveHow, SaveName, SavePoints, SavePointsBack};
 use super::tests::{
-    Fake, Lab, Registered, SOON, nothing_sent, outcome_of, person_as, position, ran, show_answer,
+    Fake, Lab, Registered, SOON, nothing_sent, outcome_of, person_as, ran, show_answer,
 };
 use crate::store::AgentId;
 use serde_json::json;
@@ -57,7 +57,9 @@ const DIGEST: &str = "3f0a5c1e9b7d24680acebd13579f2468ace0bdf13579bdf2468ace0135
 /// up.
 async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], prompts: bool) -> Fake {
     let mut fake = lab.connect(&agent.admin).await;
+    fake.feeds(&agent.name);
     let mut capabilities = vec![
+        capability::FEED.to_owned(),
         capability::CLOSE_SHOW.to_owned(),
         capability::LOOP.to_owned(),
         capability::GATE.to_owned(),
@@ -68,9 +70,8 @@ async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], prompts: bool
     fake.send(FromClient::Hello {
         agent: agent.name.clone(),
         plane: Plane::Admin,
-        tail: Some(position(100)),
         ceiling: Some(ceiling.iter().map(|v| (*v).to_owned()).collect()),
-        door: Some(true),
+        door: Some(false),
         capabilities: Some(capabilities),
         no_transfer: None,
         uid: None,
@@ -91,7 +92,6 @@ async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], prompts: bool
     })
     .await;
     assert!(matches!(fake.recv().await, Some(ToClient::Landed { id: landed }) if landed == id));
-    fake.send(FromClient::CaughtUp).await;
     lab.wait_for(&agent.id, "connected", |a| a.admin.connected)
         .await;
     fake

@@ -17,7 +17,6 @@ use crate::agents_tests::{Connector, Rig, rig};
 use crate::host;
 use crate::link::admin_con::{self, AdminConConfig};
 use crate::link::client::{Backoff, LinkStatus};
-use crate::link::fake_relay::FakeRelay;
 use crate::link::fake_service::{FakeService, Grants};
 use crate::link::frames::capability;
 use crate::link::listener::GrantsAgain;
@@ -25,8 +24,8 @@ use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::verbs_tests::{admission, operated_saying};
 
-/// The sixteen lines a version 6 service may grant.
-const SIXTEEN: [&str; 16] = [
+/// Fifteen of the lines that the service may grant.
+const FIFTEEN: [&str; 15] = [
     "show",
     "validate",
     "load",
@@ -39,15 +38,14 @@ const SIXTEEN: [&str; 16] = [
     "read-loop",
     "gate-request",
     "gate-adopt",
-    "seed",
     "read-prompt",
     "list-save-points",
     "check-model",
 ];
 
-/// The sixteen, as the row keeps a ceiling: sorted.
-fn sixteen() -> Vec<String> {
-    let mut lines: Vec<String> = SIXTEEN.iter().map(|l| (*l).to_owned()).collect();
+/// The fifteen, as the row keeps a ceiling: sorted.
+fn fifteen() -> Vec<String> {
+    let mut lines: Vec<String> = FIFTEEN.iter().map(|l| (*l).to_owned()).collect();
     lines.sort();
     lines
 }
@@ -59,12 +57,11 @@ const FAST: Backoff = Backoff {
     cap: Duration::from_millis(200),
 };
 
-/// **One agent's box, as the install lays it**: the fake service and its
-/// relay, admin-con's config in a temporary directory, and admin-con run
+/// **One agent's box, as the install lays it**: the fake service,
+/// admin-con's config in a temporary directory, and admin-con run
 /// as the binary runs it, its invoker chosen by the config.
 pub(crate) struct Laid {
     pub(crate) service: FakeService,
-    _relay: FakeRelay,
     _dir: tempfile::TempDir,
     stop: tokio::sync::watch::Sender<bool>,
     status: tokio::sync::watch::Receiver<LinkStatus>,
@@ -91,11 +88,6 @@ pub(crate) async fn lay_over(config: &str, service: FakeService, speaking: bool)
     use std::os::unix::fs::OpenOptionsExt;
 
     let dir = crate::test_dir::tempdir().unwrap();
-    let trace = dir.path().join("trace.ndjson");
-    std::fs::write(&trace, "").unwrap();
-    let mut relay = FakeRelay::new(&trace);
-    relay.start();
-    service.with(|s| s.relay = Some(relay.socket.clone()));
     let mut table: toml::Table = config.parse().unwrap();
     let key = table.remove("key").unwrap();
     let key_file = dir.path().join("admin-con.key");
@@ -136,7 +128,6 @@ pub(crate) async fn lay_over(config: &str, service: FakeService, speaking: bool)
         .unwrap();
     Laid {
         service,
-        _relay: relay,
         _dir: dir,
         stop,
         status,
@@ -244,12 +235,9 @@ async fn the_button_reads_the_grants_again() {
     let (ceiling, first) = row(&rig, &karl).await;
     assert_eq!(ceiling, Some(Vec::new()), "the hello declared none");
     // **Every line this connection can carry**, so that once read none is
-    // outside its ceiling. The fake service speaks a version below the
-    // replay's and the keeping's, so admin-con states neither, and the
-    // operator's two lines of them are not counted.
-    let mut every: Vec<String> = crate::link::admin_service::lines(u64::MAX)
+    // outside its ceiling.
+    let mut every: Vec<String> = crate::link::admin_service::lines()
         .into_iter()
-        .filter(|line| !matches!(*line, "replay" | "keep-save-points"))
         .map(str::to_owned)
         .collect();
     every.sort();
@@ -341,11 +329,11 @@ async fn a_held_ask_refuses_the_press() {
 /// **An empty ceiling is read again by itself, and only from a speaking
 /// service** (Spec 7.2): with the retry's first wait short, an admin-con
 /// admitted on an empty ceiling is closed and says hello again, and the
-/// sixteen granted since are on the row with no press; an admin-con laid
+/// fifteen granted since are on the row with no press; an admin-con laid
 /// with no service socket, which states no capability, is never closed.
 ///
 /// Perturbation (measured 2026-12-11): pull no close in
-/// `Inner::close_to_read_grants`, and the ceiling never holds sixteen
+/// `Inner::close_to_read_grants`, and the ceiling never holds fifteen
 /// lines; spawn the retry for any empty ceiling, and the second agent's
 /// incarnation moves.
 #[tokio::test]
@@ -365,8 +353,8 @@ async fn an_empty_ceiling_is_read_again_by_itself() {
     assert_eq!(row(&rig, &jane).await.0, Some(Vec::new()));
     speaking
         .service
-        .with(|s| s.grants = Grants::List(SIXTEEN.iter().map(|g| (*g).to_owned()).collect()));
-    assert_eq!(ceiling_of(&rig, &karl, 16).await, sixteen());
+        .with(|s| s.grants = Grants::List(FIFTEEN.iter().map(|g| (*g).to_owned()).collect()));
+    assert_eq!(ceiling_of(&rig, &karl, 15).await, fifteen());
 
     // Past many of the retry's first waits, the silent agent stands.
     tokio::time::sleep(Duration::from_millis(800)).await;
@@ -400,13 +388,13 @@ async fn an_empty_ceiling_is_read_again_soon_while_a_build_waits() {
     let speaking = lay(&config, &[], true).await;
     speaking
         .service
-        .with(|s| s.grants = Grants::List(SIXTEEN.iter().map(|g| (*g).to_owned()).collect()));
+        .with(|s| s.grants = Grants::List(FIFTEEN.iter().map(|g| (*g).to_owned()).collect()));
     tokio::time::sleep(Duration::from_millis(800)).await;
     assert_eq!(row(&rig, &karl).await.0, Some(Vec::new()), "a longer wait");
 
     let soon = rig.listener.look_soon(&id);
     assert!(soon.is_some());
-    assert_eq!(ceiling_of(&rig, &karl, 16).await, sixteen());
+    assert_eq!(ceiling_of(&rig, &karl, 15).await, fifteen());
 }
 
 /// **The close is the server's own** (Spec 2.14): an admin-con closed to
@@ -422,10 +410,10 @@ async fn reading_the_grants_again_loses_no_contact() {
     };
     let (_, first) = row(&rig, &karl).await;
     laid.service
-        .with(|s| s.grants = Grants::List(SIXTEEN.iter().map(|g| (*g).to_owned()).collect()));
+        .with(|s| s.grants = Grants::List(FIFTEEN.iter().map(|g| (*g).to_owned()).collect()));
     let (status, _) = press(&rig, &karl, &format!("/agents/{karl}"), &session).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    ceiling_of(&rig, &karl, 16).await;
+    ceiling_of(&rig, &karl, 15).await;
     assert_ne!(row(&rig, &karl).await.1, first);
     // The alerts' worker applies in order: give it time to land a raise.
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -486,7 +474,7 @@ async fn a_connection_closing_to_read_the_grants_takes_no_new_work() {
         Some(crate::link::listener::TransferAskError::NotConnected)
     );
     let granted: std::collections::BTreeSet<String> =
-        SIXTEEN.iter().map(|g| (*g).to_owned()).collect();
+        FIFTEEN.iter().map(|g| (*g).to_owned()).collect();
     assert_eq!(
         rig.listener.grants_again_offered(&id, &granted).err(),
         Some(crate::link::listener::GrantsAgain::NotConnected)
@@ -518,7 +506,6 @@ async fn only_the_lines_this_connection_carries_are_counted() {
         ("read-loop", Some(capability::LOOP)),
         ("gate-request", Some(capability::GATE)),
         ("gate-adopt", Some(capability::GATE)),
-        ("seed", Some(capability::PROMPT)),
         ("read-prompt", Some(capability::PROMPT)),
         ("list-save-points", Some(capability::PROMPT)),
         ("check-model", Some(capability::CHECK)),

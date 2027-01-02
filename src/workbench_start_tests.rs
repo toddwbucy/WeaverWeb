@@ -78,7 +78,6 @@ fn press(
 async fn install_taken(o: &mut Operated) -> (u64, Value) {
     loop {
         match o.admin_con.recv().await {
-            Some(ToClient::Ack { .. }) => {}
             Some(ToClient::InstallState {
                 id, sha256, bytes, ..
             }) => {

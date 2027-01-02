@@ -573,7 +573,7 @@ async fn a_message_never_goes_to_another_run() {
             serde_json::from_slice::<Value>(&body).unwrap()
         });
         reached.notified().await;
-        r.o.admin_con.send(line(seq, kind, run)).await;
+        r.o.admin_con.trace_unread(&line(seq, kind, run)).await;
         landed(&r, seq).await;
         release.notify_one();
         assert_eq!(sent.await.unwrap()["refused"], word);
@@ -749,7 +749,7 @@ async fn a_loads_own_line_names_the_run() {
         // One of an earlier run, landed late, names nothing.
         ("load", RUN, None),
     ] {
-        r.o.admin_con.send(line(seq, kind, run)).await;
+        r.o.admin_con.trace_unread(&line(seq, kind, run)).await;
         seq += 1;
         landed(&r, seq - 1).await;
         assert_eq!(
@@ -776,23 +776,15 @@ async fn landed(r: &Rig, seq: u64) {
     }
 }
 
-fn line(seq: u64, kind: &str, run: &str) -> FromClient {
-    FromClient::Event {
-        position: crate::link::frames::Position {
-            generation: "g-1".into(),
-            offset: seq * 100,
-            digest: format!("d{seq}"),
-        },
+fn line(seq: u64, kind: &str, run: &str) -> crate::traceview::TraceEvent {
+    crate::traceview::TraceEvent {
+        seq,
+        mark: None,
+        run: Some(run.into()),
+        turn: None,
+        kind: Some(kind.into()),
+        raw: json!({"kind": kind, "run": run, "wall_ms": seq, "payload": {}}),
         replayed: false,
-        event: crate::traceview::TraceEvent {
-            seq,
-            mark: None,
-            run: Some(run.into()),
-            turn: None,
-            kind: Some(kind.into()),
-            raw: json!({"kind": kind, "run": run, "wall_ms": seq, "payload": {}}),
-            replayed: false,
-        },
     }
 }
 

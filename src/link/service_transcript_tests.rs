@@ -1,32 +1,18 @@
 //! conforms: web-the-service-transcript-is-its-pin
 //!
 //! **The service's kept transcript** (`weaver-admin-operator-contract`
-//! section 8.10): WeaverAgent's own transcript of its service, versions 1 to
-//! 11, 13 and 14, as `weaver-connectors` holds it at the pin. admin-con speaks
-//! version 14, as the transcript does: its one opening refused
-//! `version_unknown` asks 12 and names 1 to 11, 13 and 14. Each line is one JSON
-//! object: the `case`, who sent the line (`connector`, `service`, or, for
-//! the one intake, `root` and `worker`), and the `line` itself.
+//! section 8.10): WeaverAgent's own transcript of its service, which speaks
+//! version 14 alone, as `weaver-connectors` holds it at the pin. Each line is
+//! one JSON object: the `case`, who sent the line (`connector`, `service`, or,
+//! for the one intake, `root` and `worker`), and the `line` itself.
 //!
-//! It is read four ways: every line a connector sends that this
-//! repository's types can say is said byte for byte; every line the service
-//! sends parses to this repository's type for it, version 5's answers to the
-//! model's check read as the check's outcomes, version 6's to the seed as
-//! the seed's, version 7's final lines with the run's time, version 8's
-//! as the schema's lay and the state's install, version 9's as a held
-//! turn's answer, the tables' install and a channel's conversation,
-//! version 10's as the loops by name, listed and removed, and version 11's
-//! as the trace's settings; admin-con's own invoker, asking a verb at
-//! version 7, asking the model's check, the state's seed, version 4's three
-//! reads and a restore, and at version 8 the schema's lay, the state's
-//! install and the seed on its alias, at version 9 a held turn's answer, the
-//! tables' install and a channel's conversation, at version 10 a loop
-//! installed, read, listed and removed by name, and at version 11 the
-//! trace's settings, of a server that answers from the transcript alone,
-//! sends exactly the transcript's lines and the frames of the digests its
-//! lines name; and admin-con's own client of the feed, of the same server,
-//! sends the transcript's `from` and `taken` and reads its feed whole. The
-//! listener's catch keeps the same feed in `catch_tests`.
+//! It is read two ways here, and by `weaver-connectors`' own tests for every
+//! line a connector sends: every line the service sends parses to the type the
+//! server reads it by, with the check of a model, the state's install and the
+//! loops read as the pages read them; and admin-con's own client of the feed,
+//! of a server that answers from the transcript alone, sends the transcript's
+//! `from` and `taken` and reads its feed whole. The listener's catch keeps the
+//! same feed in `catch_tests`.
 //!
 //! **The transcript's service is WeaverAgent's under test**, whose buffer
 //! runs from 32768 to 65536 bytes, below the contract's least of 33554432
@@ -42,18 +28,27 @@ use super::feed::{self, Dial, Got, Untaken};
 use super::tests::SOON;
 use weaver_connectors::link::service_transcript::*;
 
+/// **The feed's connection of the transcript**: what the service sent after
+/// `open`, in order, and its `open` first.
+fn feed_lines() -> Vec<Said> {
+    let feed = said().into_iter().skip_while(|s| s.case != "feed");
+    feed.filter(|s| s.from == "service").collect()
+}
+
+/// **The numbered lines of the transcript's feed**, 1 to 4, as the service sent
+/// them: `feed`, `run`, `event` and `end`.
+pub(super) fn numbered() -> Vec<Vec<u8>> {
+    feed_lines()
+        .into_iter()
+        .filter(|s| s.case != "feed again" && s.line.starts_with("{\"n\":"))
+        .map(|s| s.line.into_bytes())
+        .collect()
+}
+
 /// **Every service line parses to this repository's type for it**: an
 /// answer to an opening as the opening's answer, a log connection's lines as
-/// log lines, and every other as a control line; version 4's lines read as
-/// what they are: the versions spoken up to 4, the grants within the
-/// fifteen, `prompt` answering none, the listing a `ran` of
-/// `list-save-points`, and the restore a `ran` of `restore` at exit 1; and
-/// version 5's: the grants within the sixteen, the model's check a `ran` of
-/// `check-model` read as the check's outcome (checked, a mismatch and an
-/// unread base, its reason one of the contract's words), and the check
-/// asked at version 4 refused as an ask unknown; and version 11's: what
-/// stands for the agent and the two refusals of `trace_full`. The feed's
-/// lines are its client's to read, below.
+/// log lines, and every other as a control line, each case's answer read as
+/// what it is. The feed's lines are its client's to read, below.
 ///
 /// Perturbation (measured 2026-12-05): spell `ControlLine::Prompt` under
 /// another tag, and the prompt's none fails to parse.
@@ -87,14 +82,12 @@ fn every_service_line_parses() {
             opening = false;
             let answer: OpeningAnswer = serde_json::from_str(&s.line)
                 .unwrap_or_else(|e| panic!("{}: {e}: {}", s.case, s.line));
-            // **The transcript is of a version 14 service**, so the one
-            // opening refused, which asked 12, names 14 as the highest, the
-            // version admin-con asks.
+            // **The transcript's service speaks version 14 alone**, the
+            // version admin-con asks, and says so to an opening of another.
             if let OpeningAnswer::Refused(r) = &answer
                 && let Some(versions) = &r.versions
             {
-                assert_eq!(versions.iter().max(), Some(&admin_service::VERSION));
-                assert_eq!(*versions, (1..=11).chain([13, 14]).collect::<Vec<u64>>());
+                assert_eq!(*versions, [admin_service::VERSION]);
             }
             continue;
         }
@@ -117,11 +110,12 @@ fn every_service_line_parses() {
             .map(|(_, l)| l)
             .collect()
     };
-    match of("grants at version 4")[..] {
+    match of("grants")[..] {
         [ControlLine::Grants { verbs }] => {
-            let lines = admin_service::lines(4);
             assert!(
-                verbs.iter().all(|v| lines.contains(&v.as_str())),
+                verbs
+                    .iter()
+                    .all(|v| admin_service::lines().contains(&v.as_str())),
                 "{verbs:?}"
             );
         }
@@ -151,17 +145,6 @@ fn every_service_line_parses() {
         of("install prompt not granted")[..],
         [ControlLine::Refused(r)] if r.word == admin_service::word::NOT_GRANTED
     ));
-    match of("grants at version 5")[..] {
-        [ControlLine::Grants { verbs }] => {
-            let lines = admin_service::lines(5);
-            assert!(
-                verbs.iter().all(|v| lines.contains(&v.as_str())),
-                "{verbs:?}"
-            );
-            assert!(verbs.iter().any(|v| v == "check-model"), "{verbs:?}");
-        }
-        ref other => panic!("{other:?}"),
-    }
     use crate::store::model_check::{CheckOutcome, reason_said};
     let checked = |case: &str| -> CheckOutcome {
         match of(case)[..] {
@@ -203,22 +186,7 @@ fn every_service_line_parses() {
         }
         other => panic!("{other:?}"),
     }
-    assert!(matches!(
-        of("check model at version 4")[..],
-        [ControlLine::Refused(r)] if r.word == admin_service::word::ASK_UNKNOWN
-    ));
-    match of("grants at version 6")[..] {
-        [ControlLine::Grants { verbs }] => {
-            let lines = admin_service::lines(6);
-            assert!(
-                verbs.iter().all(|v| lines.contains(&v.as_str())),
-                "{verbs:?}"
-            );
-            assert!(verbs.iter().any(|v| v == "seed"), "{verbs:?}");
-        }
-        ref other => panic!("{other:?}"),
-    }
-    // **The seed's answer names the contract's example as this server
+    // **The install's answer names the contract's example as this server
     // writes it**: the prompt's digest and length, and each entry's key,
     // digest and length in the order sent, as the door checks them.
     let prompt = "You are a careful assistant.";
@@ -228,9 +196,9 @@ fn every_service_line_parses() {
     ];
     let frame = crate::state_value::seed_frame_bytes(prompt, kept);
     let sha = |text: &str| admin_service::sha256_hex(text.as_bytes());
-    match of("state seeded")[..] {
+    match of("state installed")[..] {
         [ControlLine::Started { .. }, ControlLine::Ran(ran)] => {
-            assert_eq!((ran.verb.as_str(), ran.exit_code), ("seed", 0));
+            assert_eq!((ran.verb.as_str(), ran.exit_code), ("install-state", 0));
             let answer = &ran.answer;
             assert_eq!(answer["kind"], "state_seeded");
             assert_eq!(answer["sha256"], sha(prompt));
@@ -257,7 +225,7 @@ fn every_service_line_parses() {
     }
     match of("state refused: entries")[..] {
         [ControlLine::Started { .. }, ControlLine::Ran(ran)] => {
-            assert_eq!((ran.verb.as_str(), ran.exit_code), ("seed", 1));
+            assert_eq!((ran.verb.as_str(), ran.exit_code), ("install-state", 1));
             let outcome = crate::link::frames::VerbOutcome {
                 verb: ran.verb.clone(),
                 agent: "a1".into(),
@@ -274,61 +242,30 @@ fn every_service_line_parses() {
         }
         ref other => panic!("{other:?}"),
     }
-    assert!(matches!(
-        of("length outside the four framed asks")[..],
-        [ControlLine::Refused(r)] if r.word == admin_service::word::ASK_MALFORMED
-    ));
-    assert!(matches!(
-        of("seed state at version 5")[..],
-        [ControlLine::Refused(r)] if r.word == admin_service::word::ASK_UNKNOWN
-    ));
-    // **Version 7's final lines carry the run's time** (WeaverAgent's
-    // #771): `ran` and `fault` name `started_ms` and `elapsed_ms`, a `run`
-    // answer's `ended` at 7 names them, and the same `ended` at 6 names
-    // neither, rendered at the asking connection's version.
-    match of("verb ran with its time")[..] {
+    // **A final line carries the run's time**: `ran` and `fault` name
+    // `started_ms` and `elapsed_ms`, and a `run` answer's `ended` names them.
+    let time = (1795651200000, 1840);
+    match of("verb ran")[..] {
         [ControlLine::Started { .. }, ControlLine::Ran(ran)] => {
-            assert_eq!(
-                (ran.verb.as_str(), ran.started_ms, ran.elapsed_ms),
-                ("load", Some(1795651200000), Some(1840))
-            );
+            assert_eq!(ran.verb, "load");
+            assert_eq!((ran.started_ms, ran.elapsed_ms), time);
         }
         ref other => panic!("{other:?}"),
     }
-    match of("verb fault with its time")[..] {
+    match of("verb fault")[..] {
         [ControlLine::Started { .. }, ControlLine::Fault(fault)] => {
-            assert_eq!(
-                (fault.verb.as_str(), fault.started_ms, fault.elapsed_ms),
-                ("unload", Some(1795651200000), Some(1840))
-            );
+            assert_eq!(fault.verb, "unload");
+            assert_eq!((fault.started_ms, fault.elapsed_ms), time);
         }
         ref other => panic!("{other:?}"),
     }
-    match of("run ended at version 7")[..] {
+    match of("run ended")[..] {
         [ControlLine::Run(run)] => match &run.ended {
-            Some(admin_service::Final::Fault(f)) => {
-                assert_eq!(
-                    (f.started_ms, f.elapsed_ms),
-                    (Some(1795651200000), Some(1840))
-                )
+            Some(admin_service::Final::Ran(ran)) => {
+                assert_eq!((ran.started_ms, ran.elapsed_ms), time)
             }
             other => panic!("{other:?}"),
         },
-        ref other => panic!("{other:?}"),
-    }
-    // **Version 8's lines read as the schema's lay and the state's
-    // install** (section 8.16): the grants within the eighteen, a lay laid
-    // and a lay refused, each a `ran` of `lay-schema`, the install a `ran`
-    // of `install-state`, and the seed on its alias a `ran` of `seed`.
-    match of("grants at version 8")[..] {
-        [ControlLine::Grants { verbs }] => {
-            let lines = admin_service::lines(8);
-            assert_eq!(lines.len(), 18);
-            assert!(
-                verbs.iter().all(|v| lines.contains(&v.as_str())),
-                "{verbs:?}"
-            );
-        }
         ref other => panic!("{other:?}"),
     }
     for (case, exit, kind) in [
@@ -342,43 +279,6 @@ fn every_service_line_parses() {
             }
             ref other => panic!("{case}: {other:?}"),
         }
-    }
-    for (case, verb) in [
-        ("state installed", "install-state"),
-        ("seed state as the alias", "seed"),
-    ] {
-        match of(case)[..] {
-            [ControlLine::Started { .. }, ControlLine::Ran(ran)] => {
-                assert_eq!((ran.verb.as_str(), ran.exit_code), (verb, 0));
-                assert_eq!(ran.answer["kind"], "state_seeded");
-            }
-            ref other => panic!("{case}: {other:?}"),
-        }
-    }
-    match of("run ended at version 6")[..] {
-        [ControlLine::Run(run)] => match &run.ended {
-            Some(admin_service::Final::Fault(f)) => {
-                assert_eq!((f.started_ms, f.elapsed_ms), (None, None))
-            }
-            other => panic!("{other:?}"),
-        },
-        ref other => panic!("{other:?}"),
-    }
-    // **Version 9's lines read as a held turn's answer, the tables'
-    // install and a channel's conversation** (sections 8.17 to 8.19): the
-    // grants within the twenty-two, each answer a `ran` of its line, and a
-    // conversation holding a space refused `ask_malformed`.
-    match of("grants at version 9")[..] {
-        [ControlLine::Grants { verbs }] => {
-            let lines = admin_service::lines(9);
-            assert_eq!(lines.len(), 22);
-            assert!(
-                verbs.iter().all(|v| lines.contains(&v.as_str())),
-                "{verbs:?}"
-            );
-            assert!(verbs.iter().any(|v| v == "set-conversation"), "{verbs:?}");
-        }
-        ref other => panic!("{other:?}"),
     }
     for (case, verb, exit, kind) in [
         ("held turn released", "release-turn", 0, "turn_released"),
@@ -418,7 +318,7 @@ fn every_service_line_parses() {
             "{case}"
         );
     }
-    // **Version 10's lines read as the loops by name** (section 8.9): the
+    // **The loops read by name** (section 8.9): the
     // named install a `ran` of `install-loop` naming the loop and its cap,
     // the read's header naming the loop asked and framing bytes, a loop not
     // laid `none`, the list in name order within the contract's shapes, and
@@ -440,10 +340,9 @@ fn every_service_line_parses() {
             ControlLine::Started { .. },
             ControlLine::Loop(admin_service::LoopAnswer::Laid(header)),
         ] => {
-            assert_eq!(header.judge_at(10, "triage"), Ok(WIRES.len()));
+            assert_eq!(header.judge_for("triage"), Ok(WIRES.len()));
             assert_eq!(header.sha256, admin_service::sha256_hex(WIRES));
-            assert!(header.judge_at(10, "default").is_err());
-            assert!(header.judge_at(9, "triage").is_err());
+            assert!(header.judge_for("default").is_err());
         }
         ref other => panic!("{other:?}"),
     }
@@ -477,7 +376,7 @@ fn every_service_line_parses() {
             ref other => panic!("{case}: {other:?}"),
         }
     }
-    // **Version 11's control lines read as the trace's settings** (section
+    // **The trace's settings** (section
     // 8.5.4): what stands, whose sizes are the test service's own and so
     // outside the contract's shape; a size refused, naming the ceiling; and
     // an agent with no entry.
@@ -506,14 +405,14 @@ fn every_service_line_parses() {
             ref other => panic!("{case}: {other:?}"),
         }
     }
-    // **The seed's line names the example's frame**: its length and digest
+    // **The install's line names the example's frame**: its length and digest
     // are those of the frame this server writes for the example.
     let line = said()
         .into_iter()
-        .find(|s| s.case == "state seeded" && s.from == "connector")
+        .find(|s| s.case == "state installed" && s.from == "connector")
         .unwrap();
     match serde_json::from_str::<Ask>(&line.line).unwrap() {
-        Ask::SeedState { length, sha256, .. } => {
+        Ask::InstallState { length, sha256, .. } => {
             assert_eq!(length as usize, frame.len());
             assert_eq!(sha256, admin_service::sha256_hex(&frame));
         }
@@ -522,7 +421,7 @@ fn every_service_line_parses() {
 }
 
 /// **admin-con's client of the feed speaks the transcript's feed**: of the
-/// same server it opens the trace at version 11, asks from line 1, reads
+/// same server it opens the trace, asks from line 1, reads
 /// lines 1 to 3 as their bytes, each naming the digest of the line before
 /// it, reports line 3 taken, reads the `idle` and line 4, the run's end, and
 /// asking from line 1 again reads `gone` from line 4 and line 4 again; a
@@ -582,7 +481,6 @@ async fn the_feeds_client_speaks_the_transcripts_feed() {
         .map(|s| format!("{}\n", s.line).into_bytes());
     let fake = FakeService::start(&["show"], "idle");
     fake.with(|s| {
-        s.speaks = admin_service::FEED_VERSION;
         s.feeds.push_back(Served {
             open: whole.next().unwrap(),
             lines: whole.collect(),

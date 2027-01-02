@@ -97,8 +97,7 @@ pub struct Agent {
     pub constituents: Option<Vec<i32>>,
     pub constituents_at: Option<DateTime<Utc>>,
     /// The trace door's state, open or closed, with its date (Spec 2.12):
-    /// admin-con's word at admission and at every change after. Written by
-    /// the act that builds the relay client.
+    /// admin-con's word at admission and at every change after.
     pub trace_door: Option<bool>,
     pub trace_door_at: Option<DateTime<Utc>>,
     /// **When a `show` answering `in_transition` was seen** (Spec 2.12),

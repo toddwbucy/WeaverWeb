@@ -19,7 +19,7 @@ use tokio::io::AsyncWriteExt;
 use weaver_connectors::link::admin_con_rig::{GRACE, Running};
 use weaver_connectors::link::feed_rig::*;
 
-/// admin-con against the fake server, its service the fake at version 11.
+/// admin-con against the fake server, its service the fake.
 struct Rig {
     _server: FakeServer,
     fake: FakeService,
@@ -32,7 +32,7 @@ struct Rig {
 impl Rig {
     async fn start(feeds: Vec<Served>, idle: Duration, drain: Duration) -> Self {
         let server = FakeServer::start().await;
-        let fake = fake_at_11(&["show", "validate"]);
+        let fake = fake_feeding(&["show", "validate"]);
         fake.with(|s| {
             s.feeds = feeds.into();
             s.feed_idle = idle;
@@ -48,12 +48,10 @@ impl Rig {
             admin_socket: Some(fake.socket.clone()),
             models_dir: None,
             transfer_pace: Default::default(),
-            backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
             verb_bound: admin_con::VERB_BOUND,
             check_bound: admin_con::CHECK_BOUND,
             stop_grace: GRACE,
             grants_bound: Duration::from_secs(super::client::HELLO_SECS),
-            boundary_bound: admin_con::BOUNDARY_BOUND,
             drain_bound: drain,
             replay_waits: Default::default(),
         };
@@ -147,10 +145,14 @@ impl Rig {
     }
 }
 
-/// The I01 row's trace connection, its four lines.
-fn i01() -> (Served, Vec<Vec<u8>>) {
-    let recorded = fake_feed::load("I01-event_bytes_verbatim.ndjson");
-    let served = recorded.served("c2");
+/// **The I01 row's trace connection, its four lines.** The row was recorded at
+/// version 11, so it is opened as the service of today opens one.
+pub(super) fn i01() -> (Served, Vec<Vec<u8>>) {
+    let recorded = fake_feed::load("I01-event_bytes_verbatim.ndjson").served("c2");
+    let served = Served {
+        closes: recorded.closes,
+        ..served(recorded.lines)
+    };
     let lines = served
         .lines
         .iter()
@@ -181,15 +183,12 @@ async fn at_version_11_admin_con_relays_the_feed_whole_and_reports_taken_only_on
     )
     .await;
     let FromClient::Hello {
-        door,
-        tail,
-        capabilities,
-        ..
+        door, capabilities, ..
     } = &rig.hello
     else {
         panic!("not a hello");
     };
-    assert_eq!((*door, tail.is_none()), (Some(false), true));
+    assert_eq!(*door, Some(false));
     assert!(
         capabilities
             .as_ref()
@@ -208,11 +207,7 @@ async fn at_version_11_admin_con_relays_the_feed_whole_and_reports_taken_only_on
     })
     .await;
     match rig.next().await {
-        FromClient::Door {
-            open: true,
-            tail: None,
-            ..
-        } => {}
+        FromClient::Door { open: true, .. } => {}
         other => panic!("expected the door's opening, got {other:?}"),
     }
     match rig.next().await {
@@ -417,7 +412,6 @@ async fn the_server_names_the_next_line_and_takes_the_feed_only_where_stated() {
     let hello = |capabilities: Vec<String>| FromClient::Hello {
         agent: "karl".into(),
         plane: Plane::Admin,
-        tail: None,
         ceiling: Some(Vec::new()),
         door: Some(false),
         no_transfer: None,
@@ -442,7 +436,6 @@ async fn the_server_names_the_next_line_and_takes_the_feed_only_where_stated() {
     fake.send(FromClient::Door {
         open: true,
         wall_ms: 1,
-        tail: None,
     })
     .await;
     lab.wait_for(&karl.id, "the door open", |a| a.trace_door == Some(true))
@@ -790,8 +783,8 @@ async fn a_line_stored_between_connections_is_carried_again_and_taken() {
     rig.con.stop().await;
 }
 
-/// **A hello stating `feed` says its door closed, with no boundary**
-/// (Spec 7.11, 8): one stating it with the door open and a boundary is
+/// **A hello stating `feed` says its door closed**
+/// (Spec 7.11, 8): one stating it with the door open is
 /// refused as malformed.
 ///
 /// Perturbation: in the listener, drop the check. The hello is then
@@ -806,7 +799,6 @@ async fn a_hello_stating_feed_with_its_door_open_is_refused() {
     fake.send(FromClient::Hello {
         agent: "karl".into(),
         plane: Plane::Admin,
-        tail: Some(super::tests::position(100)),
         ceiling: Some(Vec::new()),
         door: Some(true),
         no_transfer: None,

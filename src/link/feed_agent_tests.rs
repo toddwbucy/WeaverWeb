@@ -4,12 +4,11 @@
 //! reached.
 
 use super::admin_con::{AdminConConfig, VERB_BOUND};
-use super::admin_con_tests::installed;
+use super::admin_con_tests::{installed, wait_shows};
 use super::admin_service::{self, Purpose, sha256_hex, word};
-use super::catch::{AGENT_BYTES, Config, TOTAL_BYTES, ZEROS};
+use super::catch::ZEROS;
 use super::fake_feed::Served;
 use super::fake_service::{Act, Script};
-use super::run_end_tests::wait_shows;
 use super::service_invoker::ServiceInvoker;
 use super::tests::{Lab, SILENCE, SOON};
 use crate::store::AgentId;
@@ -37,7 +36,6 @@ impl Feed {
     fn new(grants: &[&str], state: &str) -> Self {
         let service = Service::new(grants, state);
         service.fake.with(|s| {
-            s.speaks = admin_service::VERSION;
             s.feed_idle = IDLE;
         });
         let written = Written {
@@ -53,7 +51,7 @@ impl Feed {
         feed
     }
 
-    fn line(&self, member: &str, holds: Value) {
+    pub fn line(&self, member: &str, holds: Value) {
         let mut written = self.written.lock().unwrap();
         let prev = match written.last.strip_suffix(b"\n") {
             Some(line) => sha256_hex(line),
@@ -123,7 +121,7 @@ impl Feed {
     /// **The service takes no trace connection**: the door closes, and stays so.
     pub fn shut(&self) {
         let fake = &self.service.fake;
-        fake.refuse(Some(Purpose::Trace), word::RELAY_UNREACHABLE);
+        fake.refuse(Some(Purpose::Trace), word::FULL);
         fake.with(|s| s.close_feeds = true);
     }
 
@@ -136,8 +134,7 @@ impl Feed {
         };
         let idle = format!("{}\n", json!({"idle": {"next": next}})).into_bytes();
         self.service.fake.with(|s| {
-            let open =
-                json!({"open": {"version": admin_service::FEED_VERSION, "instance": s.instance}});
+            let open = json!({"open": {"version": admin_service::VERSION, "instance": s.instance}});
             s.feeds.push_back(Served {
                 open: format!("{open}\n").into_bytes(),
                 lines: vec![last, idle],
@@ -154,10 +151,11 @@ pub struct Agent {
     pub id: AgentId,
     pub con: Running,
     pub feed: Feed,
+    /// Its config's path, as admin-con was started on it.
+    pub path: std::path::PathBuf,
     /// How many verbs the admission and the door's opening ran.
     first: usize,
     _out: tempfile::TempDir,
-    _store: tempfile::TempDir,
 }
 
 impl Agent {
@@ -174,17 +172,10 @@ impl Agent {
         shape: impl FnOnce(&mut AdminConConfig),
     ) -> Option<Self> {
         let lab = Lab::open_with(silence).await?;
-        let store = crate::test_dir::tempdir().unwrap();
-        let config_of = Config {
-            dir: store.path().to_owned(),
-            agent_bytes: AGENT_BYTES,
-            total_bytes: TOTAL_BYTES,
-        };
-        lab.listener.catch_into(config_of).await.unwrap();
         let feed = Feed::new(grants, state);
         feed.run();
         let out = crate::test_dir::tempdir().unwrap();
-        let (id, path) = installed(&lab, &feed.service.fake.socket, out.path(), None).await;
+        let (id, path) = installed(&lab, &feed.service.fake.socket, out.path()).await;
         let mut cfg = config(&path);
         shape(&mut cfg);
         // The service's own client, and not the rig's wrapper of it, which
@@ -203,9 +194,9 @@ impl Agent {
             id,
             con,
             feed,
+            path,
             first,
             _out: out,
-            _store: store,
         })
     }
 

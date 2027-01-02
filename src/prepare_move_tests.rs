@@ -157,7 +157,7 @@ const SAVED: &str = "0005-20261216T140000Z.save-point";
 async fn rigged() -> Option<Operated> {
     rigged_with(
         &["show", "seed", "lay-schema", "install-state"],
-        &[capability::PROMPT, capability::SEED, capability::MOVE],
+        &[capability::PROMPT, capability::MOVE],
     )
     .await
 }
@@ -1124,7 +1124,7 @@ async fn a_row_out_of_the_laid_schema_is_refused_before_anything_is_sent() {
 async fn the_move_goes_only_to_a_connection_that_stated_move() {
     let Some(mut o) = rigged_with(
         &["show", "seed", "lay-schema", "install-state"],
-        &[capability::PROMPT, capability::SEED],
+        &[capability::PROMPT],
     )
     .await
     else {
@@ -1167,11 +1167,7 @@ async fn at_version_8_the_prompts_install_is_judged_on_install_state() {
         (&["show", "seed"][..], false),
         (&["show", "install-state"][..], true),
     ] {
-        let Some(mut o) = rigged_with(
-            ceiling,
-            &[capability::PROMPT, capability::SEED, capability::MOVE],
-        )
-        .await
+        let Some(mut o) = rigged_with(ceiling, &[capability::PROMPT, capability::MOVE]).await
         else {
             return;
         };

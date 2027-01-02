@@ -98,8 +98,8 @@ pub struct Raise {
     /// box's `admin.log`), `admin-con`, `gate-con` or `trace`.
     pub source: &'static str,
     /// **Raised once ever, never repeated or reopened**: a loss that
-    /// already happened, named by its subject, read again from a replay
-    /// or a backfill of the trace raises nothing.
+    /// already happened, named by its subject, read again from the
+    /// trace raises nothing.
     pub once: bool,
 }
 

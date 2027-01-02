@@ -18,7 +18,7 @@ use serde_json::json;
 use crate::admin_tests::{form, send_as, signed_in};
 use crate::chat_tests::chat_of;
 use crate::host;
-use crate::link::frames::{FromClient, Position, ToClient, VerbOutcome, capability};
+use crate::link::frames::{FromClient, ToClient, VerbOutcome, capability};
 use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
@@ -31,23 +31,15 @@ const HOLD_CEILING: &[&str] = &["show", "release-turn", "refuse-turn"];
 const SOON: Duration = Duration::from_secs(5);
 
 /// A `turn.path` record of the held turn in `run`, live, at `offset`.
-fn turn_path(offset: u64, run: &str, payload: serde_json::Value) -> FromClient {
-    FromClient::Event {
-        position: Position {
-            generation: "g1".into(),
-            offset,
-            digest: format!("d{offset}"),
-        },
+fn turn_path(offset: u64, run: &str, payload: serde_json::Value) -> TraceEvent {
+    TraceEvent {
+        seq: offset,
+        mark: None,
+        run: Some(run.into()),
+        turn: Some(TURN.into()),
+        kind: Some("turn.path".into()),
+        raw: json!({"kind": "turn.path", "run": run, "turn": TURN, "wall_ms": 1, "payload": payload}),
         replayed: false,
-        event: TraceEvent {
-            seq: offset,
-            mark: None,
-            run: Some(run.into()),
-            turn: Some(TURN.into()),
-            kind: Some("turn.path".into()),
-            raw: json!({"kind": "turn.path", "run": run, "turn": TURN, "wall_ms": 1, "payload": payload}),
-            replayed: false,
-        },
     }
 }
 
@@ -79,7 +71,6 @@ async fn operated_holding(ceiling: &[&str], holds: bool) -> Option<Operated> {
         capability::GATE,
         capability::PROMPT,
         capability::CHECK,
-        capability::SEED,
         capability::MOVE,
     ];
     if holds {
@@ -90,7 +81,9 @@ async fn operated_holding(ceiling: &[&str], holds: bool) -> Option<Operated> {
 
 /// The hold sent, and waited for until the listener holds it.
 async fn hold_sent(o: &mut Operated, offset: u64, payload: serde_json::Value) {
-    o.admin_con.send(turn_path(offset, RUN, payload)).await;
+    o.admin_con
+        .trace_unread(&turn_path(offset, RUN, payload))
+        .await;
     let id: AgentId = o.karl.parse().unwrap();
     let until = tokio::time::Instant::now() + SOON;
     while o.rig.listener.hold(&id).is_none() {
@@ -197,7 +190,7 @@ async fn the_panel_stands_above_the_composer_while_a_hold_stands() {
     );
 
     o.admin_con
-        .send(turn_path(
+        .trace_unread(&turn_path(
             210,
             RUN,
             json!({"state": "released", "line": "release-turn", "uid": 0}),
@@ -245,7 +238,7 @@ async fn a_hold_shows_what_its_record_carries() {
     assert!(decoded(column).contains("The agent's tripwire held this turn"));
 
     o.admin_con
-        .send(turn_path(
+        .trace_unread(&turn_path(
             210,
             RUN,
             json!({"state": "refused", "cause": "hold_ms"}),
@@ -425,7 +418,6 @@ async fn a_button_posts_the_held_ask_parsed_first() {
                 assert_eq!((run.as_str(), turn.as_str()), (RUN, TURN));
                 break id;
             }
-            Some(ToClient::Ack { .. }) => {}
             other => panic!("expected a held_turn, got {other:?}"),
         }
     };

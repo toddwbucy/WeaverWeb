@@ -38,13 +38,12 @@
 //! wait on the lock of a store that has just failed to answer (#151).
 //!
 //! **A store failure while landing anything on a connection closes it**
-//! with a typed refusal, through the normal teardown, the acknowledged
-//! position standing at the last success (Spec 7.2). The connector
-//! reconnects under the heartbeat's rule, the hello's answer names that
-//! position so the replay resends the failed event and everything after,
-//! and the admission's `show` is asked again; a pending ask whose answer
-//! could not be landed answers an error and never the outcome. So nothing
-//! is acknowledged that did not land and no lifecycle update is lost.
+//! with a typed refusal, through the normal teardown (Spec 7.2). The
+//! connector reconnects under the heartbeat's rule and the admission's
+//! `show` is asked again; a pending ask whose answer could not be landed
+//! answers an error and never the outcome. An event of the feed whose row
+//! was not written is read by `show` on the connection that stands, since
+//! the catch holds its line (Spec 7.11).
 
 use crate::adapters::gate::GateClose;
 use crate::alerting::{Alerts, Failure};
@@ -54,9 +53,9 @@ use crate::deadline::{self, Passed};
 use crate::link::admin_service::{self, KeepAsk, OnFull};
 use crate::link::authority::{Authority, fingerprint};
 use crate::link::frames::{
-    FromClient, KeptPrompt, LaidLoop, Line, LineReader, PAIR_PROTOCOL, Plane, Position, Principal,
-    Refusal, SetupAsk, ToClient, TraceFullRefused, TurnFault, UnkeptPrompt, UnknownPrompt,
-    VerbFault, VerbOutcome, WireBytes, capability, no_transfer,
+    FromClient, KeptPrompt, LaidLoop, Line, LineReader, PAIR_PROTOCOL, Plane, Principal, Refusal,
+    SetupAsk, ToClient, TraceFullRefused, TurnFault, UnkeptPrompt, UnknownPrompt, VerbFault,
+    VerbOutcome, WireBytes, capability, no_transfer,
 };
 use crate::link::held_turn::HeldTurnAnswer;
 use crate::link::keeping::{self, PersonKeeps};
@@ -624,9 +623,6 @@ struct LiveConnection {
     /// **The replays' streams on their way over this connection** (Spec
     /// 7.16), gone with it.
     crossings: Crossings,
-    /// **Whether this connection takes `trace_full`** (Spec 7.11): its hello
-    /// stated [`capability::FEED`], as `loops` is held.
-    feeds: bool,
     /// **Whether this admin connection takes a transfer** (Spec 8.3): its
     /// hello stated [`capability::TRANSFER`]. Fixed for its life.
     takes_transfer: bool,
@@ -673,8 +669,7 @@ impl LiveConnection {
     /// admin-con, whatever the grants.
     fn carried_lines(&self) -> Vec<&'static str> {
         use crate::link::admin_service as service;
-        // Version 0 names the eight alone.
-        let mut lines = service::lines(0);
+        let mut lines = service::VERBS.to_vec();
         let groups: [(bool, &[&str]); 9] = [
             (self.loops, &service::LOOP_LINES),
             (self.gates, &service::GATE_LINES),
@@ -1807,7 +1802,13 @@ impl Act {
                     person_id: person_id.to_owned(),
                 },
             },
-            Act::Turn(TurnText { text, .. }) => ToClient::Turn { id, text },
+            Act::Turn(TurnText { text, .. }) => ToClient::Turn {
+                id,
+                text,
+                conversation: None,
+                person: None,
+                run: None,
+            },
             Act::InstallLoop(LoopInstall {
                 sha256,
                 bytes,
@@ -2512,7 +2513,7 @@ type Pause = (AskPoint, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
 /// together, so a later version's lines move it in the same act. A bound
 /// that loosens refuses no hello it admitted before, and no stored row
 /// holds it.
-pub(crate) const CEILING_BOUND: usize = 25;
+pub(crate) const CEILING_BOUND: usize = 24;
 const VERB_NAME_BOUND: usize = 32;
 
 /// What landing a verb's answer did: wrote an observation on the row,
@@ -2558,7 +2559,9 @@ struct Inner {
     /// row while the first is answered is refused `busy`.
     describing: Mutex<HashSet<AgentId>>,
     windows: TraceViews,
-    acknowledged: Mutex<HashMap<AgentId, Position>>,
+    /// **The agents whose admin-con's last hello was older than the server
+    /// takes** (Spec 8), until one that is not is admitted.
+    too_old: Mutex<HashSet<AgentId>>,
     next_ask: AtomicU64,
     next_incarnation: AtomicI64,
     address: SocketAddr,
@@ -2713,6 +2716,9 @@ struct Inner {
     fault_next_land: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     stall_next_land: std::sync::atomic::AtomicBool,
+    /// No frame is written to any peer while it is set, as where none reads.
+    #[cfg(test)]
+    hold_writes: Arc<std::sync::atomic::AtomicBool>,
     /// The same lever on a verb's first record: the next one never
     /// completes, so its bound can be watched.
     #[cfg(test)]
@@ -2816,7 +2822,8 @@ struct Inner {
     /// `CLOSE_REASK`, which a test shortens.
     close_reask_ms: AtomicU64,
     /// **Each agent's held turn, read from its trace** (Spec 6.3, 7.10):
-    /// in memory alone, rebuilt from the backfill at a restart.
+    /// in memory alone, rebuilt at a restart from the lines that the catch
+    /// takes in again.
     holds: crate::link::hold::Holds,
     /// **What each agent last said of a replay** (Spec 7.16), in memory
     /// alone: the admission's `show` says it anew after a restart.
@@ -3190,7 +3197,7 @@ impl Listener {
                 next_ticketed: AtomicU64::new(0),
                 describing: Mutex::new(HashSet::new()),
                 windows: TraceViews::new(),
-                acknowledged: Mutex::new(HashMap::new()),
+                too_old: Mutex::default(),
                 next_ask: AtomicU64::new(1),
                 next_incarnation: AtomicI64::new(1),
                 address,
@@ -3268,6 +3275,8 @@ impl Listener {
                 fault_next_land: std::sync::atomic::AtomicBool::new(false),
                 #[cfg(test)]
                 stall_next_land: std::sync::atomic::AtomicBool::new(false),
+                #[cfg(test)]
+                hold_writes: Arc::default(),
                 #[cfg(test)]
                 stall_next_first: std::sync::atomic::AtomicBool::new(false),
                 #[cfg(test)]
@@ -3606,6 +3615,13 @@ impl Listener {
         .await?;
         *self.inner.catch.write().unwrap() = Some(catch);
         Ok(())
+    }
+
+    /// **The catch taken from the listener**, in a test of a server that
+    /// opened none.
+    #[cfg(test)]
+    pub(crate) fn catch_nothing(&self) {
+        *self.inner.catch.write().unwrap() = None;
     }
 
     /// **A `trace_full`'s send to `agent` held** until the returned
@@ -4075,14 +4091,18 @@ impl Listener {
             .map(|c| c.close_shows)
     }
 
-    /// **Whether the agent's live admin connection stated `feed`** (Spec
-    /// 7.11), so its trace is the catch's; `None` where no admin connection
-    /// stands ready.
-    pub fn feeds(&self, agent: &AgentId) -> Option<bool> {
+    /// **Whether the agent's admin-con stands admitted**, so its trace is
+    /// the catch's (Spec 7.11).
+    pub fn admitted(&self, agent: &AgentId) -> bool {
         let live = self.inner.live.lock().unwrap();
         live.get(&(agent.clone(), Plane::Admin))
-            .filter(|c| c.ready)
-            .map(|c| c.feeds)
+            .is_some_and(|c| c.ready)
+    }
+
+    /// **Whether the agent's appliance is older than the server takes** (Spec
+    /// 8), by its admin-con's last hello.
+    pub fn too_old(&self, agent: &AgentId) -> bool {
+        self.inner.too_old.lock().unwrap().contains(agent)
     }
 
     /// **The silence bound**, which a caller waiting for a verb's answer
@@ -4121,12 +4141,6 @@ impl Listener {
         &self.inner.windows
     }
 
-    /// The acknowledged position this process holds for an agent's trace
-    /// (Spec 7.2), or none.
-    pub fn acknowledged(&self, agent: &AgentId) -> Option<Position> {
-        self.inner.acknowledged.lock().unwrap().get(agent).cloned()
-    }
-
     /// Whether a connection is installed for the agent's plane.
     pub fn connected(&self, agent: &AgentId, plane: Plane) -> bool {
         self.inner
@@ -4158,6 +4172,23 @@ impl Listener {
         self.inner
             .close_reask_ms
             .store(gap.as_millis() as u64, Ordering::Relaxed);
+    }
+
+    /// **The agent's admin-con stops reading**: no frame more is written, and
+    /// this returns once its write queue is full, which `fill` fills by one
+    /// frame a call.
+    #[cfg(test)]
+    pub(crate) async fn writes_stand(&self, agent: &AgentId, mut fill: impl AsyncFnMut()) {
+        self.inner.hold_writes.store(true, Ordering::Relaxed);
+        let full = || {
+            let live = self.inner.live.lock().unwrap();
+            let conn = live.get(&(agent.clone(), Plane::Admin));
+            conn.expect("it is connected").tx.capacity() == 0
+        };
+        while !full() {
+            fill().await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     }
 
     /// Make the next store write of an observation never complete, once.
@@ -5463,13 +5494,7 @@ impl Inner {
                     agent,
                     TRACE_FULL,
                     audit::Principal::Server,
-                    |conn| {
-                        if conn.feeds {
-                            Ok(())
-                        } else {
-                            Err(AskError::NotConnected)
-                        }
-                    },
+                    |_| Ok(()),
                     |id| ToClient::TraceFull {
                         id,
                         on_full,
@@ -7043,12 +7068,17 @@ impl Inner {
         }
     }
 
-    fn next_arrival(&self) -> i64 {
-        self.arrival.fetch_add(1, Ordering::Relaxed) + 1
+    /// The agent's admin-con is older than the server takes: kept for its
+    /// page, and a gate-con that stands is closed.
+    fn found_too_old(&self, agent: &AgentId) {
+        self.too_old.lock().unwrap().insert(agent.clone());
+        if let Some(gate) = self.live.lock().unwrap().get(&(agent.clone(), Plane::Gate)) {
+            let _ = gate.close.send(true);
+        }
     }
 
-    fn acknowledged(&self, agent: &AgentId) -> Option<Position> {
-        self.acknowledged.lock().unwrap().get(agent).cloned()
+    fn next_arrival(&self) -> i64 {
+        self.arrival.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     /// Remove the connection from the live map if it is still the one
@@ -7280,8 +7310,8 @@ impl LoopAnswer {
                     length: bytes.len() as u64,
                     sha256: laid.sha256.clone(),
                     laid: laid.laid.clone(),
-                    name: None,
-                    max_decodes: None,
+                    name: laid.name.clone().unwrap_or_default(),
+                    max_decodes: laid.max_decodes.unwrap_or_default(),
                 };
                 if header.judge().is_err() {
                     return Err("its laid loop frames nothing the contract admits");
@@ -9619,13 +9649,22 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         0 => write_bound,
         ms => Duration::from_millis(ms),
     };
+    #[cfg(test)]
+    let hold_writes = inner.hold_writes.clone();
     let writer = Writer(tokio::spawn(async move {
         while let Some(frame) = rx.recv().await {
             let Ok(mut line) = serde_json::to_string(&frame) else {
                 continue;
             };
             line.push('\n');
-            match tokio::time::timeout(write_bound, write_half.write_all(line.as_bytes())).await {
+            let write = async {
+                #[cfg(test)]
+                while hold_writes.load(Ordering::Relaxed) {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                write_half.write_all(line.as_bytes()).await
+            };
+            match tokio::time::timeout(write_bound, write).await {
                 Ok(Ok(())) => {}
                 Ok(Err(_)) => return,
                 Err(_) => {
@@ -9719,27 +9758,17 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
             return;
         }
     };
-    let (name, said_plane, tail, ceiling, door, capabilities, no_transfer, uid) = match hello {
+    let (name, said_plane, ceiling, door, capabilities, no_transfer, uid) = match hello {
         Ok(Line::Frame(line)) => match serde_json::from_str::<FromClient>(&line) {
             Ok(FromClient::Hello {
                 agent,
                 plane,
-                tail,
                 ceiling,
                 door,
                 capabilities,
                 no_transfer,
                 uid,
-            }) => (
-                agent,
-                plane,
-                tail,
-                ceiling,
-                door,
-                capabilities,
-                no_transfer,
-                uid,
-            ),
+            }) => (agent, plane, ceiling, door, capabilities, no_transfer, uid),
             Ok(FromClient::Setup {
                 agent: name,
                 plane: said_plane,
@@ -9786,35 +9815,42 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         refuse(tx, writer, Refusal::RosterMismatch).await;
         return;
     }
-    // **The replay boundary is fixed from the hello where the trace door
-    // is open** (Spec 7.2): an open door's hello carries the boundary
-    // admin-con took at the opening, and **a closed door's carries none**,
-    // its replay ended at once, `caught_up` taken as sent, so the server
-    // admits it and serves verbs per the ceiling with their answers landing
-    // at receipt. An admin hello whose door and boundary disagree, or that
-    // names no door, is refused; a gate hello carries no door.
-    let (mut boundary, door) = match (plane, door, tail) {
-        (Plane::Admin, Some(true), Some(tail)) => (Some(tail), Some(true)),
-        (Plane::Admin, Some(false), None) => (None, Some(false)),
-        (Plane::Admin, door, tail) => {
-            tracing::warn!(
-                "link from {peer}: admin-con of {} said hello with door {door:?} and {} boundary, refused",
-                agent.agent_id,
-                if tail.is_some() { "a" } else { "no" }
-            );
-            refuse(tx, writer, Refusal::Malformed).await;
-            return;
-        }
-        (Plane::Gate, None, _) => (None, None),
-        (Plane::Gate, Some(_), _) => {
-            tracing::warn!(
-                "link from {peer}: gate-con of {} said hello with a trace door, refused",
-                agent.agent_id
-            );
-            refuse(tx, writer, Refusal::Malformed).await;
-            return;
-        }
-    };
+    // **The trace rides the feed, which admin-con states** (Spec 7.11, 8).
+    // **One that has an agent and states none is older than the server
+    // takes**: it is refused, the agent's page says that its appliance is to
+    // be updated, and its gate-con is refused with it, so nothing is asked of
+    // such an agent. An appliance that has no agent yet has no trace either:
+    // its admin-con names no line, and may state that it takes a transfer.
+    let stated = capabilities.as_deref().unwrap_or_default();
+    let has_an_agent = door == Some(true)
+        || ceiling.as_ref().is_some_and(|lines| !lines.is_empty())
+        || stated
+            .iter()
+            .any(|name| name != capability::CLOSE_SHOW && name != capability::TRANSFER);
+    let feeds = stated.iter().any(|name| name == capability::FEED);
+    if plane == Plane::Admin && has_an_agent && !feeds {
+        tracing::warn!(
+            "link from {peer}: admin-con of {} states no feed, so it is older than this server takes, refused until its appliance is updated",
+            agent.agent_id
+        );
+        inner.found_too_old(&agent.agent_id);
+        refuse(tx, writer, Refusal::Malformed).await;
+        return;
+    }
+    if plane == Plane::Gate && inner.too_old.lock().unwrap().contains(&agent.agent_id) {
+        refuse(tx, writer, Refusal::AdmissionIncomplete).await;
+        return;
+    }
+    // **A hello says its trace door closed**, since the feed opens it, and a
+    // gate hello carries no door.
+    if door != (plane == Plane::Admin).then_some(false) {
+        tracing::warn!(
+            "link from {peer}: {} ({plane}) said hello with its trace door {door:?}, refused",
+            agent.agent_id
+        );
+        refuse(tx, writer, Refusal::Malformed).await;
+        return;
+    }
     // **The ceiling is the admin plane's and is declared in its hello**
     // (Spec 8): an admin hello without one, a gate hello with one, or a
     // ceiling past its bound is refused as malformed.
@@ -9845,24 +9881,6 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         && capabilities
             .as_deref()
             .is_some_and(|c| c.iter().any(|name| name == capability::CLOSE_SHOW));
-    // **The trace rides the feed where admin-con states `feed`** (Spec
-    // 7.11, 8): its door opens with no boundary and no replay, and only it
-    // sends the feed's frames or is sent `feed_next`.
-    let feeds = plane == Plane::Admin
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::FEED));
-    // **A hello stating `feed` says its door closed, with no boundary**
-    // (Spec 7.11, 8): the trace opens by the feed alone, never by a
-    // boundary's replay.
-    if feeds && door != Some(false) {
-        tracing::warn!(
-            "link from {peer}: admin-con of {} stated feed with its door open, refused",
-            agent.agent_id
-        );
-        refuse(tx, writer, Refusal::Malformed).await;
-        return;
-    }
     // A feed line's parts as they arrive.
     let mut feed_parts = crate::link::feed_parts::Parts::default();
     // **The loop's frames go only to an admin-con that states `loop`**
@@ -10003,7 +10021,6 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         plays_on,
                         keeps_points,
                         crossings: crossings.clone(),
-                        feeds,
                         takes_transfer,
                         no_transfer: no_transfer.clone(),
                         uid: uid.filter(|_| plane == Plane::Gate),
@@ -10087,6 +10104,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         agent.agent_id
     );
     inner.alerts.restored(&agent.agent_id, plane.as_str());
+    if plane == Plane::Admin {
+        inner.too_old.lock().unwrap().remove(&agent.agent_id);
+    }
     // **An empty ceiling from a speaking service is read again** (Spec
     // 7.2): a hello that stated any capability came from the service's
     // invoker, so the agent is laid and its rules were read too early, since
@@ -10115,7 +10135,6 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
 
     // The hello is answered, then on the admin plane `show` is asked
     // before the connection's first event is read (Spec 7.2, 2.12).
-    let acknowledged = inner.acknowledged(&agent.agent_id);
     // Why the connection ended, for the window's mark.
     let mut reason = match plane {
         Plane::Admin => "dropped by admin-con",
@@ -10127,7 +10146,6 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
             ToClient::HelloAnswer {
                 cadence_secs: inner.silence.as_secs() / 4,
                 silence_secs: inner.silence.as_secs(),
-                acknowledged,
             },
             inner.silence,
             &mut close_rx,
@@ -10140,7 +10158,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         // **The feed's next line, at each opening of the plane** (Spec
         // 7.11): the instance the catch last caught and the line after the
         // highest it holds.
-        if feeds {
+        if plane == Plane::Admin {
             match inner.feed_next(&agent.agent_id).await {
                 Ok(Some(next)) => {
                     if let Err(why) = enqueue(&tx, next, inner.silence, &mut close_rx).await {
@@ -10174,8 +10192,8 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     .mark(agent.agent_id.as_str(), crate::traceview::RECONNECTED);
             }
             // **Only where the ceiling grants `show`** (Spec 7.2, 8): where
-            // it does not, nothing is asked, admission completes at
-            // `caught_up`, and the row's state stands on live events.
+            // it does not, nothing is asked, and the row's state stands on
+            // live events.
             if ceiling.as_deref().is_some_and(|c| c.contains("show")) {
                 match ask_show(&inner, &agent.agent_id, &tx, &asks, &mut close_rx).await {
                     Ok(id) => {
@@ -10199,10 +10217,6 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
             conn.ready = true;
         }
 
-        // Whether admin-con's replay has reached the boundary (Spec 7.2): the
-        // frame that decides what is replayed and what is live. **A closed
-        // door's hello has no replay**, so it is taken as sent.
-        let mut caught_up = door == Some(false);
         // **The `show` asked at the door's last close** (Spec 2.12, 7.2),
         // while its answer or a re-ask is owed. Any door frame ends it.
         let mut close_show: Option<CloseShow> = None;
@@ -10352,9 +10366,6 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
             };
             match (plane, frame) {
                 (_, FromClient::Heartbeat) => {}
-                (Plane::Admin, FromClient::CaughtUp) => {
-                    caught_up = true;
-                }
                 // **A transfer's progress and its end** (Spec 8.3), taken
                 // only where they name the agent's running transfer on this
                 // connection; anything else is logged and dropped, never a
@@ -10420,7 +10431,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                 // next line, a line's parts joined and checked and the line
                 // given to the catch, and an instance, an `idle` and a
                 // `gone` checked for their shape and given to it.
-                (Plane::Admin, FromClient::FeedAsk) if feeds => {
+                (Plane::Admin, FromClient::FeedAsk) => {
                     match inner.feed_next(&agent.agent_id).await {
                         Ok(Some(next)) => send(&tx, next).await,
                         Ok(None) => {}
@@ -10441,7 +10452,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         conn,
                         bytes,
                     },
-                ) if feeds => match feed_parts.take(instance, n, part, parts, conn, &bytes) {
+                ) => match feed_parts.take(instance, n, part, parts, conn, &bytes) {
                     Ok(Some(line)) => match inner.catch() {
                         Some(catch) => {
                             match catch
@@ -10569,9 +10580,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     frame @ (FromClient::FeedInstance { .. }
                     | FromClient::FeedIdle { .. }
                     | FromClient::FeedGone { .. }),
-                ) if feeds
-                    && feed_instance(&frame).is_some_and(crate::link::admin_service::is_id) =>
-                {
+                ) if feed_instance(&frame).is_some_and(crate::link::admin_service::is_id) => {
                     // **Every opening of the trace connection is asked
                     // `trace_full`** (Spec 7.11), in a task of its own so the
                     // read loop, which lands the answer, never waits on it.
@@ -10630,10 +10639,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         "link from {peer}: {} ({plane}) sent {} {}, refused",
                         agent.agent_id,
                         frame_name(&frame),
-                        if feeds {
-                            "naming an instance that is not 16 hex digits"
-                        } else {
-                            "on a connection whose hello stated no feed"
+                        match plane {
+                            Plane::Admin => "naming an instance that is not 16 hex digits",
+                            Plane::Gate => "on the data plane",
                         }
                     );
                     send(
@@ -11448,43 +11456,10 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     }
                     resolve(&pending, id, answer.into_frame(id));
                 }
-                (
-                    Plane::Admin,
-                    FromClient::Door {
-                        open,
-                        wall_ms,
-                        tail,
-                    },
-                ) => {
-                    // **Every opening of the door is an admission of the
-                    // trace** (Spec 7.2): it carries its boundary, events
-                    // until the next `caught_up` are its replay, and `show`
-                    // is asked where the ceiling grants it, the opening
-                    // complete only when both have arrived. A closing ends
-                    // any replay: nothing is behind a closed door. A door
-                    // and boundary that disagree are malformed.
-                    let tail = match (open, tail) {
-                        // **The feed's door carries no boundary** (Spec
-                        // 7.11): its replay is the catch's, by line number.
-                        (true, None) if feeds => None,
-                        (true, Some(tail)) if !feeds => Some(tail),
-                        (false, None) => None,
-                        _ => {
-                            tracing::warn!(
-                                "link from {peer}: {} (admin) sent a door frame whose state and boundary disagree, refused",
-                                agent.agent_id
-                            );
-                            send(
-                                &tx,
-                                ToClient::Refusal {
-                                    reason: Refusal::Malformed,
-                                },
-                            )
-                            .await;
-                            reason = "refused as malformed";
-                            break;
-                        }
-                    };
+                (Plane::Admin, FromClient::Door { open, wall_ms }) => {
+                    // **Every opening of the door asks `show` where the
+                    // ceiling grants it** (Spec 7.2): the row stood without
+                    // its events while it was closed.
                     let at = i64::try_from(wall_ms)
                         .ok()
                         .and_then(DateTime::<Utc>::from_timestamp_millis)
@@ -11552,8 +11527,6 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                             break;
                         }
                     }
-                    caught_up = !open || feeds;
-                    boundary = tail;
                     close_show = None;
                     missed_show = None;
                     // An opening asks where the ceiling grants `show`; a
@@ -11589,105 +11562,6 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                                 break;
                             }
                         }
-                    }
-                }
-                (
-                    Plane::Admin,
-                    FromClient::Event {
-                        position,
-                        replayed,
-                        event,
-                    },
-                ) => {
-                    // **Acknowledged only once every write the event owed the
-                    // register landed** (Spec 7.2): an ack is the server's word
-                    // that it holds the event, and a reconnection resumes past
-                    // it. An observation the store refused is not acknowledged;
-                    // admin-con resends from its last acknowledged position,
-                    // which is the replay doing its job.
-                    let landed = match bounded(
-                        inner.land_event(
-                            &agent.agent_id,
-                            boundary.as_ref(),
-                            caught_up,
-                            &position,
-                            replayed,
-                            event,
-                        ),
-                        inner.silence,
-                        &mut close_rx,
-                    )
-                    .await
-                    {
-                        Bounded::Done(Ok(landed)) => landed,
-                        Bounded::TimedOut => {
-                            tracing::error!(
-                                "{}: the event at {}:{} was not landed within the bound",
-                                agent.agent_id,
-                                position.generation,
-                                position.offset
-                            );
-                            false
-                        }
-                        Bounded::Closed => {
-                            reason = if silent.load(Ordering::Relaxed) {
-                                "silent for the bound: the peer stopped reading"
-                            } else {
-                                "closed by revocation, rotation or halt"
-                            };
-                            break;
-                        }
-                        Bounded::Done(Err(refusal)) => {
-                            tracing::warn!(
-                                "{}: an event beyond the boundary arrived before the replay was caught up, refused",
-                                agent.agent_id
-                            );
-                            send(&tx, ToClient::Refusal { reason: refusal }).await;
-                            break;
-                        }
-                    };
-                    if landed {
-                        inner
-                            .acknowledged
-                            .lock()
-                            .unwrap()
-                            .insert(agent.agent_id.clone(), position.clone());
-                        // **An ack never blocks the read loop** (Spec 7.2):
-                        // admin-con reads acks only between its replay steps,
-                        // so a backfill of many small records fills the write
-                        // queue with acks while it is still sending, and an
-                        // enqueue that waited would stop this loop reading
-                        // the events that would let it drain: both ends
-                        // blocked until the silence bound. An ack is dropped
-                        // where the queue is full. Nothing is lost by it:
-                        // each ack names a later position than the last, the
-                        // position the hello's answer resumes from is the one
-                        // recorded above and not the frames sent, and
-                        // admin-con keeps no state from acks.
-                        if let Err(mpsc::error::TrySendError::Closed(_)) =
-                            tx.try_send(ToClient::Ack { position })
-                        {
-                            reason = "the write path is gone";
-                            break;
-                        }
-                    } else {
-                        // Closed rather than skipped: a later ack would name a
-                        // position past the event the store does not hold.
-                        tracing::error!(
-                            "{}: the event at {}:{} was not landed on the row, closing the connection at the last acknowledged position",
-                            agent.agent_id,
-                            position.generation,
-                            position.offset
-                        );
-                        send(
-                            &tx,
-                            ToClient::Refusal {
-                                reason: Refusal::StoreUnavailable,
-                            },
-                        )
-                        .await;
-                        reason = "the store was unavailable";
-                        break;
                     }
                 }
                 (
@@ -12035,7 +11909,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
     }
     pending.lock().unwrap().clear();
     // **The catch no longer acknowledges by this connection.**
-    if feeds && let Some(catch) = inner.catch() {
+    if plane == Plane::Admin
+        && let Some(catch) = inner.catch()
+    {
         catch.unlink(&agent.agent_id, &tx);
     }
     drop(tx);
@@ -12068,14 +11944,12 @@ fn frame_name(frame: &FromClient) -> &'static str {
     match frame {
         FromClient::Hello { .. } => "hello",
         FromClient::Heartbeat => "heartbeat",
-        FromClient::CaughtUp => "caught_up",
         FromClient::TraceFull { .. } => "trace_full",
         FromClient::Turn { .. } => "turn",
         FromClient::Verb { .. } => "verb",
         FromClient::Loop { .. } => "loop",
         FromClient::Prompt { .. } => "prompt",
         FromClient::Door { .. } => "door",
-        FromClient::Event { .. } => "event",
         FromClient::Entry { .. } => "entry",
         FromClient::Setup { .. } => "setup",
         FromClient::TransferProgress { .. } => "transfer_progress",
@@ -12162,8 +12036,8 @@ impl Inner {
             at: Utc::now(),
             source: "show",
             // **The run's constituents, as this answer names them** (Spec
-            // 2.12): admin's pids of the worker, the state member and the
-            // relay where a run holds the lock, absent otherwise. A pid that
+            // 2.12): admin's pids of the worker, the state member
+            // where a run holds the lock, absent otherwise. A pid that
             // does not fit the column is not a pid, and the answer's
             // constituents are then recorded as none rather than guessed.
             constituents: ConstituentsWrite::Write(Self::constituents_of(&summary)),
@@ -12298,75 +12172,10 @@ impl Inner {
             .collect()
     }
 
-    /// **An event feeds the window, and only a live load or unload writes
-    /// the row** (Spec 7.2, 2.12). **The `caught_up` frame classifies, and
-    /// the client's flag is a check**: an event before it is the replay's,
-    /// in whatever generation, and one after it is live. In the boundary's
-    /// generation the offset rule checks the frame, and a disagreement
-    /// with the flag is logged.
-    async fn land_event(
-        &self,
-        agent: &AgentId,
-        boundary: Option<&Position>,
-        caught_up: bool,
-        position: &Position,
-        replayed: bool,
-        mut event: TraceEvent,
-    ) -> Result<bool, Refusal> {
-        // **The frame decides** (Spec 7.2): before `caught_up` an event is
-        // the replay's, after it live. The boundary's offset rule and the
-        // client's flag are checks: an event beyond the boundary in its
-        // generation before the frame is a protocol fault and refused,
-        // and any other disagreement is logged. The stream's order alone
-        // could not decide, since a file rotated after the hello before
-        // any event of the boundary's generation reached the boundary would
-        // leave every live event of the new generation looking like an
-        // older generation's tail.
-        let behind = !caught_up;
-        // **The window carries the verdict**, this one and no other: a mark
-        // rides the same frame and is the replay's where a record would be,
-        // and the event's own member, as admin-con sent it, is overwritten.
-        event.replayed = behind;
-        // **Marks are held to the offset rule as records are**: a mark
-        // carries the position relaying resumes at, never past the
-        // boundary before `caught_up`.
-        if let Some(b) = boundary
-            && b.generation == position.generation
-        {
-            // **A position is the byte after its record** (Spec 7.2), so the
-            // event whose position equals the boundary is the last one
-            // behind it, and one beyond the boundary is one whose position
-            // is past it.
-            let offset_says_behind = position.offset <= b.offset;
-            if !caught_up && !offset_says_behind {
-                return Err(Refusal::Malformed);
-            }
-            if caught_up && offset_says_behind {
-                tracing::warn!(
-                    "{agent}: an event at {}:{} is behind the boundary but arrived after caught_up, taken as live",
-                    position.generation,
-                    position.offset
-                );
-            }
-        }
-        if behind != replayed {
-            tracing::warn!(
-                "{agent}: admin-con flagged an event at {}:{} as {}, the boundary says {}",
-                position.generation,
-                position.offset,
-                if replayed { "replayed" } else { "live" },
-                if behind { "replayed" } else { "live" }
-            );
-        }
-        Ok(self.take_event(agent, event).await.is_ok())
-    }
-
-    /// **An event, its position settled**: a loss it names raised, a hold
-    /// it sets or ends observed, a live load, unload or turn landed on the
-    /// row, and the event given to the window. The relay's events (above)
-    /// and the catch's (Spec 7.11) take this path alike, `replayed` set on
-    /// the event by the caller. A landing that failed gives the event back,
-    /// not in the window.
+    /// **An event of the feed, its line caught** (Spec 7.11): a loss it
+    /// names raised, a hold it sets or ends observed, a live load, unload or
+    /// turn landed on the row, and the event given to the window. A landing
+    /// that failed gives the event back, not in the window.
     async fn take_event(&self, agent: &AgentId, event: TraceEvent) -> Result<(), TraceEvent> {
         let behind = event.replayed;
         let kind = event.kind.clone();
@@ -12376,8 +12185,8 @@ impl Inner {
         // agent's last run did not end in a clean unload, the load having
         // reset it to its latest save point (`weaver-trace` `event.rs` at
         // `toddwbucy/WeaverAgent` `ba3eb4e`). Read by allow-list, live or
-        // replayed, and raised **once ever per prior run**, so a replay or a
-        // backfill of the same event raises nothing again. **The `load` of a
+        // replayed, and raised **once ever per prior run**, so the
+        // same event read again raises nothing. **The `load` of a
         // recorded run that is fed again or played on loses nothing** (Spec
         // 7.13): the agent's own next load lands what still waits.
         let own = event.run.as_deref().and_then(ReplayKind::named).is_none();
@@ -12476,7 +12285,7 @@ impl Inner {
         }
         // **A held turn, read from its trace** (Spec 6.3, 7.10): a `held`
         // record sets the agent's one hold, live or replayed, so a restart
-        // rebuilds it from the backfill; its `released` or `refused`, or any
+        // rebuilds it from the lines the catch takes in again; its `released` or `refused`, or any
         // record of another run, clears it. Nothing of it is stored.
         let seen = crate::link::hold::read(&event, Utc::now());
         if let crate::link::hold::Seen::Malformed { why, .. } = &seen {
@@ -12564,7 +12373,7 @@ impl Inner {
     }
 
     /// **What the catch answers for a line or a report** (Spec 7.11): an
-    /// event taken as the relay's are, and a frame for admin-con. The
+    /// event taken, and a frame for admin-con. The
     /// catch holds the line already, and no replay brings it again, so an
     /// event whose landing failed still enters the window, and is told of.
     async fn carry_catch(

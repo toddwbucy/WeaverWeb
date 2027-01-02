@@ -71,7 +71,7 @@ fn press(o: &Operated, session: &str, act: &str, value: &str) -> Pressed {
 async fn next(o: &mut Operated) -> ToClient {
     loop {
         match o.admin_con.recv().await.expect("a frame") {
-            ToClient::Ack { .. } | ToClient::Landed { .. } => {}
+            ToClient::Landed { .. } => {}
             frame => return frame,
         }
     }

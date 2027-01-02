@@ -78,7 +78,6 @@ async fn every_template_takes_a_new_agent_to_an_installed_loop() {
 async fn frame(o: &mut crate::verbs_tests::Operated) -> ToClient {
     loop {
         match o.admin_con.recv().await {
-            Some(ToClient::Ack { .. }) => {}
             Some(frame) => return frame,
             None => panic!("no frame reached admin-con"),
         }

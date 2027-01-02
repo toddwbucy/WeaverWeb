@@ -93,15 +93,13 @@ by the server**, which is how the server's never reaching an agent is a
 build fact rather than a sentence. The connectors and the link's language
 stand in WeaverAgent alone, by the operator's ruling of 2026-12-29: its crate
 `weaver-connectors` holds gate-con's client of the gate socket per section
-7.1, and admin-con's reader of the trace relay, its client of the weaver-admin
-service per section 7.2 and its client of the trace's feed per section 7.11.
+7.1, and admin-con's client of the weaver-admin service per section 7.2 and of
+the trace's feed per section 7.11.
 This crate links that one for its tests and never in the server. The two are
 binaries apart because the split between them is a split of posture and not of
 module: admin-con runs as a service user the weaver-admin service admits on
 its socket, and gate-con as one the gate admits, and a module tree cannot say
-which process carries which. Below version 11 of the operator contract
-admin-con reads the trace relay, which that contract's section 8.5 retires;
-whom the relay admits is the contract's to say.
+which process carries which.
 This crate holds no privileged invocation, per section 7.2. The ingest of
 section 3.1 and the staged experiments' queue of section 5 are unbuilt and
 hold no module. The authored writes of section 3.2 that are built are
@@ -1506,13 +1504,11 @@ never a bare socket's. Each row carries:
 - **the trace door's state**, open or closed, with the date it last
   changed: admin-con's word at admission, in its hello, and at every change
   after, in a frame on the live connection, each write bound to the
-  connection that reports it like a link-state write, per section 7.2. The relay runs
-  only while the agent runs, so a closed door beside an `unloaded` load
-  state is the normal state, and a closed door while a run stands is shown
-  for the operator to read and is never a fault this crate raises. The door
-  never gates a verb. **Trace events the agent writes while the door is
-  closed write no member of the row**: they are replayed at the next
-  opening, per section 7.2. Verb answers during that interval land at
+  connection that reports it like a link-state write, per section 7.2. The
+  door is the feed's connection to the agent's service (section 7.11), so a
+  closed door says that no line of the trace comes now, is shown for the
+  operator to read and is never a fault this crate raises. The door
+  never gates a verb. Verb answers during that interval land at
   receipt, as section 7.2 says, so a `show` asked while the door is closed
   still refreshes the tuple and the load state. Its columns are written at
   admission from the hello and at every change from admin-con's `door`
@@ -1628,34 +1624,17 @@ trace event carries its own time, the harness's `wall_ms` on a clock that
 is not monotonic, and the row takes it as the event's date, but admin's
 `show` answers carry none, so for those the date stored is the server's
 receipt and not admin's until the answer carries one, which
-`toddwbucy/WeaverAgent#52` asks. **A replayed event never writes a
-member of this row at all**: every event admin-con relays from behind the
-file's tail, at a reconnection or a backfill, is marked as replayed on the
-link per section 7.2 and feeds the server's live window and nothing else.
-The tuple and the load state are written only by `show` answers and by
-events relayed live, which the arrival sequence orders, and the arrival
-sequence carries the source's own order because admin-con sends
-everything on its connection as one ordered stream, per section 7.2, so a
-`show` answer can never overtake a lifecycle event that followed it. A rule
-that
-only kept replayed events behind what this process observed would still
-let a backfilled load event after a restart overwrite the state a newer
-`show` answer had set before it, which is why the rule is absolute rather
-than ordered. **And on every admission of an admin-con connection whose
-door is open, and at every later opening of the door, the server first
-fixes the replay boundary and then, where the agent's ceiling grants
-`show`, asks `show` for that row**, per section 7.2's rule for the door. An
-admission whose door is closed carries no boundary and is admitted with the
-replay ended at once; where the ceiling grants `show` it is still asked,
-and its answer lands at receipt. Where the door is open:
-the boundary is the file position admin-con reports as its tail at that
-moment, every event beyond it is live and every event behind it is
-replayed, "beyond" and "behind" read as section 7.2's sentence on a
-position fixes them, and `show`'s answer, taken after the boundary, is admin's word
-from after it, so a change before the boundary is in the answer and a
-change after it arrives as a live event. Asked before the boundary, a load
-or unload landing between the answer and the boundary would be classified
-replayed and could never reach the row. So where `show` is granted the
+`toddwbucy/WeaverAgent#52` asks. **The tuple
+and the load state are written only by `show` answers and by events that come
+live**, which the arrival sequence orders, and the arrival sequence carries the
+source's own order because admin-con sends everything on its connection as one
+ordered stream, per section 7.2, so a `show` answer can never overtake a
+lifecycle event that followed it. **An event that the catch takes in again from
+its own files writes no member of this row** (section 7.11): it is marked as
+replayed and enters the live window alone, since it may be older than what a
+`show` answered since. **And on every admission of an admin-con connection, and
+at every opening of its trace door, the server asks `show` for that row** where
+the agent's ceiling grants it, per section 7.2. So where `show` is granted the
 row's tuple and load state are admin's current word at the moment the
 window reopens rather than whatever the last process left; where it is not,
 they stand on the last live event, and the row names that source and its
@@ -3130,7 +3109,7 @@ written or at the teardown:
   it says that what came after may be lost, and promises nothing. Read by
   allow-list from the
   event's payload, live or replayed, and **raised once ever per prior run**,
-  so a replay or a backfill of the same event raises nothing again. The load
+  so the same event read again raises nothing again. The load
   verb's own answer carries no reset, and the trace's `unload` event's
   `forced` says by its own definition nothing of a save point lost, so a
   forced unload's loss is the `forced-unload` reset of the load after it and
@@ -3189,7 +3168,8 @@ raised only for an entry that did not come through WeaverWeb**:
   `service_<word>`, each with a discontinuity and a reopening on the
   backoff. A refusal of the opening by `log_unread`, or by a word that says
   admin-con or its config is at fault, raises one failure entry per change
-  of word and not one at every retry, an admission clearing it; `full` and
+  of word and not one at every retry, an admission clearing it, and the first grant
+  too; `full` and
   `opening_late` raise none. **Every refusal of the opening is retried on
   the backoff**, the three defect words `version_unknown`,
   `purpose_unknown` and `name_refused` among them, so a service upgraded or
@@ -3202,12 +3182,12 @@ raised only for an entry that did not come through WeaverWeb**:
   using admin directly, and its refusal is classified by the doors' own
   allow-lists: **an `unload` stopped at its save point on a leg at rest
   raises the save-point prompt**, `published` and `boundary_unverified`
-  raise `data_at_risk`, any other refusal `failed`, and the relay's refusal
-  of another party `failed` too. An answer, by its kind, raises nothing. An
+  raise `data_at_risk`, any other refusal `failed`, and the refusal
+  of another party at the trace's door `failed` too. An answer, by its kind, raises nothing. An
   own line raises nothing, the act asked through WeaverWeb having raised its
   alert at the door, so **no act raises twice**. **The alert says what
   happened and admin's own word on it, and no more**: the verb, admin's
-  refusal object or outcome, and admin's time, and for the relay that a peer
+  refusal object or outcome, and admin's time, and for the trace that a peer
   other than admin-con was refused; never the line's caller uid, command
   line or boundary digest, facts about the box every grant holder's panel
   has no need of, which the operations log keeps whole;
@@ -3237,10 +3217,10 @@ Each is a line of the operations log as ever, with a member `quiet` that says
 why no alert stands. **An agent has declared a grant** once an admission's hello
 carried a ceiling that is not empty: the agent's row keeps when that first was
 (migration `0090`), and it is never cleared, so an agent that was there and is
-gone raises all of them. **One case stays silent**: admin-con says
-`service_log_unread` once for each change of its word and not at each try, so
-where the log is still not read after the first grant, no second entry comes
-and no alert is raised. The operations log holds the first. A row from before the migration counts as granted
+gone raises all of them. **One word is said again**: admin-con says
+`service_log_unread` once for each change of its word and not at each try, and
+once more where the log is still refused when the first grant comes, since
+the one before it raised no alert (`toddwbucy/WeaverAgent#1174`). A row from before the migration counts as granted
 where its ceiling is not empty or it holds an answered `show` or `load`. Where
 the row cannot be read, the alert is raised. Any other word or kind raises at
 any time, and so does an outage of a close the server did not make, a server
@@ -7680,17 +7660,14 @@ state judges the rows against the version laid. A lay made outside this server, 
 shell, is not known here: the page names no version laid and the agent refuses a lay of
 another `laid`.
 
-- **The file's grammar is the agent's**, S1 of weaver-types-Spec section 2.1, as read at
-  WeaverAgent `d8b59a99` (`schema_file::SCHEMA_FILE_READ_AT`; the passage is held beside
-  the module, `schema-file-d8b59a99.md`). `schema_file::parse`
+- **The file's grammar is the agent's**, S1 of weaver-types-Spec section 2.1, which
+  `weaver-link`'s own tests read in that document. `schema_file::parse`
   takes the file whole and answers its first refusal, naming the field (a dotted path such as
   `table.0.column.1.type`). The bounds are the agent's: 65,536 bytes a file, 32 tables, 32
   columns a table, 32 named queries, 32 named appends, 32 prepared writes, 32 rules,
   8,192 bytes a query's SQL,
   8,192 bytes the election's rendering (the compact JSON the agent's enter carries), 61,440
-  bytes an entry. The reserved names and prefixes are its list, `file` and `turn` among them; a
-  name reserved before the copy carries it goes on `schema_file::RESERVED_AHEAD_OF_THE_COPY`,
-  empty today, whose test fails once the copy carries the name.
+  bytes an entry. The reserved names and prefixes are its list, `file` and `turn` among them.
   - **A key is one column or two**: `key = "id"`, or `key = ["verb", "noun_kind"]`, each a
     required column of the table, named once, kept in its order; a list of any other length
     is refused at `table.<n>.key`. A row of a two-column key is held under the list of its
@@ -8435,8 +8412,7 @@ hold, and the server logs why.
   and on a `show` answering unloaded after the hold was read, or, for a hold rebuilt from an
   opening's replay, on any `show` answering unloaded (section 7.10).
 - **The hold lives in the server's memory**, per agent, read from the trace the listener
-  already reads. A server restart rebuilds it from the backfill, which covers a five-minute
-  hold. The hold itself is never stored; each answer is audited (section 7.10).
+  already reads. A server restart rebuilds it from the lines the catch takes in again. The hold itself is never stored; each answer is audited (section 7.10).
 - **The hold's banner** (section 2.14) names it on the agent's pages, its link the data
   cycle's chat (`/agents/{agent}/cycle#chat`), and names a hold that comes later.
 
@@ -10105,7 +10081,7 @@ them, and it is this crate's binary**, the management plane's one reach, and the
 admin-con over the link of section 8 rather than running anything. **admin-con
 also reads the agent's `admin.log`**, admin's NDJSON record of the
 boundary's activity (`weaver-admin-Spec` section 8: refused and read-only
-verbs, `show`, a `stop` at rest, the relay's connects and refusals, each
+verbs, `show`, a `stop` at rest, the trace connections' opens and refusals, each
 line naming its caller's uid and its outcome as the answer or refusal
 object), through the weaver-admin service's `log` connection, as the
 paragraph on the log below states; each line it reads is an entry of
@@ -10150,10 +10126,8 @@ among them; the prompt of section 2.14 asks `save-point` then `unload`, or
 section 2.13 before it is sent. **The operator's reason holds**, that a root
 process parsing arguments which arrived over a network is where a CVE comes
 from: the server sends admin-con an abstract verb and a principal, and
-admin-con sends the service the verb among the lines of the version its
-connection opened at, eight at version 1, twenty-three at version 10
-(section 7.12), twenty-four at version 13 (section 7.16) and twenty-five at version 14
-(section 7.13), and the principal for its record, which
+admin-con sends the service the verb among the twenty-four lines of
+section 7.4, and the principal for its record, which
 the service runs as fixed lines alone. The invoker is one
 module, `crates/weaver-connectors/src/link/service_invoker.rs`, over the socket's client of the
 paragraph below, and `tests/no_privilege.rs` pins that nothing in the
@@ -10295,9 +10269,7 @@ asked whenever the ceiling grants it.** admin-con asks the service
 lines of the version the connection was opened at, twenty-three from version
 10 (section 7.12), per section 8; a verb the answer names outside those
 lines is logged and left out. The service reads the grant again at every verb, so a rule
-changed since the hello answers `not_granted`. **The trace door's state never gates a verb.** The relay
-of the paragraphs below runs only while the agent runs, so a closed door
-while the agent is unloaded is the normal state, and `load` must be askable
+changed since the hello answers `not_granted`. **The trace door's state never gates a verb**: `load` must be askable
 while the door is closed. The door's state is shown on the row, per section 2.12. The
 ordering of `show` answers against trace events, the four clauses of section
 9, holds while the door is open. While it is closed, verb answers land at
@@ -10390,194 +10362,60 @@ state is therefore **the agent's side's own word rather than an inference
 from a socket's existence**: a `show` answer is admin's word, a trace event
 is the agent's own record, and no surface labels either as inferred.
 
-**What crosses out of the agent is the trace, and admin-con reads it
-through the trace door, the relay the agent's start step launches.** What
-is said of the relay here and below stands below version 11 of the operator
-contract; from version 11 the trace is the feed of section 7.11. The
-trace crosses as NDJSON, one event per line, to a sink admin opens at load
-under root, per `weaver-admin-Spec` section 5, and the contract's section 3
-names a file as a conforming sink and the record behind it as the
-operator's own. **A file is one destination an operator may choose, and
-`/dev/null` is another**, on the operator's ruling of 2026-11-15: the
-destination is a field set when the agent is created, not built (section
-8.3), what
-stands behind it is the operator's, and where it is not a file on the
-agent's machine the trace door has nothing to serve, so the console holds
-no trace for that agent (`weaver-web-PRD` section 10.6). Section 8.3 says
-where WeaverAgent's documents as merged refuse a sink outside the agent's
-territory. **Where the operator
-chooses a file, the sink is root-owned and append-only**, per the
-operator's ruling of 2026-10-01, whose reason stands: a file sink loses
-nothing to an admin-con restart, a load needs nothing of this crate's to
-succeed, and the file is the durable record itself, so nothing needs
-teeing. What follows is the trace door where the destination is a file.
-**Per the
-operator's rulings of 2026-10-03, admin-con reads that file through the
-relay and never by a grant of its own**, per `weaver-admin-operator-contract`
-sections 1 to 3 and `weaver-admin-Spec` section 6. The relay runs beside the
-worker for the run's life, holds the run's file by descriptor, and listens
-on a socket only the agent's access group can reach, admitting exactly one
-reader: admin-con's own service user, declared as the agent's
-`trace-reader` in its boundary file. **The relay replaces the tail** because
-a reader of the record through the relay reads it through no grant of its
-own, so the territory's layout gives admin-con nothing, and because one
-declared reader is the whole of the box's fan-out: more readers are this
-crate's to serve, from the server, never the box's. The stream is one-way
-and nothing behind the sink reaches back; what admin-con decides from
-reading it comes back by running a verb, per the contract's section 6.
-**admin-con reaches the relay through the weaver-admin service** (the
-stack's fourth child, 2026-11-27), per `weaver-admin-operator-contract`
-section 8.5 at WeaverAgent `265a332d`: it opens a `trace` connection on the
-service's socket naming its agent, and after the service's `open` the
-connection is the relay's wire, which the paragraphs below describe
-unchanged. admin-con sends its whole request within one second of reading
-`open`. **Every refusal of the opening is a closed door, never a refusal of
-the position**: `relay_unreachable`, `full` and `opening_late` alike, the
-door retried on the backoff; a word that says admin-con or its config is at
-fault (`opening_malformed`, `version_unknown`, `purpose_unknown`,
-`name_refused`) adds a connector failure entry, its kind `service_<word>`,
-once per change of word and not at every retry. **A close before the
-header has three causes**: the relay's refusal of the position, a relay
-that died after the service dialed it, or a request that reached the relay
-after its window. admin-con confirms it once, opening again at the same
-position where at least two seconds of the opening's deadline remain (the
-second opening stopping one second short of it), and always on the
-stream's redial, which has no deadline: a relay whose window passed admits
-the second opening, and the stream goes on unmarked; a relay that died is
-refused `relay_unreachable`, a closed door; and a second close is read as
-the refusal, which is not proof. **A second opening with no header by its
-cut-off is a closed door**, as a first opening past its deadline is, with
-no mark and the position kept: a timeout is not a close, and it comes just
-when a late request is the likely cause. With less of the deadline left,
-the first close is the refusal, as before.
+**What crosses out of the agent is the trace, and it comes as the feed**
+(section 7.11): admin-con opens a `trace` connection on the weaver-admin
+service's socket, sends each line on as its bytes, and the server's catch
+stores it, per `weaver-admin-operator-contract` section 8.5. No file of the
+agent's is read by any party of this crate, and nothing behind the feed reaches
+back: what the server decides from reading it comes back as a verb, per the
+contract's section 6. **Every refusal of that opening is a closed door**,
+retried on the backoff; a word that says admin-con or its config is at fault
+(`opening_malformed`, `version_unknown`, `purpose_unknown`, `name_refused`)
+adds a connector failure entry, its kind `service_<word>`, once per change of
+word and not at every retry.
 **The load event in that stream, and its `wall_ms`, are the harness's**,
-written on the harness's clock, which is not monotonic, and carried by the
-sink admin opens, per `toddwbucy/WeaverAgent#59`. It carries the
+written on the harness's clock, which is not monotonic, per `toddwbucy/WeaverAgent#59`. It carries the
 declaration's digest, so the trace and `show` are the two sources of
 section 2.12's tuple: a `show` answer is admin's word, a trace event is the
 agent's own record, and both are the agent's side and never the data
 plane's.
 
-**The relay's stream, per `weaver-types-Spec` section 3.1.** admin-con
-sends one `TraceRequest` line, an offset on a record boundary and the digest
-of the record ending there, within five seconds of connecting and at most
-4096 bytes. The relay refuses a position whose prior record does not hash to
-that digest, before a byte is sent, so **only a clean close before any byte
-is a refusal**: a partial header or a read error is a closed door, and the
-next opening applies the admission's rule. Otherwise it writes a `TraceHeader` line
-naming the file's identity, its device, inode and birth time in nanoseconds
-where the filesystem reports one, and its `length`, the measure below,
-then the trace's own lines byte for byte from that position, and at the
-end of the file it keeps following, with a heartbeat line while idle. Every line the relay adds is a `TraceLine` whose
-one member is `trace_stream`: `header`, `heartbeat` or `truncated`. **After
-`truncated` the stream ends**, and admin-con requests again from offset
-zero. The newest connection from the reader replaces the old. **One sink
-serves every run**: each run appends to the same file and opens with its
-`load` event, and a stream resumes across runs within the file, per
-`weaver-admin-Spec` section 6. **The relay runs only while the agent
-runs**, so the door is closed while it is unloaded, which is the normal
-state: admin-con redials on its backoff. A relay that accepts a request
-and drops it before carrying anything opens and closes the door on that
-backoff, each opening asking `show`. **The door's state is admin-con's
-word at admission and at every change**: the hello carries it at
-admission, and because the connection outlives loads and unloads, every
-change after crosses on the live connection as a frame from admin-con with
-its date, and lands on the row like a link-state write, bound to the
-connection that reports it, per section 2.12. That frame is `door`, with
-its date, and at an opening the boundary the opening took. **A frame and
-not a fresh hello**: the ceiling is fixed for a
-connection's life as a security bound, while the door's state carries no
-authorization, so it moves as the replay's marks do. A closed door while the load state is `unloaded` renders
-as the normal state. A closed door while a run stands is shown as such for
-the operator to read, and is never a fault this crate raises.
+**The door's state is admin-con's word at every change.** A hello says it
+closed, always, since the feed is opened after it, and one that says another is
+refused as malformed. Because the connection outlives loads and unloads, every
+change after crosses on the live connection as a `door` frame with its date, and
+lands on the row like a link-state write, bound to the connection that reports
+it, per section 2.12. **A frame and not a fresh hello**: the ceiling is fixed for
+a connection's life as a security bound, while the door's state carries no
+authorization. A closed door while a run stands is shown as such for the
+operator to read, and is never a fault this crate raises.
 
-**Every opening of the door is an admission of the trace, and a closed door
-writes nothing to the row.** At each opening, at the hello or later on the
-live connection when the relay is reached, admin-con takes a boundary at
-the opening and relays everything from the server's acknowledged position,
-or from the backfill's start after a server restart, to that boundary,
-marked replayed, which feeds the window and writes no member of the row.
-It ends that with `caught_up`, and events after the boundary are live.
-**Where the ceiling grants `show`, the opening asks it exactly as at
-admission, including when it is asked**: the server asks it at the
-opening, and admin-con serves it during the replay with no drain, per the
-paragraph below on the server principal's `show`, so its snapshot is taken
-after the boundary and every live event written before its invocation is
-relayed after its answer. The opening completes only when both that answer
-and `caught_up` have arrived. **An opening on the live connection serves
-its own `show` before any ordinary verb**: from the opening, where the
-ceiling grants `show`, admin-con serves only a `show` the server asked, as
-during a replay, so a person's verb queued at the opening cannot hold that
-`show` past the opening's deadline and close the connection
-`admission_incomplete`, losing that person's answer. **The hold is set at
-the hello as at every opening**: the hello is an admission, and where the
-ceiling grants `show` its `show` is owed whatever the door's state, so a
-hello with the door closed, which has no replay to restrict it, holds
-ordinary asks the same way; one rule decides the hold at both. **The hold
-ends when the server reports landed any `show` admin-con served under it,
-or with the connection, and runs on no clock of admin-con's.** admin-con
-keeps every `show` the server asked that it served under the hold, since
-a close's `show` or its re-ask met while an opening is measured waits
-behind the measure and is served under the hold ahead of the opening's
-own, and the server reports no landing of it: a hold kept for its first
-`show` alone would wait on that landing for the connection's life, and
-with it every ordinary verb and the door's next opening (found in review
-of #113 on 2026-11-14). The opening's own `show` is always among those
-served, so its landing ends the hold. The report is section 8's `landed`
-frame, sent only once the store took the observation, so a
-`show` that faults, answers anything but a state, or whose landing fails or
-stalls keeps the hold until the server closes the connection. Sending the
-answer is not the end of it, since a send only queues the frame and the
-server may still fail to land it, and no deadline admin-con could compute
-is proven to outlast the server's own, which is the one clock. A new opening waits
-until that hold resolves, so an earlier opening's `show` never clears a
-later one's. **An opening is taken only while no invocation of this
-crate's is in flight.** The door opens during a `load`,
-since the start step launches the relay before the load's command exits,
-and admin-con may reach the relay at any time; but it takes the opening's
-boundary, reports the door open, and runs the opening's replay and `show`
-only once the invocation slot is free, so the opening's deadline starts
-when the opening is reported and never while a verb runs. The invocation
-that opened the door is the one the opening's `show` would wait behind, and
-a load may run far past the silence bound, so an opening taken at once
-would close a normal long load's connection as incomplete and answer its
-caller unknown. Nothing is lost by waiting: what the agent wrote meanwhile
-stands behind the opening's boundary, and the opening's `show`, asked once
-the load has answered, reads the state the load left. This is the admission rule below applied at every opening, not a
-new mechanism, and the boundary's measure is the one elected below, the
-header's `length` where the header names one. **A hello while the door is closed carries no
-boundary**: the server admits it with the replay ended at once, `caught_up`
-with nothing behind it, serves verbs per the ceiling, and their answers land
-at receipt. So `load` is askable while the agent is unloaded, and nothing
-deadlocks: the door opens after the load, that opening runs the rule above,
-and the file's earlier contents never arrive as live events. **While a run
-stands and the door is closed**, as when the relay died, which keeps it
-closed until the next load per the contract's section 5, the agent may
-still be writing. Verbs still serve per the ceiling and their answers land
-at receipt, but **nothing the agent writes to the trace while the door is
-closed ever writes the row**: at the next opening every event from the acknowledged position to
-that opening's boundary stands behind the boundary and is marked replayed,
-so it reaches the window and never the row, and the opening's `show`
-re-establishes the row. That is the same discipline as a server
-outage, and it is why landing at receipt is safe: the stale-event inversion
-the four clauses of section 9 guard against needs an event from the closed
-interval to land live, and none can. The drain before a verb applies while
-the door is open. With the door closed there is nothing to drain, and the
-row says the door is closed, so an operator reading a `show` answer knows
-the trace behind it is not being followed. **One rule serves both seams**:
-the acknowledged position and the replay boundary already exist to separate
-what the server holds from what is new, and a door's opening is the same
-seam as a reconnection, so it takes the same rule rather than a second
-ordering regime.
+**Every opening of the door asks `show` exactly as the admission does**, where
+the ceiling grants it, and **an opening's own `show` is served before any
+ordinary verb**: from the opening admin-con serves only a `show` the server
+asked, so a person's verb queued at the opening cannot hold that `show` past the
+opening's deadline and close the connection `admission_incomplete`, losing that
+person's answer. **The hold is set at the hello as at every opening**, and it
+ends when the server reports landed any `show` admin-con served under it, or with
+the connection, and runs on no clock of admin-con's. The report is section 8's
+`landed` frame, sent only once the store took the observation, so a `show` that
+faults, answers anything but a state, or whose landing fails or stalls keeps the
+hold until the server closes the connection. **An opening is taken only while no
+invocation of admin-con's is in flight**, so its `show` never waits behind a load
+that runs far past the silence bound: what the agent wrote meanwhile stands in
+its service, and the opening's `show`, asked once the load has answered, reads
+the state the load left. Verbs serve per the ceiling whatever the door's state,
+and their answers land at receipt, so `load` is askable while the agent is
+unloaded.
 
 **Every close of the door asks `show`** (this document's election of
 2026-11-14), where the ceiling grants it and admin-con's hello stated
 `close_show` (section 8), as the server's own ask, audited as the opening's
 is, and holding nothing: no deadline closes the
 connection on it, and no hold of admin-con's waits for its landing. A
-run's end closes the door however it came, and the trace's `unload`
-reaches the row only where the relay carried it before ending. On
-2026-11-13 a relay ended without carrying it, and the row kept the
+run's end may close the door, and the trace's `unload`
+reaches the row only where it was carried before the close. On
+2026-11-13 a trace ended without it, and the row kept the
 wind-down turn's `idle`, by event, while the agent was unloaded. A run
 ended from the box's own shell ends the same way, and a crashed run writes
 no `unload` at all. Only `show` and a live event write the state, and no
@@ -10604,183 +10442,12 @@ newer than the admin-cons it talks to, so an agent's admin-con is replaced
 with one that states the capability before the close's `show` reads its
 row.
 
-**The trace is replayed from an acknowledged position, and this is this
-document's election of 2026-10-01 and not a ruling.** A reader that relays
-what it reads and sends none of what it read while the link was down leaves
-the server's copy of the trace permanently short of every outage. So the
-server answers admin-con's hello with the last position it holds for that
-row's trace, admin-con resumes the relay from there, and the server
-acknowledges as it lands, so the position advances. **The acknowledged
-position has three members, and together they are exactly what the relay
-verifies**: the file's identity, as the relay's header names it; a byte
-offset that is always a record boundary, per the rule stated below, so that
-no offset in this document names the inside of a record; and **the sha256
-hex of the record that ends at that offset, over the record's bytes from the
-start of its line through its terminating newline**, absent only at offset
-zero, which is the relay's own digest rule. A resumption is a
-`TraceRequest` of the offset and the digest, and a check of the header's
-identity against the position's. **admin-con's position is the relay's**:
-it names a file by the identity the header gives, its device, inode and
-birth time, `-` where the filesystem reports none and never zero, and
-digests the whole record, in pieces where it passes the record bound, so a
-position after any record is one the relay verifies. **The identity and the
-digest each close what the other leaves open.** The identity tells a file
-rotated between runs from the old one, which an offset alone could not: a
-replacement grown past the acknowledged offset would otherwise resume past
-its own prefix with no mark. The digest catches a file truncated in place
-and regrown past the offset, which keeps its identity, and the relay refuses
-that position before a byte is sent. **The bound is stated**, as the
-relay's own documents state it: a file with no birth time rests on device,
-inode and the digest, and a replacement reusing the inode that repeats the
-record at the same offset reads as the old file. The identity and the
-offset are admin-con's and the relay's, never a trace field, so resuming
-reads none of the event schema this document restates none of. The
-position crosses the link with every event, the server acknowledges it, and
-the hello's answer carries it; **an acknowledgement never blocks the
-server's read**, and one that finds the connection's write queue full is
-dropped, since each names a later position than the last and the hello's
-answer carries the position the server recorded rather than the last frame
-it sent. **An acknowledgement never names an event the store does not
-hold**, which the act that built the listener reads as a rule on the
-connection: a store failure while landing anything on a connection closes
-it with a typed refusal, the acknowledged position standing at the last
-success, so the reconnection's replay resends the failed event and
-everything after and the admission's `show`, where the ceiling grants it, is
-asked again, and a pending ask whose answer could not be landed answers an
-error and never the outcome.
+**The trace is taken from the line after the last one stored** (section 7.11):
+the server answers each opening of the admin plane with the next line its catch
+wants, the agent's service keeps each line until it is reported taken, and
+nothing is reported taken that the store does not hold. So an outage of the link
+or of the server leaves no hole that is not marked.
 
-**The acknowledged position lives for the life of a server process and is
-not persisted**, per the operator's ruling of 2026-10-01: the server's copy
-of the live trace is a live window and not a record, and durability stays
-on the agent's box where the destination is a file, per the contract's
-section 3 and the file sink above, and is the operator's where the
-destination is another (`weaver-web-PRD` section 10.6). **The live trace
-has no durable copy here, and that is scoped to the
-live trace**: series derived from the record reach this crate's store
-lawfully through `weaver-analysis-web-contract`, per section 7.3. A
-persisted position would outlive the events it names, since the server
-holds relayed events in memory and section 3.1's store holds a projection
-and not the trace, so admin-con would resume past a hole no mark covers.
-So within one server process a reconnection resumes from the acknowledged
-position as written here. **A server that restarts answers the hello with no
-position, and admin-con then relays a bounded tail**, with a discontinuity
-mark at the front saying what was not relayed. **The tail's shape is this
-document's election of 2026-10-05**: the relay cannot start mid-file
-without a digest, and admin-con no longer reads the file, so admin-con
-reads from offset zero, discards locally until it stands within
-`backfill_bytes` of the file's end, and relays from the first record
-boundary there; the file's end is the opening's boundary, the first of the
-measures below. The link and the server's window stay bounded, while the
-local read is not, which is the price of reading only through the door.
-This is right because the record is the file on the box and the Replay
-surface renders landed deposits through the analysis seam of section 7.3,
-so the server's window owes completeness only to the process that holds it.
-**Truncation and rotation are marked, and nothing is smoothed.** A
-`truncated` line ends the stream, and admin-con requests again from offset
-zero, marking the discontinuity. A rotation is invisible within a run,
-since the relay holds the run's file by descriptor, and reaches admin-con as
-a new identity in the next run's header, or as a position the relay refuses:
-either way the old file's unrelayed tail is lost to the reader, sent as a
-marked discontinuity, and the new file is relayed from its start. That is
-the contract's rule in section 3 that nothing is shed silently. **Three
-measures, each "everything the file held at that moment"**: the opening's
-boundary, the backfill's start and the drain before a verb. **The first
-two are taken at the header's `length`** where the header names one
-(`toddwbucy/WeaverAgent` PR #174): the end of the last record complete at
-the relay's size read for the request, read once the position verifies, a
-record boundary like every position on the wire. The member is required
-upstream and read as optional here, so an older relay's header, which
-names none, takes both on the relay's heartbeat, which comes only once the
-relay has sent everything the file held and has stood idle; one admin-con
-serves either relay with no order of rollout. **The opening's boundary**,
-the hello's or a later opening's, is the position the read reaches when
-its offset is at or past the length, and the dialed position itself where
-that already is, nothing read; under a header naming no length it is the
-position at the first heartbeat after the opening's request. A heartbeat
-before the length is the relay's word that the file ended first, and the
-boundary is taken there, logged. **The length is a lower bound**: a
-record completed after the size read, before the header reaches
-admin-con, lies past it and is relayed live after `caught_up`. A redial
-after a truncation reads under its new header's length. The opening reads from
-admin-con's last relayed position, or from offset zero where the relay
-refuses it or serves another file, and keeps the last `backfill_bytes` of
-what it read, so the replay behind the boundary is sent from what it holds
-where that covers the span from the server's position, and read again from
-that position where it does not. **A position the server holds past a
-boundary taken at its bound, or at the length, is caught up already**, once verified before
-the replay ends, the verification running beside the connection's reads so
-the admission's `show` is served meanwhile: the opening dials the relay at it, and where the relay
-answers, nothing is behind it, `caught_up` goes at once, and the stream
-resumes live from there. Where the relay refuses it, the position names
-nothing the file still holds, so a mark goes at the replay's front and the
-replay is a backfill to the boundary, the file's history staying behind it. **The backfill's start** is the first
-record boundary within `backfill_bytes` of that boundary. **The drain
-before a verb** reads the stream until a heartbeat dated at or after the
-drain's start, never to the length: the contract places a reader's own
-act by the trace's own events, never by the length alone, and takes a
-boundary mid-stream by a new request, which would replace the live stream
-for a lower bound. **Each falls back to a bound**: a relay that stalls
-mid-read reaches neither measure, and a writer that never idles, or a file
-that ends inside a record, gets no heartbeat, since the relay heartbeats
-only at the file's end and never mid-line, which leaves the drain, and an
-opening under a header naming no length, without one. **Where the
-opening's read reaches neither by 30 seconds from the opening's start, the
-boundary is taken at the position read so far**, the bound
-covering the opening whole, its dials and its verification included, the
-last part of it, 5 seconds, reserved for verifying the server's position,
-and on the hello's opening the server connection's handshake and hello
-not counted against it, since they fall between its read and its
-verification,
-so a relay that holds its header past it leaves the door closed, retried on
-the backoff; and a verification that fails leaves the next opening reading
-on from the boundary this one measured, so each attempt moves toward the
-server's position: an earlier
-boundary only makes more of the backlog live, the agent's own record in
-order, so the row may read a transient older state and converges to the
-trace's tail, and the opening's `show` re-establishes it. **Where none
-dated at or after the drain's start comes within 10 seconds, the verb is
-invoked anyway**: what is unread then is read after the answer and ordered
-behind it. The inversion that matters, an unload written before a `show`'s
-snapshot and relayed after its answer, cannot pass through that gap, since
-an unload holds the box's invocation lock for its whole run and a `show`
-meeting it answers `InTransition`, which claims no state (`toddwbucy/WeaverWeb#38`:
-`{"kind":"in_transition"}` where another invocation holds the agent or the
-harness answers it, and with `constituents` where a run holds the run lock
-and no worker answers `Idle` or `Active`, or, per `toddwbucy/WeaverAgent#161`,
-where the run lock is free and an ended run's processes still stand in the
-agent's cgroup, `Unloaded` printed only once none stands; landed beside the
-last state per section 2.12); a turn's event
-ordered behind an answer is a transient the next event corrects. So a
-writer that never idles never holds the link down or a verb back, and the
-operator can always unload a runaway agent. **The residue narrows to the
-order inside those windows**: the drain's, and an opening's under a header
-naming no length or behind a relay that stalls. Section 8's one-connection
-paragraph refers here for what a reconnection carries. **Every event
-relayed from behind the file's tail at a reconnection is marked as replayed
-on the link, and the replay ends with a frame admin-con sends when it
-reaches the boundary**, immediately after the hello's answer where there
-is nothing to replay; the server classifies every event before that frame
-as replayed and every event after it as live, the boundary's offset rule
-and the client's flag standing as checks that log a disagreement. **A
-position is the byte after its record, so the event whose position equals
-the boundary is the last one behind it, and an event beyond the boundary
-is one whose position is past it**; the offset rule holds marks to this as
-it holds records, since a mark carries the position relaying resumes at.
-The
-frame decides because the stream's order cannot: a file rotated after the
-hello before any event of the boundary's generation reached the boundary
-would leave every live event of the new generation looking like an older
-generation's tail. Replayed events reach the server's live window only,
-which says of each event whether it was replayed: they write no member of section 2.12's row, whose tuple and load state come
-from `show` answers and live events alone. On every admission of an
-admin-con connection whose door is open, and at every later opening of the
-door per the rule above, the server first fixes the replay boundary, the
-file position admin-con reports as its tail at that moment, so that every event
-beyond it is live and every event behind it is replayed, in the reading of
-a position above, and then,
-where the agent's ceiling grants `show`, asks `show` for the row, so the
-answer is admin's word from after the boundary and nothing that lands in
-the file between the two can be classified as history, per section 2.12.
 **The admission's `show` is required only where the ceiling grants
 `show`**, per the operator's rulings of 2026-10-02 and section 8. Where it
 does, it must land a usable observation within the silence bound: until it
@@ -10809,7 +10476,7 @@ frame never left among them, and each write of the alerts' worker and drainer
 pool, on a lock or on an earlier statement's answer, is then dropped unsent, so a
 caller that reports a write as not made at its bound is telling the truth, the same
 one statement's flight excepted. Where the ceiling does not grant `show`, the
-server asks nothing, admission completes at `caught_up`, and the row's
+server asks nothing, admission completes at the hello's answer, and the row's
 tuple and load state stand on live trace events alone, the row naming that
 source and its date per section 2.12, so a surface says the state is
 unconfirmed since the reconnection rather than presenting it as current.
@@ -10818,37 +10485,30 @@ defect section 8 refuses. **admin-con emits everything it
 sends over its connection, verb answers and trace events alike, as one
 ordered stream**, and a verb answer takes its place in that stream at the
 invocation rather than at the receipt: before invoking a verb admin-con
-drains the relay's stream to its next heartbeat, per the measure above,
-emitting every event read, then invokes with the stream unread, receives,
+drains the feed to its `idle` (section 7.11), emitting every event read, then invokes with the stream unread, receives,
 emits the answer, and reads on. The drain
 is what makes "every event read before the invocation is ahead of the
 answer" true of every event written before it and not only of those
 admin-con happened to have read: without it an unread older load event
-behind the tail would be emitted after a newer `show` answer and overwrite
+would be emitted after a newer `show` answer and overwrite
 it. Every event read after the receipt is behind the
 answer, and nothing is read in between, so the snapshot the verb took somewhere inside that
 span is newer than everything ahead of it and older than everything
 behind. This holds for every verb answer and not only the admission-time
-`show`. **Only a `show` asked by the server principal is served during the
-replay**, the admission's among them, at once and between the replay's
-frames, so it waits behind at most one, with no
-drain, since held behind a long backfill it would miss the admission's
-deadline. Its snapshot is taken after the boundary, and every live event
-written before its invocation is relayed after its answer, in order: the
-row may briefly read a state older than the snapshot, but it converges to
-the snapshot's state, because the last of those events is what the
-snapshot saw. A transient regression in a re-confirmation is acceptable,
-and an inversion around a person's load or stop is not, so **every other
-ask waits for `caught_up` and then takes the drain**: before `caught_up`
-nothing live has been read, but a record appended after the hello is live
-and merely unread, and an ordinary verb answered during the replay could
-overtake it. admin-con knows the exempt ask by the frame alone, a `show`
-asked by the server principal, which may ask only observation verbs: any
-such re-confirmation acts on nothing and converges the same way, so the
-rule needs no knowledge of where the admission's `show` falls among the
-asks. The connector's socket holds a bounded number of
-bytes unsent, so on a slow link the answer waits behind no send buffer
-grown to megabytes either. **admin-con runs one verb at a time**, in one
+`show`. **The drain falls back to a bound of 10 seconds**: a writer that never
+idles gives no `idle`, and the verb is then invoked anyway, so it never holds a
+verb back, and the operator can always unload a runaway agent. What is unread then
+is read after the answer and ordered behind it. The inversion that matters, an
+unload written before a `show`'s snapshot and relayed after its answer, cannot
+pass through that gap, since an unload holds the box's invocation lock for its
+whole run and a `show` meeting it answers `InTransition`, which claims no state
+(`toddwbucy/WeaverWeb#38`: `{"kind":"in_transition"}` where another invocation
+holds the agent or the harness answers it, and with `constituents` where a run
+holds the run lock and no worker answers `Idle` or `Active`, or, per
+`toddwbucy/WeaverAgent#161`, where the run lock is free and an ended run's
+processes still stand in the agent's cgroup, `Unloaded` printed only once none
+stands; landed beside the last state per section 2.12); a turn's event ordered
+behind an answer is a transient the next event corrects. **admin-con runs one verb at a time**, in one
 invocation slot per admin-con process and not per connection, each from
 its pre-invocation drain, where it takes one, through the emission of its
 answer, and a second
@@ -10858,10 +10518,7 @@ answer; two verbs run at once would let an older answer be emitted after a
 newer one. The gate contract's rule for the data plane, one turn in flight
 per agent and a second request waits, is the same shape on this plane. The
 pause and the wait are bounded because the invocation is, the invoker's
-bound capping it, and the drain by the relay's next heartbeat, which only
-the measures' residue withholds. A relay that drops admin-con while it
-reads nothing, during a verb, costs nothing: admin-con redials from its
-position, which the relay verifies, and reads on.
+bound capping it, and the drain by its own.
 
 **The answer and the invocation have named bounds**, per
 `weaver-admin-operator-contract` section 3. A command line prints one JSON
@@ -10869,10 +10526,11 @@ object on standard output, at most 64 KiB. Exit 0 is an answer and 1 a
 refusal; any other status, or a status with no object, is a fault the caller
 answers by reading the next `show`. Standard error carries diagnostics no
 caller parses. **`load` answers once the agent is up or refused**, within
-the box's own bound, 900 seconds unless the agent's root names another, and
+the box's own bound, 900 seconds unless the agent's root names another and 120
+more for an agent with a tool of shell-con's, and
 **`unload` takes at most 105 seconds**, per `weaver-admin-Spec` sections 2
 and 3. **admin-con's verb bound is a member of its config that the install
-sets above the box's load bound**, `verb_bound_secs`, 960 unless set, not a
+sets above the box's load bound**, `verb_bound_secs`, 1080 unless set, not a
 constant of this crate. **The model's check has a bound of its own**,
 `check_bound_secs`, 7200 unless set and at most 86400, since one full read of
 the base passes a verb's bound (section 7.6); every other ask takes the verb's. **A verb runs to completion**, per the operator's rulings
@@ -10907,35 +10565,13 @@ run. The invocation checks the stop as its first act, so a verb pushed but
 not yet begun when the stop came is declined rather than run, and only a
 verb whose run began is waited for, within its bound, and, outlasting it,
 answers unknown; on a link loss nothing can answer it and the server cannot
-tell it from the verb in flight, so it answers unknown. **Every position admin-con records
-or acknowledges is a record boundary, the byte after a delimiter**, so the
-drain before a verb ends at the end of a complete record, since the relay
-heartbeats only between records, and a record still unterminated at that
-moment is read after the answer and ordered behind it. That order
-is right rather than a concession: an event is in the file only once its
-delimiter is, so a record unterminated at the invocation was not yet
-written when the verb ran and is concurrent with the snapshot rather than
-before it, which is what the gate contract's own framing rule says of a
-line without its delimiter, and what the seed's `traceview.rs` already
-says of an unterminated tail. A byte tail recorded inside an unfinished
-record would make neither draining through it nor resuming from it well
-defined. Placed at the receipt
+tell it from the verb in flight, so it answers unknown. Placed at the receipt
 instead, a trace event read between the verb's snapshot and the
 answer's arrival would stand ahead of the answer and the older snapshot
 would overwrite it. The server's arrival number then carries the source
 order, so a `show` answer still in flight when a load or unload lands
-after the boundary cannot reach the row after the live event and overwrite
+after it cannot reach the row after the live event and overwrite
 it, which two sources ordered only by server arrival would allow.
-
-```graph
-node: web-trace-file-is-replayed-from-the-acknowledged-position
-kind: assertion
-tag: perturbation
-
-edge: asserts
-from: weaver-web
-to: web-trace-file-is-replayed-from-the-acknowledged-position
-```
 
 **The observation answers from any position, a running turn included**, as
 of 2026-09-05. It is served from inside the turn between tokens, touching no
@@ -11009,45 +10645,19 @@ root lines beside the eight, `install-loop` and `read-loop`:
   and `laid`, the file's modification time in UTC, then exactly `length` raw bytes. Or it
   is answered `{"loop":{"none":{}}}`, where no loop is laid.
 
-**admin-con opens at version 14, and falls back below it.** Each control connection opens naming
-version 14 (what the agent keeps of its save points, section 7.13). A service that
-speaks an earlier version alone refuses `version_unknown`, naming the versions it speaks.
-admin-con then opens at the highest of them below 14 that it speaks, which 12 is not, for the
-life of that service's start, which
-is the `instance` that connection opened under: a later connection that meets another `instance`
-asks 14 again, since the restarted service may speak it. A service that refuses the kept version
-`version_unknown` has restarted speaking less: the kept version is dropped, and the opening goes
-again from 14 and steps down as a first opening does. A refusal naming no version below 14 stands
-as the refusal. At 13 it leaves the `keep` capability out of its hello (section 7.13). At 11 (the
-trace's feed, section 7.11, which changes no control exchange) it leaves the `replay` and `play_on`
-capabilities out of its hello. At 10 every control ask stands
-as at 11. At 9 admin-con names no loop: an install
-and a read are the loop `default`'s, the list and a removal are not asked, and it leaves the
-`named` capability out of its hello (section 7.12). At 8 it sends no channel's conversation
-either, and leaves the `conversation` and `hold` capabilities out of its hello and is sent no
-held turn's answer and no tables; at 7 it leaves the `move` capability out of its hello and runs
-an `install_prompt` on `seed`; at 6 it reads no run's time too, and the answer says none; at 5 it
-leaves the `seed` capability out of its hello; at 4 it asks the fifteen lines and leaves the
-`check` capability out too; at 3 it asks the twelve and leaves `prompt` out too; at 2 it asks the
-ten and leaves `gate` out too; at 1 it asks the eight verbs alone and leaves `loop` out too
-(section 8), so the console reads the loop, gate-con's enrollment, the prompt, the model's check
-or the state's seed as "not here yet" on that agent, never as a failure. **A log
-connection opens at 1**, which every service speaks and which version 2 leaves unchanged, so it
-waits on no refusal at a service of version 1 (the loop's carry, child 2). **A trace connection
-opens at 11 for the feed** (section 7.11), and at 1, for the same reason, for the older relay at a
-service below 11. At version 2 the grants answer names ten lines, the eight and then `install-loop`
-and `read-loop`; at version 3 twelve, the ten and then `gate-request` and `gate-adopt`; at version 4
-fifteen, the twelve and then `seed`, `read-prompt` and `list-save-points`; at version 5 sixteen, the
-fifteen and then `check-model`; at version 6 the same sixteen, its one ask being `seed`'s; at
-version 7 the same sixteen again, its final lines carrying the run's time; at version 8 eighteen,
-the sixteen and then `lay-schema` and `install-state`; at version 9 twenty-two, the eighteen and
-then `release-turn`, `refuse-turn`, `install-tables` and `set-conversation`; at version 10
-twenty-three, the twenty-two and then `remove-loop`; at version 13 twenty-four, the twenty-three
-and then `replay`; at version 14 twenty-five, the twenty-four and then `keep-save-points`; and the
-hello's ceiling carries every one the answer names. A ceiling of twenty-five is the listener's bound
+**admin-con speaks version 14 alone.** Each connection opens naming it, and a
+service that speaks another refuses `version_unknown`, naming what it speaks: the
+verbs are then refused with that word, and the door stays closed. The grants answer
+names at most twenty-four lines: the eight lifecycle verbs, `install-loop`,
+`read-loop`, `gate-request`, `gate-adopt`, `read-prompt`, `list-save-points`,
+`check-model`, `lay-schema`, `install-state`, `release-turn`, `refuse-turn`,
+`install-tables`, `set-conversation`, `remove-loop`, `replay` and
+`keep-save-points`; and the
+hello's ceiling carries every one the answer names. A ceiling of twenty-four is the listener's bound
 exactly (`CEILING_BOUND`), and a test pins the bound to the lines admin-con's version can name, so a
-later version's lines move it in the same act. The bound only loosens here, so no hello it admitted
-before is refused, and no stored row holds it.
+later version's lines move it in the same act. The
+bound counts one line less since 2027-01-02, as the line `seed` left the contract: no
+appliance that the server takes names it, and no stored row is judged by the bound.
 
 **The bytes are carried, and checked at each end.**
 - **On the link, the bytes are base64 in a frame.** The server sends admin-con an
@@ -11293,34 +10903,23 @@ section is checked again then.
 - **No log line carries the prompt's text.** The install's line names its digest.
 
 **The service's transcript is carried and pinned.** `crates/weaver-connectors/tests/fixtures/service-transcript.ndjson`
-is WeaverAgent's kept transcript of its service, versions 1 to 11, 13 and 14 (contract section
-8.10), byte for byte at WeaverAgent's `f79b1f26`: 296 lines, SHA-256
-`0fb82aab8597832dbf51362e357d3d443cec6621ff33eacef36b2dfae087fb0c`. Its pin is a test.
+is WeaverAgent's kept transcript of its service, version 14 (contract section
+8.10), byte for byte at WeaverAgent's `37bf7051`: 198 lines, SHA-256
+`86ed6a380ba045a8a6b88f577c4ec7a3d40c229d478407d9d1382d2fbadf9cc3`. Its pin is a test.
 admin-con speaks version 14 (section 7.13), as the transcript's service does, whose one
-opening refused `version_unknown` asks 12. Every connector line this
+opening refused `version_unknown` asks 13. Every connector line this
 repository's types can say is said byte for byte, the contract's deliberate refusals alone
 excepted; every service line parses to this
 repository's type for it; and admin-con's invoker, against a server that answers from
 the transcript alone, sends exactly the transcript's lines. The fake service
-(`link::fake_service`) speaks version 10 (sections 7.9, 7.10 and 7.12), as section 8.10 sets for a fake. The
-transcript's version 5 lines are read as the model's check: its grant, a check passed, a
-mismatch and an unread base, each read by the check's own reading (section 6.2, step 3),
-the unread reason one of the contract's words, and the check asked at version 4 refused as
-an ask unknown. Its version 6 lines are read as the state's seed: the `seed_state` line said
-byte for byte, its frame the one this server writes for the contract's example (162 bytes,
-the digest the line names), `state_seeded` read by the answer's own check, the refusal naming
-`entries` said in its sentence, and the seed asked at version 5 refused as an ask unknown. Its
-version 7 lines are read as the run's time: a `ran` and a `fault` naming `started_ms` and
-`elapsed_ms`, a `run` answer's `ended` naming them at 7 and the same `ended` naming neither
-at 6; admin-con's invoker, opened at 7 as below a service of version 7, carries the
-`load`'s time beside its answer and says the `unload`'s in its fault. Its version 8 lines are
-read as the schema laid and the state installed: the grants within the eighteen, the
-`lay_schema` and `install_state` lines said byte for byte, a lay laid and a lay refused each
-a `ran` of `lay-schema`, the install a `ran` of `install-state`, the seed on its alias a `ran`
-of `seed`; admin-con's invoker, opened at 8, lays
-WeaverAgent's own example schema (100 bytes, the digest the line names), installs the seed's
-example as the state and seeds it on its alias. Its version 9 and 10 lines are read as
-section 7.12 says, and its version 11 lines as section 7.11 says. The Planner
+(`link::fake_service`) speaks version 14, as section 8.10 sets for a fake. The
+transcript's lines are read as the pages read them: the model's check by the check's
+own reading (section 6.2, step 3), the unread reason one of the contract's words; the
+state's install with its frame the one this server writes for the contract's example
+(162 bytes, the digest the line names), and the refusal naming `entries` said in its
+sentence; the final lines with the run's time; the schema's lay, a held turn's answer,
+the tables' install, a channel's conversation and the loops by name, each the `ran` of
+its line; and the trace's settings as section 7.11 says. The Planner
 compares the figure at each push word, and a change on WeaverAgent's side is a new pin in
 a commit of its own.
 
@@ -11557,8 +11156,7 @@ connector's bullets (C3b, on the same word).
   upgraded service opens at 8 is `not_started` before a byte is written, and the line is
   judged at admin-con's next hello. Below 8 the line is `seed`, refused outside the ceiling
   in `admit`'s own words. The invoker checks a schema's and a state's frame again before it
-  writes, and never sends either to a service below 8. `seed_state` stays the alias of
-  `install_state` from version 8 on and runs on `seed` (section 7.10). A `verb` frame naming
+  writes. A `verb` frame naming
   `lay-schema` or `install-state` is the server's defect, answered `not_started` and never run, as for the other framed
   lines.
 - **The fake service speaks 8 and later** (`link::fake_service`; 9 since section 7.10), as the
@@ -11737,11 +11335,6 @@ the panel a person answers from is section 6.5's.
     contract names). admin-con parses no refusal class of admin's.
   - A `verb` frame naming `release-turn`, `refuse-turn` or `install-tables` is the server's
     defect, answered `not_started` and never run, as for the other framed lines.
-- **`seed_state` stays the alias of `install_state` from version 8 on** (the
-  contract's section 8.16): the same frame, run on the root program's `seed` line and
-  reading the grant of `seed`, as at 8. Its removal moves to a later version, not yet named
-  (section 7.11), so this connector sends one to any service from version 6. The server asks for
-  none of a connection that stated `move` (section 6.4).
 - **The fake service speaks 9 and 10** (`link::fake_service`), as the contract's section
   8.10 sets for a fake, version 9's third ask and version 10's in section 7.12:
   - the twenty-two lines at 9;
@@ -11782,17 +11375,14 @@ migration `0076`), as a person's held ask, as a verb is (section 2.13):
 
 **The hold in the server's view** (`link::hold`, s107c) is read from the trace the listener
 already reads, live or replayed, one per agent, since the agent runs one turn at a time. It is
-kept in memory alone and never stored, and a restart rebuilds it from the backfill. A `held`
+kept in memory alone and never stored, and a restart rebuilds it from the lines the catch takes in again. A `held`
 record sets it. **It clears** on the trace's `released` or `refused` for its run and turn,
 whoever answered and whatever the refusal names; on any record of another run, which is the
 first record of a later run; on a `not_held` naming it; and on a `show` asked after the hold was
 read that answers unloaded, since a worker that dies writes no end of its hold (the contract's
 section 8.17). Another turn's end, a record of its own run and a mark leave it. **A hold read
-from an opening's replay clears on any `show` answering unloaded**, whenever it was asked: the
-replay is the trace before the opening's boundary, and admin-con runs the opening's `show` after
-that boundary, with no other invocation in flight while an opening stands (section 7.2). So
-after a restart, where the server asks the admission's `show` before it reads the backfill, a
-hold whose worker died goes with that `show`'s answer.
+from a replayed event clears on any `show` answering unloaded**, whenever it was asked: such an
+event is older than the connection, so the `show` read the agent after it.
 
 **A `busy` is asked again** (`Listener::answer_hold`), on the Planner's pick of 2026-12-16,
 approved by the operator. A person's press asks in a task the
@@ -11887,10 +11477,14 @@ to catch the ball once the ball is thrown." It catches every line at once, write
 storage behind, reports it taken once it is stored, checks the chain, and decides what is
 kept. Weaver Web never calls the
 agent: admin-con dials the service and the server, as for every other exchange (section 8).
-Below version 11 the relay of section 7.2 stands unchanged. **A deployment note: the catcher
-is released and installed before any paired appliance's service moves to version 11**, since
-at version 11 the service refuses a trace opening of versions 1 to 10 `relay_unreachable`,
-and an admin-con that speaks no version 11 shows the trace's door closed.
+**An appliance older than the server takes is refused** (the operator's approval
+of 2027-01-01): its admin-con's hello states no `feed`, so its contract is below
+version 11, and its trace would reach no catch. An appliance that has no agent yet is
+not such a one: its hello names no line of a ceiling and states at most `close_show`
+and `transfer`, and it is admitted. The hello is refused `malformed`, its gate-con is refused `admission_incomplete` and one that stands is closed, so nothing
+is asked of such an agent. Its page stands with its history, and says in one line to
+update its appliance; a hello that states `feed` ends it. The server keeps this in
+memory, so it is found again at the next hello after a start. No stored row changes.
 
 **The feed, as the contract has it.** Each agent has one feed for the life of the service's
 instance: lines numbered from 1, each one JSON object on one line, `n`, then `prev` (the
@@ -11972,25 +11566,17 @@ in its hello only where the service it read the grants from opened at version 11
 hello says the door is closed, with no boundary, since the trace connection opens only once
 the server has named the next line, after the hello's answer. Its `door` frames name no
 boundary either: the door opens with each trace connection, before its `feed_instance`,
-and closes when the connection ends. The server takes such an opening as one with no
-replay, its events caught up at once, and asks `show` at it as at every opening where the
-ceiling grants it (section 7.2); the replay is the catch's, by line number. A `door` frame
-with a boundary from an admin-con that states `feed`, one without from one that does not,
-and any feed frame from one that does not, is malformed, and so is a hello stating `feed`
-whose door is open or names a boundary. **admin-con holds one trace
+and closes when the connection ends. The server asks `show` at every opening where the
+ceiling grants it (section 7.2). A hello whose door is not closed is malformed. **admin-con holds one trace
 connection at a time**: a reopening follows the end of the one before, so an overlap is the
 service's alone, with a connection admin-con has already let go. **During a verb the feed
-is not read**, as the relay is not at version 10, so that nothing written during the
+is not read**, so that nothing written during the
 invocation is relayed ahead of its answer. Where what the agent writes meanwhile passes
 what the connection's socket holds, a line is not taken whole within 10 seconds of its
 first byte, and the service closes the connection (contract section 8.5.3); its lines stay
 held, and after the answer admin-con asks (`feed_ask`) and opens another from the number
-the server names. **The control connection at version 11 asks as at version 10**: its
-grants are the same twenty-three, `seed` among them, since the feed and its `trace_full` ask
-run no root line, and `seed`'s removal moves to a later version, not yet named (the
-contract's sections 8.3 and 8.16 as merged on WeaverAgent's `main` at
-b2e38060c3145c5d6f8b51eb1044351d632f8bc2), so the ceiling admin-con derives and the
-listener's bound are version 10's. Below version 11 the hello and the door are section 7.2's.
+the server names. The feed and its `trace_full` ask run no root line
+(the contract's section 8.3).
 
 **A run's `end` asks `show`.** One trace connection spans every run of the agent, so a run's
 end closes no door, and section 7.2's rule, that a run's end is read by `show` however it came,
@@ -12408,18 +11994,16 @@ unknown number of lines" where nothing names them. The join is Weaver Web's reco
 agent's, and it says so where it is drawn.
 
 **The live window is fed from the catch.** Each `event` line caught is given to the
-listener's window (`TraceViews`) as the relay's records are today, its sequence the agent's
+listener's window (`TraceViews`), its sequence the agent's
 `sequence`, so the live view of section 2.13 and the agent page of section 6.5 read it
 unchanged; a break is a mark in the window. An event at or below the highest line the catch
 held when the connection opened is `replayed`. **Before a verb**, admin-con's drain waits
-for the service's `idle` naming the line after the last it relayed, where at version 10 and
-below it waited for the relay's heartbeat. **That wait is bounded at 10 seconds**, the bound
-of the heartbeat's drain (`DRAIN_BOUND`). A worker that writes without a 5-second pause gives
+for the service's `idle` naming the line after the last it relayed. **That wait is bounded at 10 seconds**
+(`DRAIN_BOUND`). A worker that writes without a 5-second pause gives
 the service no `idle`, so where none naming that line comes within the bound, the verb is
 invoked anyway, and what is relayed after is read after the answer and ordered behind it, as
-section 7.2 says of the heartbeat's drain. **An `idle` read before the drain's start says
-nothing of what the service wrote since**, as a heartbeat dated before the drain says
-nothing at version 10: the drain first reads what the trace connection's socket already
+section 7.2 says. **An `idle` read before the drain's start says
+nothing of what the service wrote since**: the drain first reads what the trace connection's socket already
 holds, without waiting, and only then trusts the last `idle`, since a line read clears it,
 **the bound covering that first step too**, since a socket that never runs dry would
 otherwise hold the verb past it;
@@ -12537,7 +12121,7 @@ the agent, audited as the other operator writes are:
   It carries the store's `on_full` and `buffer` where each is set, and `{}` where neither is,
   which reads what stands; a size cleared by a person is asked as the ceiling last answered.
   It is asked only of a connection whose hello stated `feed`. A setting stored while the
-  agent's admin-con speaks below version 11, or is down, is asked at the next opening of the
+  agent's admin-con is down is asked at the next opening of the
   trace connection, and the page says the setting waits for it. **A size refused
   `buffer_refused` while an `on_full` is set is asked again at once with `on_full` alone**,
   so the setting stands while the size waits for the operator against the ceiling the
@@ -14070,14 +13654,12 @@ connection is, and each connector knows it is talking to its own server.
 
 **The ceiling is declared in admin-con's hello.** admin-con's hello names
 exactly the verbs the weaver-admin service's `grants` answer names for it,
-among the verbs it knows, the eight, the ten where its service opened at
-version 2, the twelve at version 3 or the fifteen at version 4, per sections 7.2, 7.4
-and 7.5. admin-con keeps no list
+among the lines it knows, per section 7.4. admin-con keeps no list
 beyond the verbs it knows, so the service's grant is the single source, and
 **the server has no `grants` ask of admin-con and none will be added**, per
 `toddwbucy/WeaverWeb#14`. **An agent whose grant names nothing declares an
 empty ceiling**: the server asks nothing, and admission completes at
-`caught_up` per section 7.2. The empty ceiling is the honest declaration and
+the hello's answer per section 7.2. The empty ceiling is the honest declaration and
 not a placeholder: it is what the grant names today. **The server holds it with that live
 connection, fixed for the connection's life, and checks every ask against
 the ceiling of the connection the frame will be enqueued on**, so a
@@ -14123,11 +13705,9 @@ models place, and states it only where that place stands, the hello's
 `restore_named` frames of section 7.5, and states it only where its service
 opened at version 4. The sixth is `check`: the connector takes a `verb` frame
 naming `check-model` as the model's check of section 7.6, and states it only
-where its service opened at version 5. The seventh is `seed`: the connector
-takes the `seed_state` frame of section 7.7, and states it only where its
-service opened at version 6. The eighth is `move`: the connector takes the
+where its service opened at version 5. The seventh is `move`: the connector takes the
 `lay_schema` and `install_state` frames of section 7.9, and states it only where
-its service opened at version 8 or later. The ninth is `hold`: the connector takes the `held_turn`
+its service opened at version 8 or later. The eighth is `hold`: the connector takes the `held_turn`
 and `install_tables` frames of section 7.10, and states it only where its service opened
 at version 9. `replay` says that it takes the `replay` and `replay_part` frames of section 7.16, and
 it states it only where its service opened at version 13. `keep` says that it takes the
@@ -14217,11 +13797,9 @@ credential already connected is refused rather than replacing the first, per
 the operator's ruling of 2026-10-01. Replacement would let a credential in
 two hands displace the live connector silently, with the row reading
 connected throughout; refusal makes the second hand visible as a refusal the
-server logs against the row. A reconnection on the admin plane carries the
-replay of section 7.2: within one server process the hello's answer names
-the acknowledged position and admin-con resumes from it, so a link drop is
-a delay in the server's window and never a hole in it, and across a server
-restart the window begins at a marked discontinuity.
+server logs against the row. A reconnection on the admin plane goes on from the
+line after the last one stored (section 7.11), so a link drop is a delay in the
+server's window and never a hole in it that is not marked.
 
 ```graph
 node: web-one-live-connection-per-credential
@@ -14325,7 +13903,7 @@ verb in flight, until its run ends at the service, within the stop's
 grace, and exits, invoking nothing. It parses no
 refusal class of admin's. A verb whose run outlasts the grace runs on at
 the service, which admin-con never stops. **The stop's grace is a member of admin-con's config**,
-`stop_grace_secs`, 1080 unless set: the box's load bound, the unload bound
+`stop_grace_secs`, 1200 unless set: the box's load bound, the unload bound
 and a margin, timed from the stop's signal, so a stop that meets a `load`
 in flight waits for it, and the unit's stop timeout stands above the grace
 (section 8.1). The server sees admin-con's end as lost contact, raised to
@@ -14335,7 +13913,7 @@ rest before a stop unloads it first, through section 2.14's path.
 admin-con enforces none of it**, on the operator's ruling of 2026-10-05.
 admin-con is a connector that abstracts the agent's primitives and polices
 nothing on the box: it does exactly three things, runs a granted line when
-asked, reads the relay, and passes the lines of `admin.log` and its own
+asked, reads the feed, and passes the lines of `admin.log` and its own
 failures upstream as entries, and acts on its agent on its own initiative
 never. There is no adversary between admin-con and weaver-admin, both being
 the operator's; the one adversary is a hijacked management plane, which the
@@ -14362,7 +13940,7 @@ stated rather than imitated.
 cause an agent failure, so the management plane is admin-con's process and
 not its connection, and a server restart takes no agent down. The trace is
 the record of what the agent did meanwhile, and the server catches up from
-the acknowledged position when the link returns, per section 7.2. **Recovery
+the last line it stored when the link returns, per section 7.11. **Recovery
 decisions are the operator's**, made through this crate's surfaces and
 never chosen on their own, per section 2.14's ruling 1, and reach admin-con
 as ordinary verbs, `show` and then `unload` and `load`.
@@ -15987,7 +15565,7 @@ the appliance's console.
   admitted closes the one before it, and every end of the transfer closes its pull, since nobody
   waits for the rest of its bytes. So one appliance holds one of `TRANSFERS_IN_FLIGHT` at most for
   its transfer. Large files never cross as frames, so the
-  trace relay and the verbs on the admin connection are never held behind them.
+  trace and the verbs on the admin connection are never held behind them.
 - **Progress**: admin-con sends `transfer_progress` at most once a second, naming each
   file's blob, its bytes and the bytes written. The listener keeps the latest in memory
   for the page, and never in the store. admin-con's ticker ends with its transfer,
@@ -16706,7 +16284,6 @@ ran.
 | a hello's identity is its certificate's binding and never its roster | perturbation: act on the roster's name and plane, a hello on a gate credential naming another agent, or naming admin, is believed, and the seed's first-hello-wins returns through the roster |
 | at most one row per box and name holds live credentials | perturbation, at the schema: drop the partial index, register one agent twice, and two rows each hold live credentials for one agent, so the server attributes one agent's observations and verbs to two rows |
 | the link state is reset when the listener starts | perturbation: skip the reset, restart the server with no connector up, and a surface reads an agent present whose sockets are gone |
-| the trace is replayed from the acknowledged position | perturbation, each clause against the real listener and a fake relay (`crates/weaver-connectors/src/link/fake_relay.rs`, a Unix socket server built to the relay's wire) in `src/link/admin_con_tests.rs`: drop the replay, break the link during a run and reconnect, and the server's window has a hole with no mark; drop the digest from the position, truncate the file in place during the outage and regrow it past the offset, and the window carries the new prefix nowhere and marks nothing, where the relay refuses the position and admin-con marks it; ignore a `truncated` line, and the window carries the shrunk file as a continuation with no mark; drop the identity from the position, replace the file between runs and grow the replacement past the offset, and the window carries its prefix nowhere and marks nothing, where the next run's header names a new identity; derive the identity from process state, restart admin-con against the unchanged file, and the server receives a false discontinuity and the file again from its start; restart the server and resume from a remembered position, and the window has a hole with no mark; start the backfill anywhere but the first record boundary within `backfill_bytes` of the end, and the window carries half a record or more than the bound; record a boundary inside an unterminated record and resume from it, and the window carries half a record and a parse failure; end the replay on a step that sent nothing, and a load behind a record past the bound is taken as live and writes the row; send a record's frame unmeasured, and a 1 MiB record of NUL bytes passes the line bound; block the read on an ack, and a backfill of many small records stalls the link and readmits; exempt marks from the offset rule, and a mark past the boundary lands before `caught_up`; replay an opening from what it read where that does not hold the span from the server's position, and an outage longer than the backfill bound leaves a hole with no mark; drop the marks an opening's read met, a truncation it read through, a position the relay refused, or a file other than the one admin-con last read, and under a server holding no position the window carries the new content as continuous; mark a discontinuity again from the server's position after the opening's read marked it, and the window carries it twice; let an opening's dial outlast its bound, and a relay holding its header holds queued verbs past it; serve a person's verb queued at an opening ahead of the opening's `show`, and a verb longer than the opening's deadline closes the connection `admission_incomplete` and loses that person's answer; count the opening's `show` against the queue's bound, and asks filling the queue during an opening have it answered `busy` and the connection closed `admission_incomplete`; replay toward a boundary taken at its bound from a server position past it, and a mark past the boundary is refused as malformed and the opening never completes; take that position as caught up unverified, rewrite the file below it, and the replacement is relayed live and its old load writes the row; give the verification a bound of its own, and an opening takes two bounds while asks wait behind it; leave the verification no reserve, or retry a failed one from the same start, and against a relay slower than the bound the door never opens; charge the hello's handshake to its opening, and a server slow to answer leaves the verification nothing and closes the door just admitted; verify the hello's opening without reading the connection, and a relay slow to answer the verification holds the admission's `show` past its deadline; open the door again while an earlier opening's hold stands, and that opening's `show` clears the later hold, so an ordinary verb runs ahead of the later `show`; give the hold a clock of admin-con's, or none at all, and a server that asks the opening's `show` late finds an ordinary verb ahead of it; release the hold on the local send of the `show`'s answer rather than the server's `landed`, and a `show` answered with a state that the server never reports landed lets a queued `load` run, and against the real listener a landing that stalls lets it run before the connection closes; release it on a `landed` for any id, and another ask's landing lets the `load` run; send `landed` before the store takes the observation, and the same stalled landing lets it run; send `landed` on the best-effort path rather than delivered or the connection closed, and an admin-con whose write path is full of acks as the landing completes stays connected with the frame dropped and its hold stuck; set no hold at the hello, at the hello as at every opening, and a closed door's hello whose admission `show` faults lets a queued `load` run before the listener closes the connection; compare the header's identity only past offset zero, and a file rotated while the position stood at zero after a truncation is relayed as the same file, the rotation unmarked; take a partial header at a redial for a refused position, and the file is marked and relayed live from zero, its history landing on the row. **Re-shown against the relay client on 2026-10-05**, by the act that built it; the act that built admin-con showed each clause against the tailer it then had, and the tailer's own clauses, a skipped record's digest, the tail's search, the replaced generation, the symlinked path, a rewrite regrown between two polls, and the two guards held by review for the live switch and the open, left with the tailer. **The door's three clauses**: open the door mid-connection without a boundary, and an event from the closed interval writes the row; admit a closed door with a boundary it cannot take, and the hello never completes; take an opening while a verb is in flight, and a long load closes the connection `admission_incomplete`; carry on past a door frame the row no longer takes, its incarnation another connection's, and the retired connection's next event writes the row. **The measures' bounds**, against a fake writer that never idles: remove the boundary's bound, and admin-con behind such a writer, under a header naming no length, is never admitted; remove the drain's bound, and a verb behind it never runs. **The header's length**, against a fake relay naming it at its size read: ignore it, and admin-con behind a writer that never idles is admitted only at the boundary's bound, a record completed between the size read and the header is replayed and never writes the row, an opening whose position is at the length waits on a relay that sends nothing until its bound, and after a server restart a record past the length is replayed in the backfill; read a header naming no length as one at the dialed position, and a record read before the first heartbeat is live and writes the row; reset the door's backoff on an opening whose stream it keeps unread, and a relay that sends a header at the length and drops is redialed without pause. **The window's verdict**, against the real listener in `src/reading_tests.rs`: take the window's `replayed` from admin-con's flag rather than the replay's end, and an event sent unflagged before `caught_up` reaches the live view as live; exempt marks from the verdict, and the backfill's mark behind the boundary reaches it as live. **The residue `toddwbucy/WeaverAgent#88` narrows** is the order inside the bounds' windows that remain, the drain's and an opening's under a header naming no length or behind a relay that stalls, a transient the convergence of section 7.2 covers, with no instrument |
 | an agent is present only when both planes connect from one row | perturbation: mark present on either plane alone, an agent whose admin-con is down reads present with a tuple and a load state nobody has confirmed |
 | the server's authority is loaded before the listener starts and never minted at start | perturbation: mint the authority at start instead of loading it, restart the server, and every connector's hello is refused against a certificate it does not pin |
 | the client credential is stored as a fingerprint and never the key | perturbation, at the schema: store the key, a read of the register is a set of credentials anyone can present |
@@ -16811,7 +16388,7 @@ ran.
 | a write that is cut holds nothing at the store past its bound, and the server's stop waits for a write whose request has gone (section 2.13, #162) | perturbations in `src/cut_write_tests.rs`, each measured 2027-01-01, every lock held from a session beside the pool: `a_cut_admin_write_gives_its_connection_back_at_its_bound`: begin a bounded step's transaction with no limit on its waits for a lock, and three connections stay lent; `a_cut_register_leaves_no_session_waiting_for_the_authority`: take the authority lock with no limit, and the session goes on waiting; `a_cut_ask_gives_its_connection_back_at_its_bound`: take the ask's hold with no limit, and three sessions wait on; `the_stop_waits_for_a_write_whose_request_has_gone`: let the stop wait for its connections alone, and it ends with the write under way; `the_stop_leaves_a_write_at_its_bound`: wait for the writes with no bound, and the stop goes on; `a_bounded_step_may_still_choose_its_isolation_level`: set the limit by a `SELECT`, and the store refuses the level; `no_transaction_begins_on_the_pool_itself` reads the server's own code; and in `src/deadline.rs`, `the_waits_of_a_step_end_with_it_until_its_commit`: give the limit whether or not the COMMIT was sent |
 | the server's stop ends within its bound: an open live view closes at the stop's signal with its reason; a connection that never ends no longer holds the stop past its bound and is counted as abandoned; a blocking task does not hold the runtime's end past its bound; an act in flight is an alert that its outcome is unknown before the stop ends; and the server unit's stop timeout is above every bound (#476) | perturbations in `src/stop_tests.rs`, each measured 2026-12-18, over a real socket: `an_open_live_view_does_not_hold_the_stop`: leave the windows unstopped at the signal, or drop the view's watch on the stop, and the stop waits on the open view; `a_connection_that_never_ends_is_abandoned_at_the_bound`: wait for the graceful stop with no bound, and the stop never ends; in `src/surfaces/reading.rs`, the view built directly: `a_send_stuck_on_a_full_channel_closes_at_the_stop`: drop the stop from `View::deliver`'s race, and a delivery on a full channel is still pending at the stop; `a_recheck_stalled_on_the_store_closes_at_the_stop`: drop the stop from the re-check's race, and a re-check on a store that never answers is still waiting at the stop; `a_blocking_task_does_not_hold_the_runtimes_end`: drop the runtime plainly, and its end waits for the task; `an_act_in_flight_at_the_stop_is_an_alert_before_the_stop_ends`: end with no stop of the link, and no alert stands; and `the_units_stop_timeout_covers_the_stop` reads the unit's `TimeoutStopSec=` |
 | an open live view ends within its bound of what ended its session or grant | perturbation in `src/reading_tests.rs`, the re-check's interval set short: drop the stream's re-check, and a view stays open after its grant is revoked by the host, its person disabled, or its session signed out; drop the grant from the re-check, and the revocation alone leaves it open; drop the view's watch on its viewer, and a view dropped on a quiet agent keeps its task and its subscription to the window until its session or grant ends; send plainly instead of racing each send against the re-check, fill the channel with a reader that never reads, and revoke the grant, and the view stays open past its interval; drop the body's gate, and the events queued before the cut drain to a reader resuming after it |
-| a trace kind or content block this repository does not know passes through the relay, the window and the live view, and raises nothing | perturbation in `src/reading_tests.rs`, karl's admin-con run on its real config against a fake relay and the real listener, relaying a `model.unrecovered_call` record and a `message.assistant` record whose content holds an `unrecovered_call` block (`toddwbucy/WeaverAgent#136`): refuse at the listener a kind outside the ones it reads, and the window and the live view never hold the record; turn a record holding a content block of a type admin-con does not know into a mark where it parses the record, and the window and the view carry the mark in place of the record |
+| a trace kind or content block this repository does not know passes through the window and the live view, and raises nothing | perturbation in `src/reading_tests.rs`, a fake admin-con sending on its feed a `model.unrecovered_call` record and a `message.assistant` record whose content holds an `unrecovered_call` block (`toddwbucy/WeaverAgent#136`): refuse at the listener a kind outside the ones it reads, and the window and the live view never hold the record |
 | the ceremonies in flight are bounded, each expiring and used once | perturbation in `src/passkeys_tests.rs`, on a paused clock: drop the cap, and a sixty-fifth ceremony starts; take a ceremony without removing it, and it finishes twice; drop the expiry, and a ceremony past five minutes is taken; keep expired ceremonies against the cap, and the table refuses while none is live |
 | the WebAuthn library links into the server binary alone | measurement and perturbation in `crates/weaver-connectors/tests/connectors_link.rs`: `ldd` on the connectors as `cargo test` builds them finds no `libcrypto`, and the normal graph of their package holds no `openssl-sys` and no `webauthn-rs`; and in `tests/connectors_link.rs` `ldd` on the server binary finds the library, which shows the reading. Make the library a dependency of the connectors' package, and the graph holds it |
 | no program turns on what the tests of both ends share (section 8) | perturbation in `tests/connectors_link.rs`, `no_program_turns_the_stand_ins_on`: the feature `stand-ins` stands in no normal graph of the three packages, and in the tests' graph it does. Name it in any package's `[dependencies]`, and the package is named |
@@ -16819,8 +16396,6 @@ ran.
 | the admission's `show` is required only where the ceiling grants it | perturbation: ask `show` at every admission, and an agent whose ceiling grants no `show` is closed `admission_incomplete` at every reconnection and never stays admitted; skip it where it is granted, and the row reads the last process's state as current |
 | an admin connection is closed to read the grants again by a person's press or an empty ceiling's retry, never across an outstanding ask, never for a hello stating no capability, and the close loses no contact (sections 7.2, 2.13) | perturbations in `src/grants_again_tests.rs`: pull no close, and the ceiling never holds the lines granted since; answer nothing outstanding, and a press beside a held `show` is answered 303; retry any empty ceiling, and an admin-con with no agent laid is closed; take the close out of the server's own, and a lost-contact alert names it; `only_the_lines_this_connection_carries_are_counted`: count version 6's lines whatever the hello stated, or every line there is, and `install-loop` is offered without `loop` |
 | the ceiling declared in the hello is exactly what the weaver-admin service's `grants` answer names, among the eight verbs (section 7.2) | perturbation in `src/link/service_invoker_tests.rs`, against the fake service, `the_grants_are_the_services_list_and_every_refusal_names_its_word`: answer `grants` with the eight verbs whatever the service names, and a verb it does not grant is declared (measured 2026-11-27) |
-| admin-con opens the trace on the weaver-admin service's socket, and every refusal of the opening is a closed door, never a refusal of the position, with one entry per change of a word that says admin-con is at fault (section 7.2) | in `src/link/admin_con_tests.rs`, against the fake service spliced to the fake relay: `a_relay_that_died_closes_the_door_with_no_mark_and_no_alert` (the service's `open`, a close before the header, then `relay_unreachable`), and `a_refused_trace_opening_is_a_closed_door_with_one_entry_per_change`, and `every_word_refusing_a_trace_opening_is_a_closed_door` over the seven words a trace opening can meet, spelled as the contract's table has them; perturbation: map `relay_unreachable` to the relay's refusal, and the first test's window carries a mark of the offset's refusal (measured 2026-11-27) |
-| a close before the trace's header is confirmed once, and a relay whose window passed is admitted at the same offset with no mark; under a deadline only with room, and a confirming opening with no header by the margin is a closed door with the position kept (section 7.2) | perturbation in `src/link/admin_con_tests.rs`, `a_close_before_the_header_is_opened_once_more_and_a_passed_window_admits_it`: drop the confirmation, and the close is read as the refusal, the file relayed again from its start (`[1, 2, 1, 2, 3]` for `[1, 2, 3]`; measured 2026-11-27); under a deadline, against the fake service, `a_close_under_a_deadline_is_confirmed_only_with_room`: drop the room's check, and a second opening is made with too little room and admitted; `a_confirming_opening_that_runs_out_of_time_is_a_closed_door`: read the timeout as the relay's refusal again, and a slow relay is a refusal of the position; drop the margin, and the second opening runs to the caller's own deadline (each measured 2026-11-27) |
 | a verb asks the weaver-admin service on a control connection of its own, every word that can answer it placed, and after a drop its run read by the service's `run` answer (section 7.2) | tests in `src/link/service_invoker_tests.rs` against the fake service, `every_word_at_a_verb_is_placed` reading the fourteen words a verb can meet and each row of the drop table in a test of its own; perturbations: read the service's `busy` as `fault`, and `every_word_at_a_verb_is_placed` is red; read another `instance` as "did not run", and `a_restart_after_a_drop_is_unknown` answers `not_started`; set the baseline aside, reading a drop with no id held by its verb alone, and `a_drop_after_a_show_or_a_fresh_start_takes_no_earlier_end_as_its_own`, `no_socket_for_the_bound_after_a_drop_is_unknown` and `a_poll_refused_for_good_is_unknown_and_a_passing_word_waits` each answer an earlier run's outcome as the later `load`'s; send a dropped `show` to the drop table, and `a_dropped_show_is_unknown` answers `not_started`; in `a_refusal_after_started_or_by_an_unknown_word_reads_the_run`, drop the guard on the held id, and a refusal after `started` answers `busy`, and read every word but `ask_outstanding` as a refusal before the start, and a word no verb's refusal holds answers `not_started` (each measured 2026-11-27) |
 | a verb the service refuses `not_granted` is audited `failed`, never run, and raises a failure rather than an unknown (sections 2.13, 2.14) | perturbation in `src/link/service_invoker_tests.rs`, against the real listener, `not_granted_is_audited_as_never_run`: leave `not_granted` out of the listener's `NEVER_RAN`, and the outcome stays unwritten (measured 2026-11-27) |
 | a connector never acts on the agent: admin-con's stop invokes nothing | perturbation in `src/link/admin_con_tests.rs`: restore the orderly stop's `unload`, and a shutdown with `unload` in the ceiling invokes it. And against the fake service in `src/link/service_invoker_tests.rs`, where the grants name `unload`, the stop asks nothing, and with a run in flight it waits for the run and asks nothing after it |
@@ -16845,7 +16420,7 @@ ran.
 | the door checks an entry once, its source on the plane's allow-list | perturbation in `src/entries_tests.rs`: give the gate plane the admin plane's sources, and gate-con's entry claiming `admin_log` is taken and classified rather than refused as malformed |
 | a load that reset the agent is a `data_lost` alert, raised once, and says what the load put back only where the event names it | perturbation in `src/entries_tests.rs`: drop the reset check, and the trace's `load` event carrying `reset` raises nothing; leave `changes` unread, and a load that landed 47 changes is said to have put back nothing; leave `lineage` unread, and an agent with no save point is said to have gone back to one |
 | a `show` answering `in_transition` claims no state, and the next state ends it | perturbation in `src/transition_tests.rs`: write the load state from an `in_transition` answer, and the row reads a state admin never claimed; let a state leave the transition standing, and the page shows a transition over a newer state; let a turn's close end it, and the page reads `idle` with no transition while the unload still runs; drop the constituents from the transition, and the leftovers' pids vanish from the row and the page |
-| every close of the trace door asks `show` where the ceiling grants it and admin-con's hello stated `close_show`, as the server's audited ask holding nothing, and while the door stays closed and it answers `in_transition` asks again at most three times, each 5 s after the answer before it, never stretching the silence bound; and admin-con's hold ends at the landing of any `show` it served under it | perturbation, in `src/link/run_end_tests.rs` against the real listener and admin-con, a fake relay and a fake invoker, and in `src/transition_tests.rs` against the real listener and a fake admin-con: drop the close's `show`, and a run ended with its `unload` relayed, one ended without it, and a crashed run each keep the event's state, and a relay's hiccup asks nothing at its close; ask it whatever the ceiling, and a `show` outside it is asked; drop the re-ask, bound it at one, or leave it unbounded, and `in_transition` once, twice or past the bound reads otherwise; re-ask at once, or measure its gap from the ask, and with each answer held a gap after its ask a re-ask stands closer than the gap to the answer before it; keep it past an opening, and a fourth is asked; re-ask after a state, and a fourth is asked once a state answered; ask a second `show` at an opening, and a relay's hiccup asks four; start the silence window again at a re-ask, and a silent admin-con stands a re-ask's gap past the bound; ask it whatever the hello states, and `an_admin_con_stating_no_capability_is_asked_no_show_at_a_close` finds the frame; close an older admin-con's connection at a close, and the same test finds it closed; read the capability without the ceiling, and `a_ceiling_without_show_asks_nothing_at_the_close` finds a `show` asked outside it; keep admin-con's hold for its first `show` alone, and in `a_show_met_while_an_opening_is_measured_never_holds_the_verbs` a re-ask met while an opening is measured holds the person's `load` unanswered (18 cases, each caught) |
+| every close of the trace door asks `show` where the ceiling grants it and admin-con's hello stated `close_show`, as the server's audited ask holding nothing, and while the door stays closed and it answers `in_transition` asks again at most three times, each 5 s after the answer before it, never stretching the silence bound | perturbation, in `src/link/on_the_feed_tests.rs` against the real listener and admin-con and a fake service, and in `src/transition_tests.rs` against the real listener and a fake admin-con: drop the close's `show`, and a run that wrote no end keeps the event's state; ask it whatever the ceiling, and a `show` outside it is asked; drop the re-ask, bound it at one, or leave it unbounded, and `in_transition` once, twice or past the bound reads otherwise; re-ask at once, or measure its gap from the ask, and with each answer held a gap after its ask a re-ask stands closer than the gap to the answer before it; keep it past an opening, and a fourth is asked; re-ask after a state, and a fourth is asked once a state answered; ask a second `show` at an opening, and a door that closed and opened asks one more; start the silence window again at a re-ask, and a silent admin-con stands a re-ask's gap past the bound; ask it whatever the hello states, and `an_admin_con_stating_no_capability_is_asked_no_show_at_a_close` finds the frame; close an older admin-con's connection at a close, and the same test finds it closed; read the capability without the ceiling, and `a_ceiling_without_show_is_asked_nothing_at_an_end` finds a `show` asked outside it |
 | a state by event under a door that closed at or after it says so on the load state, the warning beside a verb and the constituents, each to the millisecond, until a `show` reads it, and says `show` is outside the live ceiling where it is, and that nothing reads it where the live admin-con states no `close_show` | perturbation, in `src/transition_tests.rs`, `a_state_by_event_under_a_closed_door_says_so` and `a_state_by_event_under_a_closed_door_without_show_says_nothing_reads_it`, against the real listener and a fake admin-con, and `src/surfaces/admin_table.rs`, `a_state_by_event_stands_under_a_door_that_closed_at_or_after_it`: drop the line from the load state, the warning or the constituents, or date it to the second, and the page says the state as if it were current; compare strictly, drop the source or drop the door's state, and a close in the state's own millisecond, a state by `show` or an open door reads otherwise; say that `show` reads it whatever the ceiling, and the page claims a read nothing makes; in `a_transition_read_after_the_close_takes_no_line_on_the_warning_or_the_constituents`, let the warning take the line under a transition, and it dates the transition by the event, or let constituents read after the close take it, and the page says nothing has read them since; in `a_state_by_event_under_a_door_an_older_admin_con_closed_says_nothing_reads_it`, drop the third wording, and the page says that `show` reads a state nothing will ask (11 cases, each caught) |
 | a recovery holds exactly one of the person's places for its whole life | perturbation in `src/alerts_tests.rs`: admit again inside the sequence, and with the person's other three asks outstanding the choice's save-point is shed |
 | the prompt's `unload` follows only a hash-confirmed save point | perturbation in `src/alerts_tests.rs`: ask `unload` on any `save-point` answer, and a `save_point_not_taken`, or a `save_point_taken` with no report, is followed by an unload |
@@ -17022,7 +16597,7 @@ ran.
 | `gate_listen` and `gate_address` parse, default absent, and `gate_address` without `gate_listen` is refused at load; gate-con's config carries the data door's address (section 8) | `src/config.rs`'s tests, `the_data_door_is_optional_and_its_address_needs_it`; perturbation in `src/agents_tests.rs`, `the_register_page_and_the_agent_page_say_how_many_doors`: write the management door's address into gate-con's config, and the two-door case fails (measured 2026-11-25) |
 | every line on the weaver-admin service's socket is read within its bound and never past it: the opening's answer at 4096 bytes within 11 seconds, a control line at 256 KiB, a log line at 64 KiB, and the connector's own lines at 4096 bytes before a byte is sent (section 7.2) | tests in `src/link/admin_service_tests.rs` against the fake service of `crates/weaver-connectors/src/link/fake_service.rs`, among them every opening word at each purpose it answers; perturbation, `an_answer_past_its_bound_is_malformed`: read the opening's answer at `usize::MAX` in place of `OPENING_BOUND`, and the client answers `Open` on a padded answer past 4096 bytes (measured 2026-11-27) |
 | admin-con holds its connection with no box fact: the door closed for the reason that no agent is laid, an empty ceiling with nothing asked of the service, and no entry raised (section 7.2) | perturbation in `src/link/admin_con_tests.rs`, against the real listener on a row whose gate is not enrolled, run as the binary runs it, `admin_con_with_no_box_fact_is_admitted_with_the_door_closed_and_no_alert`: choose the service's invoker with no agent laid, and its unanswered grants raise an alert (measured 2026-11-27) |
-| admin-con's one box fact, `admin_socket`, chooses the invoker, a retired member is refused naming it, and the door with no agent laid is closed for that reason (section 7.2) | perturbation in `src/link/admin_con_tests.rs`, `one_box_fact_chooses_the_invoker_and_retired_members_are_refused`: drop the empty path's branch in `dial_relay`, and the door answers the relay's dial error (measured 2026-11-25); drop the refusal of a retired member, `weaver_admin`, `trace_socket` or `admin_log`, and the old config loads with the member ignored (measured 2026-11-27) |
+| admin-con's one box fact, `admin_socket`, chooses the invoker, a retired member is refused naming it (section 7.2) | perturbation in `src/link/admin_con_tests.rs`, `one_box_fact_chooses_the_invoker_and_retired_members_are_refused`: drop the refusal of a retired member, `weaver_admin`, `trace_socket` or `admin_log`, and the old config loads with the member ignored (measured 2026-11-27) |
 | an admission on a plane a pairing set to not enrolled is refused `not_live`, never as a store failure (section 8) | perturbation in `src/link/tests.rs`, `an_admission_on_a_plane_set_to_none_is_refused_not_live`: read the fingerprint as a string, and the admission fails decoding (measured 2026-11-25) |
 | a mistyped `local_address` is refused naming the member and never its value (section 8) | perturbation in `src/link/admin_con_tests.rs`, `a_mistyped_local_address_is_refused_naming_the_member`: drop the member from admin-con's list, and the refusal names none; drop the check by name in `client::parse_config`, and the refusal names the file's first member, since serde's flatten drops the member's place (each measured 2026-11-25) |
 | the credential's value is in no answer or log line of `weaver-claude`, and in no file but its credential file | perturbation in `src/claude_tests.rs`: `the_credential_is_one_its_files_own_and_its_value_in_no_answer` sets a key and replaces it with a token, and no answer carries either value; the file is 0600 and holds the token alone; four malformed `credential_set` lines are each refused `malformed` with no value in the refusal, the stored token standing; a file others may read answers `unreadable` and a send is refused; let a malformed ask's refusal quote its line, and the value is answered; drop the file's mode check, and the readable file is used. `the_credentials_value_is_in_no_log_line` captures every line logged over a set, a check, a status, a malformed set and a run, through `test_log::scoped`, and finds neither value. `the_childs_environment_holds_one_credential_and_nothing_inherited` reads the one file the value reaches besides the credential's, the child's environment (each measured 2026-11-30) |
@@ -17092,10 +16667,10 @@ ran.
 | a `busy` answer to a held turn is asked again until the hold clears (section 7.10): in a task the listener owns, every 2 s, while the hold the answer names stands and until its deadline and 30 s by the agent's clock and its read and `hold_ms` and 30 s by the server's; one press at a time, a refusal taking a release's place when it is sent and never the reverse; the press told 202 at its wait | perturbations, each measured 2026-12-16: `src/link/hold_tests.rs`, `a_hold_is_asked_again_by_one_press_at_a_time`: let any press mark the hold, and two releases ask again at once; let no answer take another's place, and the refusal is told a release is asked; `the_deadline_is_said_and_asked_again_past_by_thirty_seconds`: ask again to the deadline alone, and the margin is lost; drop the server's cap, and the hold of an agent whose clock runs a day ahead is asked again past it; `src/link/held_turn_tests.rs`, `a_busy_answer_is_asked_again_until_a_final_answer`: answer the press at the first `busy`, and nothing is asked again; `the_asking_again_stops_when_the_hold_clears_or_its_time_passes`: drop the hold's check after the gap, and the press is told it is asked again where the hold cleared; ask again with no time bound, and the `busy` past the deadline and 30 s is asked again too; and, measured 2026-12-30, `a_refusal_takes_a_releases_place_in_the_asking_again`: send the release with no look at its frame, or let the refusal take the place at its `busy` alone, and the release goes out behind the refusal; `a_release_is_not_sent_behind_a_refusal_answered_at_once`: ask again on `busy` with no look at the refusal, and the release is asked on; `a_release_is_judged_at_its_frame_against_the_refusals_sent` (`src/link/hold_tests.rs`): let a hold read again begin its numbers anew, and the release goes out |
 | a held turn's panel draws each button only where every condition holds (sections 2.14 and 6.3): above the chat's composer, saying what held the turn, the English marked and escaped, the STE with each verb it lacks, the English alone, or no text for a loop's hold step, each button disabled with why at the first failing condition; a press never swapped away by the refresh; re-fetched with the banner, the fragment 404 without a grant; the press parsed before any ask | perturbations, each measured 2026-12-16: `src/link/hold_tests.rs`, `each_risky_word_is_marked_in_the_english_as_a_whole_word`: drop the whole-word check, and the marks differ; `src/held_tests.rs`, against the real router, listener and a fake admin-con, `the_panel_stands_above_the_composer_while_a_hold_stands`: draw the panel below the chat's own words, and the order check fails; drop the refresher's sync with the forms, and the sync check fails (the chat's door, the ring's below the full width, and its check left with the ring at R1 of section 6.5's act (e), 2026-12-24); `a_hold_shows_what_its_record_carries`: require the STE in `hold::read`, and the hold never stands; require the English, and the hold step's record sets no hold; `each_button_is_disabled_with_why_where_a_condition_fails`: drop the ceiling's check in `held::why_not`, and Refuse is drawn outside the ceiling; `the_panel_and_the_banner_are_re_fetched`: read no hold in the banners' re-fetch, and the banner check fails; `a_button_posts_the_held_ask_parsed_first`: take "approve" as a release, and it is not refused 400 |
 | a loop's bytes reach the service as the console saved them and come back as laid, each digest checked at each end, and no wire file's text enters a record or a log line (section 7.4) | admin-con's half, perturbations in `src/link/service_invoker_tests.rs`: `a_loop_goes_in_as_sent_and_reads_back_as_laid`, no log line carrying the text: write the install's line without its bytes, and the service refuses it `ask_malformed`; `the_digest_is_checked_before_a_byte_is_written`: drop the check, and the service receives the bytes; `a_header_that_disagrees_with_its_bytes_is_a_fault`: drop the read's digest check, the check for bytes past the count, or the header's judge, and that row's bytes go on; `busy_and_not_granted_are_carried`: read the read's refusals before its start as `unknown`, and its `not_granted` row is red; `a_dropped_install_reads_its_run_and_a_dropped_read_is_unknown`: answer a dropped install as a read is, and it is `unknown` (each measured 2026-12-01); the server's half, perturbations in `src/link/loop_asks_tests.rs`: `an_install_reaches_admin_con_as_saved_and_its_record_names_digest_and_size_alone`: write no install record beside the first, and the record is missing; `an_answer_that_disagrees_with_what_was_sent_is_refused_at_the_door`: take an install's answer without checking that it names the digest and size sent, or drop the read's digest check at the door, and that row is answered; `a_read_answers_what_is_laid_or_the_refusal_audited_as_show_is`: audit a read's refusal as what it found, and it is recorded `ok`; `no_frame_or_install_logged_by_debug_carries_the_wire_text`: derive `Debug` on `WireBytes`, and a frame's `Debug` carries the base64; and in `src/link/admin_con_tests.rs`, `admin_con_answers_a_loop_frame_it_may_not_run_without_running_it`: drop admin-con's digest check at the frame, and the install is answered `outside_ceiling` rather than as malformed (each measured 2026-12-01) |
-| `install_loop` and `read_loop` are asked only where the ceiling and the person's grant carry them, only of a connector stating `loop`, and never by the page's plain verb forms (sections 7.4 and 8) | perturbations in `src/link/loop_asks_tests.rs`, `a_loop_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it`: drop the `loop` capability's check, let an install's grant be `read-loop`'s, or leave a loop's line out of the ceiling's check, and that connection or person is sent the install; in `src/link/admin_con_tests.rs`, `a_loop_goes_in_and_reads_back_through_admin_con`: state no `loop` in admin-con's hello, and the install is refused outside the ceiling; `a_version_1_service_states_no_loop_and_is_asked_none`: let the service invoker speak the loop at every version, and the listener reads the connection as taking loops; in `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let the page's lifecycle verbs take the loop's lines, and the page offers them and a post naming one is taken (each measured 2026-12-01) |
+| `install_loop` and `read_loop` are asked only where the ceiling and the person's grant carry them, only of a connector stating `loop`, and never by the page's plain verb forms (sections 7.4 and 8) | perturbations in `src/link/loop_asks_tests.rs`, `a_loop_ask_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it`: drop the `loop` capability's check, let an install's grant be `read-loop`'s, or leave a loop's line out of the ceiling's check, and that connection or person is sent the install; in `src/link/admin_con_tests.rs`, `a_loop_goes_in_and_reads_back_through_admin_con`: state no `loop` in admin-con's hello, and the install is refused outside the ceiling; in `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let the page's lifecycle verbs take the loop's lines, and the page offers them and a post naming one is taken (each measured 2026-12-01) |
 | migration `0041` gives the seeded `observer` `read-loop` and the seeded `operator` both loop lines, each version moving with its verbs, and leaves a role an admin wrote as it stands (section 2.13) | perturbations in `src/store/identity_tests.rs`, `the_seeded_roles_gain_the_loops_lines_and_an_edited_one_is_left`: drop the observer's statement, and a fresh observer carries `show` alone; drop the operator's set comparison, and an operator an admin narrowed is widened (each measured 2026-12-01) |
 | the console installs a saved version alone, judged on `install-loop` before the version is read, a read shows what is laid against the latest load, and every refusal is shown in its words (sections 6.5, 7.4) | perturbations in `src/cycle_loops_tests.rs`: `the_grant_of_install_loop_is_judged_before_the_version`, the grant judged on `show`, and the version never saved is answered 404 (measured 2026-12-20, #489); `an_install_lays_the_version_its_button_named`, install the head at post time, and the frame carries the later version's bytes (measured 2026-12-18); `a_named_install_sends_the_saved_head_with_its_name_and_cap`, install at the default cap whatever the form asks, and the frame's cap is not 3 (measured 2026-12-18); `a_read_by_name_draws_its_text_and_status`, ask the read of `default` whatever the form names, and the frame names no loop (measured 2026-12-18); `admins_refusal_is_said_in_its_words`, head every answer by its ask's own heading, and the refused install is headed installed (measured 2026-12-20); and `sent_and_not_confirmed_is_said_as_such`. In `src/surfaces/cycle_loops.rs`: `each_pane_says_the_first_reason_it_is_not_offered`, the ceiling read before the capability, and a connection that stated no `loop` reads the ceiling's reason; a stop at the enrollment's write said as one before it, and `gate_cons_words_promise_only_what_is_known` fails. In `src/surfaces/ask.rs`: a refusal said by its kind alone, and `a_refusal_is_said_in_its_own_words` fails |
-| gate-con is enrolled once, after an agent's first `LoopInstalled` and only where its gate reads `none`, and the server keeps its fingerprint alone (sections 7.4 and 8.2) | perturbations in `src/link/gate_enrollment_tests.rs`, `the_enrollment_follows_loop_installed_and_signs_before_the_certificate_leaves`: ask the enrollment after any install, and the refused install is followed by a request; carry the admin plane's certificate in the answer, and the answer is found carrying it; enroll a gate reading `live` as one reading `none`, and the later install asks again; `the_gate_moves_from_none_to_live_once_by_a_person_who_may_install`: drop the write's re-read of the gate, and the second write fails as a moved row; drop the grant's check, and the observer's write moves the gate; in `src/link/admin_con_tests.rs`, against the real listener, admin-con and the fake service running this repository's `request` and `adopt`, `gate_con_is_enrolled_at_the_loops_install_through_admin_con`: state no `gate` in admin-con's hello, and the install enrolls nothing; `a_version_2_service_states_no_gate_and_an_install_enrolls_nothing`: let the service invoker speak the enrollment at version 2, and the listener reads the connection as taking it (each measured 2026-12-01); `the_enrollment_asks_nothing_where_the_ceiling_lacks_either_line`: drop the check of both lines in the ceiling, and a ceiling lacking `gate-adopt` is sent the request (measured 2026-12-01); `the_gate_moves_from_none_to_live_once_by_a_person_who_may_install`: drop the write's check of the admin credential, and a write over a credential since replaced moves the gate (measured 2026-12-01); `a_request_answered_over_a_replaced_admin_credential_writes_nothing`: compare the row's admin fingerprint read before the request instead of the answering connection's, and a request answered over the replaced box's connection moves the gate (measured 2026-12-01); in the same file, `a_stops_error_is_logged_and_no_page_says_it`: put the stop's why into the page's line, and each line holds its error's text; in `src/surfaces/cycle_loops.rs`, `every_step_has_a_sentence_of_its_own`: say two steps by one sentence, and it is named; `a_request_not_answered_stops_at_its_step` in `src/link/gate_enrollment.rs`: say a store that failed as a request with no usable answer, and its step is not the one named; `gate_cons_words_promise_only_what_is_known`: say an unknown commit as a failed signature, and it claims the credential still reads none |
+| gate-con is enrolled once, after an agent's first `LoopInstalled` and only where its gate reads `none`, and the server keeps its fingerprint alone (sections 7.4 and 8.2) | perturbations in `src/link/gate_enrollment_tests.rs`, `the_enrollment_follows_loop_installed_and_signs_before_the_certificate_leaves`: ask the enrollment after any install, and the refused install is followed by a request; carry the admin plane's certificate in the answer, and the answer is found carrying it; enroll a gate reading `live` as one reading `none`, and the later install asks again; `the_gate_moves_from_none_to_live_once_by_a_person_who_may_install`: drop the write's re-read of the gate, and the second write fails as a moved row; drop the grant's check, and the observer's write moves the gate; in `src/link/admin_con_tests.rs`, against the real listener, admin-con and the fake service running this repository's `request` and `adopt`, `gate_con_is_enrolled_at_the_loops_install_through_admin_con`: state no `gate` in admin-con's hello, and the install enrolls nothing; `the_enrollment_asks_nothing_where_the_ceiling_lacks_either_line`: drop the check of both lines in the ceiling, and a ceiling lacking `gate-adopt` is sent the request (measured 2026-12-01); `the_gate_moves_from_none_to_live_once_by_a_person_who_may_install`: drop the write's check of the admin credential, and a write over a credential since replaced moves the gate (measured 2026-12-01); `a_request_answered_over_a_replaced_admin_credential_writes_nothing`: compare the row's admin fingerprint read before the request instead of the answering connection's, and a request answered over the replaced box's connection moves the gate (measured 2026-12-01); in the same file, `a_stops_error_is_logged_and_no_page_says_it`: put the stop's why into the page's line, and each line holds its error's text; in `src/surfaces/cycle_loops.rs`, `every_step_has_a_sentence_of_its_own`: say two steps by one sentence, and it is named; `a_request_not_answered_stops_at_its_step` in `src/link/gate_enrollment.rs`: say a store that failed as a request with no usable answer, and its step is not the one named; `gate_cons_words_promise_only_what_is_known`: say an unknown commit as a failed signature, and it claims the credential still reads none |
 | `web-every-enrollment-of-one-agent-is-serialized`: every enrollment of one agent is serialized from before its row's read to its end under the agent's enrollment lock, kept in the server's memory for an agent with an enrollment in flight or waiting and no other; a second enrollment waits `LOCK_WAIT` and then reads the row, and one that does not get the lock reads no row, asks nothing and says so in one fixed sentence; two agents never wait for each other (sections 7.4 and 8.2) | perturbations in `src/link/gate_enrollment_tests.rs`, against the real listener and a fake admin-con that keeps one request as the box does, `two_installs_of_one_agent_at_once_enroll_its_gate_con_once`: take no lock in `Console::enroll`, and two requests leave the server, the first install's adopt is refused `gate_refused` by the fake's own `adopt` against the key it kept, the second's write is refused `gate_not_none`, and the gate reads `live` with no config laid; `an_enrollment_that_does_not_get_the_lock_in_its_wait_asks_nothing`: go on to the row's read where the wait ended without the lock, and a `gate_request` reaches admin-con; `two_agents_enroll_side_by_side_without_waiting_for_each_other`: keep one lock for every agent, and the second agent's enrollment does not end while the first's is in flight (each measured 2026-12-24); and, on the lock alone, `two_enrollments_that_end_together_keep_no_lock`: let each lock's handle go after the map's lock and take the entry at a count of two, and the lock is kept once both have ended (measured 2026-12-25); the wait's bound is an entry of `src/timeouts_tests.rs` |
 | `gate_request` and `gate_adopt` are the installing person's asks, carried by `install-loop`, asked only of a connector stating `gate` whose ceiling carries the line, and their answers checked at the door (sections 7.4 and 8) | perturbations in `src/link/gate_enrollment_tests.rs`, `the_enrollment_asks_are_carried_by_install_loop_and_sent_only_where_gate_is_stated`: let an enrollment's line need itself as its grant, and the operator's ask is refused; drop the `gate` capability's check, and the connection that did not state it is sent the ask; `an_enrollment_answer_not_of_its_shape_is_refused_at_the_door`: take a `gate_request` naming no request, or a `gate_adopted` naming another agent, and it is answered; in `src/link/service_invoker_tests.rs`, `an_adopts_bytes_are_checked_before_a_byte_is_sent`: drop the digest's check, and the bytes reach the service (each measured 2026-12-01) |
 | each plane's answer names its own certificate alone, and `adopt` refuses one naming the other's (section 8.2) | perturbation in `crates/weaver-connectors/src/link/key_config_tests.rs`, `adopt_refuses_an_answer_or_a_path_not_its_own_and_writes_nothing`: drop the check of the other plane's certificate, and the answer naming both is adopted (measured 2026-12-01) |
@@ -17421,24 +16996,17 @@ and the audit's person, and the issuing halves of three owed rows, which it
 narrowed to what remains owed: a name's uniqueness at rename, a token's
 redemption, and the session bearer's and the ceremony identity's draw. Act 11's audit pull request of 2026-10-07 stood
 up the append-only audit, the register verbs' records and the agreement of
-principal and method, each shown to fail with its guard removed. The
-act that built the relay client on 2026-10-05 re-showed the replay row
-against the relay, its three clauses for the door's opening among them,
-and the bounds under its measures, each shown to fail with its guard
-removed, and names inside the row the residue `toddwbucy/WeaverAgent#88`
-narrows, with no instrument. The act that built the sudo invoker on 2026-10-05 stood up the two rows of the
+principal and method, each shown to fail with its guard removed. The act that built the sudo invoker on 2026-10-05 stood up the two rows of the
 management plane ruled on 2026-10-03, the ceiling as the sudo rules grant
 it and no privileged invocation outside that invoker, which replaced the
 row that held no privileged invocation anywhere, and the tuple row's
 clause of the slot held across connections, each shown to fail with its
 guard removed. The act
-that built admin-con stood up the trace file's replay from the acknowledged
-position, the ceiling on both halves, the conditional admission `show`, the
+that built admin-con stood up the ceiling on both halves, the conditional admission `show`, the
 four clauses of the tuple row that are admin-con's ordering, and the absence
 of a privileged invocation then, each shown to fail with its guard removed; one
 clause of the ceiling row, a race with no deterministic staging, is marked
-owed inside the row, and two guards of the replay row are held by review for
-the same reason. The alignment act of 2026-10-03 added four clauses to the
+owed inside the row. The alignment act of 2026-10-03 added four clauses to the
 tuple row, a turn's start and close on the load state, and a fourth, the
 tuple's own source, each shown to fail with its guard removed. The other ten rows of the link landed with the act
 that built the listener and the register, each shown to fail with its guard

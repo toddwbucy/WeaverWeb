@@ -13,7 +13,7 @@ use crate::analysis_plan_tests::THIRD;
 use crate::analysis_press_tests::{answered, form_of};
 use crate::analysis_tab_tests::{holds, lacks, page, turn};
 use crate::host;
-use crate::link::frames::{FromClient, Position, ToClient};
+use crate::link::frames::ToClient;
 use crate::passkeys_tests::authenticator;
 use crate::replay_ask::Named;
 use crate::replay_ask_tests::{
@@ -179,17 +179,7 @@ async fn line(o: &mut Operated, seq: u64, session: &str, kind: &str, payload: Va
         raw: json!({"kind": kind, "session": session, "run": run, "turn": turn, "wall_ms": 1, "payload": payload}),
         replayed: false,
     };
-    let position = Position {
-        generation: "g-1".into(),
-        offset: 100 * seq,
-        digest: "d".into(),
-    };
-    let frame = FromClient::Event {
-        position,
-        replayed: false,
-        event,
-    };
-    o.admin_con.send(frame).await;
+    o.admin_con.trace_unread(&event).await;
 }
 
 /// **The page asks before it unloads, tells each step once it happened, and

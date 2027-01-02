@@ -91,7 +91,7 @@ async fn rigged() -> Option<Rigged> {
 async fn rigged_to_lay() -> Option<Rigged> {
     let o = operated_saying(
         &["show", "seed", "lay-schema", "install-state"],
-        &[capability::PROMPT, capability::SEED, capability::MOVE],
+        &[capability::PROMPT, capability::MOVE],
     )
     .await?;
     sqlx::query("UPDATE agent SET load_state = 'unloaded' WHERE agent_id = $1")

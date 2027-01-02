@@ -21,7 +21,7 @@ use super::frames::{
 use super::listener::{ConversationSet, LoopBack, LoopsBack, VerbError};
 use super::state_install::TablesInstall;
 use super::tests::{
-    Fake, Lab, Registered, SOON, nothing_sent, outcome_of, person_as, position, ran, saved_install,
+    Fake, Lab, Registered, SOON, nothing_sent, outcome_of, person_as, ran, saved_install,
     show_answer,
 };
 use crate::store::AgentId;
@@ -41,12 +41,12 @@ async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], extra: &[&str
 
 /// The capabilities every version 9 service states.
 const STATED: [&str; 8] = [
+    capability::FEED,
     capability::CLOSE_SHOW,
     capability::LOOP,
     capability::GATE,
     capability::PROMPT,
     capability::CHECK,
-    capability::SEED,
     capability::MOVE,
     capability::HOLD,
 ];
@@ -59,13 +59,13 @@ async fn admitted_stating(
     stated: &[&str],
 ) -> Fake {
     let mut fake = lab.connect(&agent.admin).await;
+    fake.feeds(&agent.name);
     let capabilities: Vec<String> = stated.iter().map(|c| (*c).to_owned()).collect();
     fake.send(FromClient::Hello {
         agent: agent.name.clone(),
         plane: Plane::Admin,
-        tail: Some(position(100)),
         ceiling: Some(ceiling.iter().map(|v| (*v).to_owned()).collect()),
-        door: Some(true),
+        door: Some(false),
         capabilities: Some(capabilities),
         no_transfer: None,
         uid: None,
@@ -86,7 +86,6 @@ async fn admitted_stating(
     })
     .await;
     assert!(matches!(fake.recv().await, Some(ToClient::Landed { id: landed }) if landed == id));
-    fake.send(FromClient::CaughtUp).await;
     lab.wait_for(&agent.id, "connected", |a| a.admin.connected)
         .await;
     fake
@@ -235,7 +234,7 @@ fn listed(name: &str, cap: u64) -> ListedLoop {
 #[tokio::test]
 async fn the_faces_asks_are_sent_only_where_the_capability_the_ceiling_and_the_grant_carry_them() {
     let Some(lab) = Lab::open().await else { return };
-    let ten = admin_service::lines(10);
+    let every = admin_service::lines();
     let lines = [
         "install-loop",
         "read-loop",
@@ -244,7 +243,7 @@ async fn the_faces_asks_are_sent_only_where_the_capability_the_ceiling_and_the_g
     ];
 
     let karl = lab.register("karl").await;
-    let mut fake = admitted(&lab, &karl, &ten, &[]).await;
+    let mut fake = admitted(&lab, &karl, &every, &[]).await;
     let operator = person_as(&lab.store, &karl.id, Some("operator")).await;
     let refused = at_once(
         lab.listener
@@ -342,7 +341,7 @@ async fn the_faces_asks_are_sent_only_where_the_capability_the_ceiling_and_the_g
     let mut fake = admitted(
         &lab,
         &otto,
-        &admin_service::lines(9),
+        &admin_service::lines(),
         &[capability::NAMED, capability::CONVERSATION],
     )
     .await;
@@ -366,7 +365,7 @@ async fn the_faces_asks_are_sent_only_where_the_capability_the_ceiling_and_the_g
         .filter(|c| *c != capability::HOLD)
         .chain([capability::NAMED, capability::CONVERSATION])
         .collect();
-    let mut fake = admitted_stating(&lab, &hana, &ten, &stated).await;
+    let mut fake = admitted_stating(&lab, &hana, &every, &stated).await;
     let operator = person_as(&lab.store, &hana.id, Some("operator")).await;
     let routes = Routes::stored(&lab, &hana.id, &operator.person_id).await;
     let refused = at_once(lab.listener.install_tables_for_person(
@@ -397,7 +396,7 @@ async fn the_faces_asks_are_sent_only_where_the_capability_the_ceiling_and_the_g
     let mut fake = admitted(
         &lab,
         &ada,
-        &ten,
+        &every,
         &[capability::NAMED, capability::CONVERSATION],
     )
     .await;
@@ -507,7 +506,7 @@ async fn a_named_install_a_read_the_list_and_a_removal_reach_admin_con_and_their
     let mut fake = admitted(
         &lab,
         &karl,
-        &admin_service::lines(10),
+        &admin_service::lines(),
         &[capability::NAMED, capability::CONVERSATION],
     )
     .await;
@@ -848,13 +847,7 @@ async fn the_loop_door_judges_a_read_and_a_list_by_the_ask() {
     ];
     for (n, (ask, answer)) in answers.into_iter().enumerate() {
         let agent = lab.register(&format!("a{n}")).await;
-        let mut fake = admitted(
-            &lab,
-            &agent,
-            &admin_service::lines(10),
-            &[capability::NAMED],
-        )
-        .await;
+        let mut fake = admitted(&lab, &agent, &admin_service::lines(), &[capability::NAMED]).await;
         let person = person_as(&lab.store, &agent.id, Some("operator")).await;
         let install = saved_install(&lab.store, &agent.id, &person.person_id, &bytes)
             .await
@@ -961,7 +954,7 @@ async fn a_conversation_set_reaches_admin_con_and_the_kept_value_is_the_latest_k
     let mut fake = admitted(
         &lab,
         &karl,
-        &admin_service::lines(9),
+        &admin_service::lines(),
         &[capability::CONVERSATION],
     )
     .await;
@@ -1170,7 +1163,7 @@ async fn the_tables_install_reaches_admin_con_with_its_records() {
     let install = routes.install();
     let (sha, size) = (install.sha256().to_owned(), install.size());
 
-    let mut fake = admitted(&lab, &karl, &admin_service::lines(9), &[]).await;
+    let mut fake = admitted(&lab, &karl, &admin_service::lines(), &[]).await;
     let asked = {
         let (listener, agent, person) = (lab.listener.clone(), karl.id.clone(), operator.clone());
         tokio::spawn(async move {
@@ -1309,7 +1302,7 @@ async fn the_tables_save_point_is_kept_with_its_outcome_whatever_became_of_the_w
     let karl = lab.register("karl").await;
     let operator = person_as(&lab.store, &karl.id, Some("operator")).await;
     let routes = Routes::stored(&lab, &karl.id, &operator.person_id).await;
-    let mut fake = admitted(&lab, &karl, &admin_service::lines(9), &[]).await;
+    let mut fake = admitted(&lab, &karl, &admin_service::lines(), &[]).await;
     let ask = |install: TablesInstall| {
         let (listener, agent, person) = (lab.listener.clone(), karl.id.clone(), operator.clone());
         tokio::spawn(async move {

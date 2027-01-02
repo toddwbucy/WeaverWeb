@@ -16,7 +16,7 @@ use tower::ServiceExt;
 use crate::admin_tests::{admin, send_as, signed_in};
 use crate::agents_tests::{Connector, Rig, TEST_RECHECK, rig};
 use crate::host;
-use crate::link::frames::{FromClient, Position, ToClient};
+use crate::link::frames::{FromClient, ToClient};
 use crate::passkeys_tests::{ORIGIN, authenticator};
 use crate::traceview::TraceEvent;
 use crate::verbs_tests::answer;
@@ -582,7 +582,7 @@ async fn nothing_reaches_the_reader_after_the_cut() {
 /// admin-con dialed on its real config with its admission's `show`
 /// answered and landed, **not yet caught up**: the hello's boundary is
 /// offset 0 of generation `g`.
-async fn replaying() -> Option<(Rig, String, String, String, Connector)> {
+async fn admitted_rig() -> Option<(Rig, String, String, String, Connector)> {
     let rig = rig().await?;
     let s = rig.store().clone();
     let (_, ada_session) = admin(&rig.app, &s, &mut authenticator(), "ada").await;
@@ -591,13 +591,12 @@ async fn replaying() -> Option<(Rig, String, String, String, Connector)> {
     let (bea, session) = signed_in(&rig.app, &s, &mut authenticator(), "bea").await;
     let granted = host::grant_add(&s, &bea, "observer", Some(&karl), None).await;
     assert!(granted.ok, "{}", granted.value);
-    let admin_con = admitted_replaying(&config).await;
+    let admin_con = admitted_once(&config).await;
     Some((rig, karl, session, config, admin_con))
 }
 
-/// An admin-con dialed and admitted up to `caught_up`, which is left to the
-/// test.
-async fn admitted_replaying(config: &str) -> Connector {
+/// An admin-con dialed and admitted, its one `show` answered.
+async fn admitted_once(config: &str) -> Connector {
     let mut admin_con = Connector::dial_with(config, &["show"]).await;
     assert!(matches!(
         admin_con.recv().await,
@@ -625,41 +624,6 @@ async fn admitted_replaying(config: &str) -> Connector {
     admin_con
 }
 
-/// Send one event frame and take its acknowledgement.
-async fn relay(admin_con: &mut Connector, position: Position, flagged: bool, event: TraceEvent) {
-    admin_con
-        .send(FromClient::Event {
-            position,
-            replayed: flagged,
-            event,
-        })
-        .await;
-    match admin_con.recv().await {
-        Some(ToClient::Ack { .. }) => {}
-        other => panic!("expected an ack, got {other:?}"),
-    }
-}
-
-fn at(generation: &str, offset: u64) -> Position {
-    Position {
-        generation: generation.into(),
-        offset,
-        digest: "d".into(),
-    }
-}
-
-fn mark(seq: u64, reason: &str) -> TraceEvent {
-    TraceEvent {
-        seq,
-        mark: Some(reason.into()),
-        run: None,
-        turn: None,
-        kind: None,
-        raw: serde_json::Value::Null,
-        replayed: false,
-    }
-}
-
 /// Every `data:` line of the stream that is a JSON object: the events as
 /// the live view sent them.
 fn sent(read: &str) -> Vec<serde_json::Value> {
@@ -685,90 +649,21 @@ fn one<'a>(events: &'a [serde_json::Value], needle: &str) -> &'a serde_json::Val
     found[0]
 }
 
-/// **A replayed event reaches the live view saying so** (Spec 2.13, 7.2):
-/// through the real listener, an event sent before `caught_up` arrives on
-/// the SSE stream with `"replayed":true` though admin-con flagged it live,
-/// and one sent after with `"replayed":false`. The view carries the
-/// listener's verdict, never admin-con's flag.
+/// **Neither an event of the feed nor the server's own marks are replayed**
+/// (Spec 2.13, 7.2): the marks the server writes itself, the link's loss and
+/// the reconnection, arrive `replayed: false`, as the event before them does.
 ///
-/// Perturbation: set the member from admin-con's flag in `land_event`, and
-/// the event the frame placed behind the boundary reads live.
+/// Perturbation: mark the link's loss as replayed, and it reads as history.
 #[tokio::test]
-async fn a_replayed_event_reaches_the_live_view_saying_so() {
-    let Some((rig, karl, session, _, mut admin_con)) = replaying().await else {
+async fn neither_an_event_nor_the_servers_marks_are_replayed() {
+    let Some((rig, karl, session, config, mut admin_con)) = admitted_rig().await else {
         return;
     };
     let mut stream = open(&rig, &karl, &session).await;
     until(&mut stream, "not a record", Duration::from_secs(2)).await;
-    // Flagged live by admin-con, sent before `caught_up`: the replay's.
-    relay(
-        &mut admin_con,
-        at("old", 10),
-        false,
-        event(1, "sent before caught up"),
-    )
-    .await;
-    admin_con.send(FromClient::CaughtUp).await;
-    relay(
-        &mut admin_con,
-        at("g", 20),
-        false,
-        event(2, "sent after caught up"),
-    )
-    .await;
-    let (read, _) = until(&mut stream, "sent after caught up", Duration::from_secs(2)).await;
-    let events = sent(&read);
-    assert_eq!(
-        one(&events, "sent before caught up")["replayed"],
-        true,
-        "{read}"
-    );
-    assert_eq!(
-        one(&events, "sent after caught up")["replayed"],
-        false,
-        "{read}"
-    );
-}
-
-/// **A mark behind the boundary is replayed, and the server's own marks
-/// are not** (Spec 2.13, 7.2): a backfill's front mark sent before
-/// `caught_up` arrives `replayed: true`, as a record there would; the
-/// marks the server writes itself, the link's loss and the reconnection,
-/// arrive `replayed: false`.
-///
-/// Perturbation: default marks to `false` in `land_event`, and the
-/// backfill's mark reads as live.
-#[tokio::test]
-async fn a_mark_behind_the_boundary_is_replayed_and_the_servers_marks_are_not() {
-    let Some((rig, karl, session, config, mut admin_con)) = replaying().await else {
-        return;
-    };
-    let mut stream = open(&rig, &karl, &session).await;
-    until(&mut stream, "not a record", Duration::from_secs(2)).await;
-    relay(
-        &mut admin_con,
-        at("old", 0),
-        true,
-        mark(1, "backfill starts 10 bytes into the file"),
-    )
-    .await;
-    relay(
-        &mut admin_con,
-        at("old", 10),
-        true,
-        event(2, "behind the boundary"),
-    )
-    .await;
-    admin_con.send(FromClient::CaughtUp).await;
-    relay(
-        &mut admin_con,
-        at("g", 20),
-        false,
-        event(3, "live after it"),
-    )
-    .await;
+    admin_con.trace(&event(3, "live before it")).await;
     // The stream is read in three parts; the events are taken from all.
-    let (mut read, _) = until(&mut stream, "live after it", Duration::from_secs(2)).await;
+    let (mut read, _) = until(&mut stream, "live before it", Duration::from_secs(2)).await;
 
     drop(admin_con);
     read += &until(
@@ -778,42 +673,18 @@ async fn a_mark_behind_the_boundary_is_replayed_and_the_servers_marks_are_not() 
     )
     .await
     .0;
-    let _again = admitted_replaying(&config).await;
+    let _again = admitted_once(&config).await;
     read += &until(&mut stream, "admin-con reconnected", Duration::from_secs(5))
         .await
         .0;
     let events = sent(&read);
-    assert_eq!(one(&events, "backfill starts")["replayed"], true, "{read}");
-    assert_eq!(
-        one(&events, "behind the boundary")["replayed"],
-        true,
-        "{read}"
-    );
-    assert_eq!(one(&events, "live after it")["replayed"], false, "{read}");
-    assert_eq!(
-        one(&events, "link to admin-con lost")["replayed"],
-        false,
-        "{read}"
-    );
-    assert_eq!(
-        one(&events, "admin-con reconnected")["replayed"],
-        false,
-        "{read}"
-    );
-}
-
-/// Poll `cond` until it holds, or fail naming `what`, within ten seconds.
-async fn eventually(what: &str, cond: impl Fn() -> bool) {
-    let until = tokio::time::Instant::now() + Duration::from_secs(10);
-    while !cond() {
-        assert!(tokio::time::Instant::now() < until, "never {what}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
+    for said in [
+        "live before it",
+        "link to admin-con lost",
+        "admin-con reconnected",
+    ] {
+        assert_eq!(one(&events, said)["replayed"], false, "{said}: {read}");
     }
-}
-
-/// One trace record as a line of the file, built from its JSON.
-fn line_of(record: &serde_json::Value) -> String {
-    format!("{record}\n")
 }
 
 /// The trace's own state on the row: what a lifecycle event writes.
@@ -826,107 +697,26 @@ fn row_state(row: &crate::link::register::Agent) -> serde_json::Value {
     })
 }
 
-/// **A trace kind or content block this repository does not know passes
-/// through the relay, the window and the live view, and raises nothing**
-/// (Spec 2.13; `toddwbucy/WeaverAgent#136`, issue #40): karl's admin-con,
-/// run in-process on its real config against a fake relay serving a
-/// temporary trace file, relays a `model.unrecovered_call` record and a
-/// `message.assistant` record whose content holds an `unrecovered_call`
-/// block, both written after the opening. The window carries both whole
-/// and live, the live view sends them whole, the connection is never
-/// refused (the server acknowledges through the file's end, admin-con is
-/// admitted once), no alert is raised and no operations-log line written,
-/// and the row's load state and tuple are unchanged, since neither is a
-/// lifecycle event.
+/// **A kind and a block that this repository does not read pass whole to the
+/// window and the live view, and raise nothing** (Spec 2.13;
+/// `toddwbucy/WeaverAgent#136`, issue #40): a `model.unrecovered_call` record
+/// and a `message.assistant` record whose content holds an `unrecovered_call`
+/// block come on the feed. Each is in the window and the view once, whole and
+/// live, the connection stands, no alert is raised and no operations-log line
+/// written, and the row's load state and tuple are unchanged, since neither is
+/// a lifecycle event.
 ///
 /// Perturbation: refuse at the listener a kind outside the ones this
-/// repository reads, or turn a record holding a content block of a type it
-/// does not know into a mark where admin-con parses it, and the window and
-/// the view lose the record.
+/// repository reads, and the window and the view lose the record.
 #[tokio::test]
-async fn an_unrecovered_call_passes_the_relay_the_window_and_the_live_view() {
-    use crate::link::admin_con::{self, AdminConConfig, NoVerbs};
-    use crate::link::client::{Backoff, LinkStatus};
-    use crate::link::fake_relay::FakeRelay;
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    use std::sync::Arc;
-
-    let Some(rig) = rig().await else { return };
-    let s = rig.store().clone();
-    let (_, ada_session) = admin(&rig.app, &s, &mut authenticator(), "ada").await;
-    let (karl, handles) = rig.register(&ada_session, "box-a", "karl").await;
-    let config = rig.take_config(&handles, 1, &ada_session).await;
-    let (bea, session) = signed_in(&rig.app, &s, &mut authenticator(), "bea").await;
-    let granted = host::grant_add(&s, &bea, "observer", Some(&karl), None).await;
-    assert!(granted.ok, "{}", granted.value);
-    let id: crate::store::AgentId = karl.parse().unwrap();
-
-    // The run's file, its relay, and admin-con's config as the install
-    // completes it: the three box facts, here a temporary directory's.
-    let dir = crate::test_dir::tempdir().unwrap();
-    let trace = dir.path().join("trace.ndjson");
-    let output = serde_json::json!({
-        "kind": "model.output", "run": "run-1", "turn": "turn-1",
-        "wall_ms": 1_790_000_000_000i64, "payload": {"tokens": 41}
-    });
-    std::fs::write(&trace, line_of(&output)).unwrap();
-    let mut relay = FakeRelay::new(&trace);
-    relay.start();
-    // The fake weaver-admin service the trace is opened on.
-    let service = crate::link::fake_service::FakeService::start(&[], "idle");
-    service.with(|s| s.relay = Some(relay.socket.clone()));
-    // Laid as the install lays it: the key a file of its own beside the
-    // config, which names it (the brief of 2026-11-27, child 6).
-    let mut table: toml::Table = config.parse().unwrap();
-    let key = table.remove("key").unwrap();
-    let key_file = dir.path().join("admin-con.key");
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&key_file)
-        .unwrap();
-    file.write_all(key.as_str().unwrap().as_bytes()).unwrap();
-    drop(file);
-    table.insert("key_file".into(), key_file.display().to_string().into());
-    let config = toml::to_string(&table).unwrap();
-    let path = dir.path().join("admin-con.toml");
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)
-        .unwrap();
-    write!(
-        file,
-        "{config}\nadmin_socket = {}\n",
-        toml::Value::String(service.socket.display().to_string()),
-    )
-    .unwrap();
-    drop(file);
-    let cfg = AdminConConfig::load_by(&path, &crate::link::client::Trust::invoking()).unwrap();
-    let (stop, shutdown) = tokio::sync::watch::channel(false);
-    let (status_tx, mut status) = tokio::sync::watch::channel(LinkStatus::default());
-    let backoff = Backoff {
-        base: Duration::from_millis(20),
-        cap: Duration::from_millis(400),
+async fn an_unrecovered_call_passes_the_window_and_the_live_view() {
+    let Some((rig, karl, session, _config, mut admin_con)) = admitted_rig().await else {
+        return;
     };
-    let con = tokio::spawn(async move {
-        admin_con::run(cfg, Arc::new(NoVerbs), None, backoff, shutdown, &status_tx).await
-    });
-    tokio::time::timeout(Duration::from_secs(10), status.wait_for(|s| s.admitted))
-        .await
-        .expect("admin-con is admitted")
-        .unwrap();
-
+    let s = rig.store().clone();
+    let id: crate::store::AgentId = karl.parse().unwrap();
     let window = || rig.listener.windows().snapshot(&karl).unwrap_or_default();
-    let has = |kind: &str| window().iter().any(|e| e.kind.as_deref() == Some(kind));
-    // The record written before the opening is the replay's; the two after
-    // it are live.
-    eventually("the opening's record", || has("model.output")).await;
     let mut stream = open(&rig, &karl, &session).await;
-    until(&mut stream, "model.output", Duration::from_secs(2)).await;
     let before = row_state(&s.agent(&id).await.unwrap().unwrap());
 
     let fragment = "<tool_call>{\"name\": \"search\", \"arguments\": {\"q\": \"wea";
@@ -947,21 +737,17 @@ async fn an_unrecovered_call_passes_the_relay_the_window_and_the_live_view() {
             {"type": "unrecovered_call", "fragment": fragment}
         ]}
     });
-    let mut f = std::fs::OpenOptions::new()
-        .append(true)
-        .open(&trace)
-        .unwrap();
-    f.write_all(format!("{}{}", line_of(&unrecovered), line_of(&assistant)).as_bytes())
-        .unwrap();
-    f.sync_all().unwrap();
-    drop(f);
-    let end = std::fs::metadata(&trace).unwrap().len();
-
-    eventually("the assistant's message", || has("message.assistant")).await;
-    eventually("acknowledged through the end", || {
-        rig.listener.acknowledged(&id).map(|p| p.offset) == Some(end)
-    })
-    .await;
+    for record in [&unrecovered, &assistant] {
+        admin_con
+            .trace(&TraceEvent {
+                kind: record["kind"].as_str().map(str::to_owned),
+                raw: record.clone(),
+                ..event(1, "")
+            })
+            .await;
+    }
+    let (read, _) = until(&mut stream, "message.assistant", Duration::from_secs(2)).await;
+    let events = sent(&read);
     for record in [&unrecovered, &assistant] {
         let kind = record["kind"].as_str().unwrap();
         let held: Vec<_> = window()
@@ -970,42 +756,27 @@ async fn an_unrecovered_call_passes_the_relay_the_window_and_the_live_view() {
             .collect();
         assert_eq!(held.len(), 1, "{kind} once in the window");
         assert_eq!(&held[0].raw, record, "{kind} whole in the window");
-        assert!(held[0].mark.is_none(), "{kind} is a record, not a mark");
         assert!(!held[0].replayed, "{kind} live");
-    }
-    let (read, _) = until(&mut stream, "message.assistant", Duration::from_secs(2)).await;
-    let events = sent(&read);
-    for record in [&unrecovered, &assistant] {
-        let kind = record["kind"].as_str().unwrap();
         let found: Vec<_> = events.iter().filter(|e| e["kind"] == kind).collect();
         assert_eq!(found.len(), 1, "{kind} once in the view: {read}");
         assert_eq!(&found[0]["raw"], record, "{kind} whole in the view");
         assert_eq!(found[0]["replayed"], false, "{kind} live in the view");
     }
 
-    // Refused by nothing and raising nothing: one admission, no mark of a
-    // reconnection, no alert, no line of the operations log, and the row's
-    // trace state as it stood.
-    assert_eq!(status.borrow().admissions, 1, "{:?}", status.borrow());
     assert!(
-        window().iter().all(|e| e.mark.is_none()),
-        "no mark: {:?}",
+        window().iter().skip(1).all(|e| e.mark.is_none()),
+        "no mark but the instance's: {:?}",
         window()
     );
+    let row = s.agent(&id).await.unwrap().unwrap();
+    assert!(row.admin.connected, "the connection stands");
+    assert_eq!(row_state(&row), before);
     assert!(s.alerts_on(&id, 16).await.unwrap().is_empty());
     assert!(
         rig.operations_log().is_empty(),
         "{:?}",
         rig.operations_log()
     );
-    assert_eq!(row_state(&s.agent(&id).await.unwrap().unwrap()), before);
-
-    let _ = stop.send(true);
-    tokio::time::timeout(Duration::from_secs(10), con)
-        .await
-        .expect("admin-con stops")
-        .unwrap()
-        .unwrap();
 }
 
 /// **A row whose gate plane is not enrolled reads admin alone and never

@@ -56,9 +56,8 @@ pub(crate) fn said(id: u64, verb: &str, answer: serde_json::Value, exit: i32) ->
 /// No frame but an acknowledgement reaches admin-con within the receive
 /// bound: neither an install nor a verb.
 pub(crate) async fn nothing_asked(o: &mut Operated) {
-    while let Some(frame) = o.admin_con.recv().await {
-        assert!(matches!(frame, ToClient::Ack { .. }), "{frame:?}");
-    }
+    let frame = o.admin_con.recv().await;
+    assert!(frame.is_none(), "{frame:?}");
 }
 
 /// The value of the step's hidden field `name`.
@@ -328,7 +327,6 @@ async fn install_asked(o: &mut Operated, text: &str, cap: u64) -> u64 {
 async fn install_asked_as(o: &mut Operated, text: &str, laid_as: &str, cap: u64) -> u64 {
     loop {
         match o.admin_con.recv().await {
-            Some(ToClient::Ack { .. }) => {}
             Some(ToClient::InstallLoop {
                 id,
                 sha256,
@@ -503,7 +501,7 @@ async fn a_load_refused_says_what_its_parts_wrote_last() {
     let agents = format!("/agents/{}", o.karl);
 
     o.admin_con
-        .send(fault_event(1, "run-1", 500, "an old line"))
+        .trace(&fault_event(1, "run-1", 500, "an old line"))
         .await;
     for (n, started_ms, before) in [
         (2, 1_000, None),
@@ -523,7 +521,7 @@ async fn a_load_refused_says_what_its_parts_wrote_last() {
         match before {
             None => o.admin_con.send(answer).await,
             Some(true) => {
-                o.admin_con.send(own).await;
+                o.admin_con.trace(&own).await;
                 o.admin_con.send(answer).await;
             }
             Some(false) => {
@@ -538,7 +536,7 @@ async fn a_load_refused_says_what_its_parts_wrote_last() {
                     assert!(tokio::time::Instant::now() < soon, "the window is not read");
                     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
                 }
-                o.admin_con.send(own).await;
+                o.admin_con.trace(&own).await;
             }
         }
         let page = until(&app, &setup, &ada, &format!("weaver-admin: {started_ms}")).await;

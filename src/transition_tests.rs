@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::admin_tests::send_as;
 use crate::agents_tests::Connector;
-use crate::link::frames::{FromClient, Position, Principal, Refusal, ToClient};
+use crate::link::frames::{FromClient, Principal, Refusal, ToClient};
 use crate::link::register::Agent;
 use crate::store::AgentId;
 use crate::traceview::TraceEvent;
@@ -131,15 +131,7 @@ async fn a_live_unload_ends_a_transition() {
     };
     let row = shown(&mut o, json!({"kind": "in_transition"}), 0).await;
     assert!(row.in_transition_at.is_some());
-    o.admin_con
-        .send(FromClient::Event {
-            position: Position {
-                generation: "g-1".into(),
-                offset: 100,
-                digest: "d".into(),
-            },
-            replayed: false,
-            event: TraceEvent {
+    o.admin_con.trace_unread(&TraceEvent {
                 seq: 1,
                 mark: None,
                 run: Some("run-1".into()),
@@ -147,9 +139,7 @@ async fn a_live_unload_ends_a_transition() {
                 kind: Some("unload".into()),
                 raw: json!({"kind": "unload", "run": "run-1", "wall_ms": 1, "payload": {"forced": false}}),
                 replayed: false,
-            },
-        })
-        .await;
+            }).await;
     let id: AgentId = o.karl.parse().unwrap();
     let until = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
@@ -241,23 +231,15 @@ async fn an_admission_meeting_a_transition_completes() {
 }
 
 /// A live trace event of `kind` at `seq`.
-fn live(seq: u64, kind: &str) -> FromClient {
-    FromClient::Event {
-        position: Position {
-            generation: "g-1".into(),
-            offset: seq * 100,
-            digest: format!("d{seq}"),
-        },
+fn live(seq: u64, kind: &str) -> TraceEvent {
+    TraceEvent {
+        seq,
+        mark: None,
+        run: Some("run-1".into()),
+        turn: Some("t-1".into()),
+        kind: Some(kind.into()),
+        raw: json!({"kind": kind, "run": "run-1", "wall_ms": seq, "payload": {}}),
         replayed: false,
-        event: TraceEvent {
-            seq,
-            mark: None,
-            run: Some("run-1".into()),
-            turn: Some("t-1".into()),
-            kind: Some(kind.into()),
-            raw: json!({"kind": kind, "run": "run-1", "wall_ms": seq, "payload": {}}),
-            replayed: false,
-        },
     }
 }
 
@@ -292,9 +274,9 @@ async fn a_turns_close_keeps_the_transition_and_the_unload_ends_it() {
     };
     let row = shown(&mut o, json!({"kind": "in_transition"}), 0).await;
     let since = row.in_transition_at.expect("a transition stands");
-    o.admin_con.send(live(1, "turn.started")).await;
+    o.admin_con.trace_unread(&live(1, "turn.started")).await;
     wait_row(&o, "active", |r| r.load_state.as_deref() == Some("active")).await;
-    o.admin_con.send(live(2, "turn.closed")).await;
+    o.admin_con.trace_unread(&live(2, "turn.closed")).await;
     let row = wait_row(&o, "idle", |r| {
         r.load_state.as_deref() == Some("idle") && r.state_source.as_deref() == Some("event")
     })
@@ -305,7 +287,7 @@ async fn a_turns_close_keeps_the_transition_and_the_unload_ends_it() {
         "the turn keeps the transition"
     );
     assert!(page(&o).await.contains("another command is in progress"));
-    o.admin_con.send(live(3, "unload")).await;
+    o.admin_con.trace_unread(&live(3, "unload")).await;
     let row = wait_row(&o, "unloaded", |r| {
         r.load_state.as_deref() == Some("unloaded")
     })
@@ -507,11 +489,9 @@ async fn the_run_panes_re_read_by_themselves() {
 }
 
 /// A live trace event of `kind` at `seq`, dated `wall_ms`.
-fn live_at(seq: u64, kind: &str, wall_ms: i64) -> FromClient {
+fn live_at(seq: u64, kind: &str, wall_ms: i64) -> TraceEvent {
     let mut event = live(seq, kind);
-    if let FromClient::Event { event, .. } = &mut event {
-        event.raw["wall_ms"] = json!(wall_ms);
-    }
+    event.raw["wall_ms"] = json!(wall_ms);
     event
 }
 
@@ -544,7 +524,9 @@ async fn a_state_by_event_under_a_closed_door_says_so() {
     )
     .await;
     let state_ms = chrono::Utc::now().timestamp_millis();
-    o.admin_con.send(live_at(1, "turn.closed", state_ms)).await;
+    o.admin_con
+        .trace_unread(&live_at(1, "turn.closed", state_ms))
+        .await;
     wait_row(&o, "idle by the turn's close", |r| {
         r.state_source.as_deref() == Some("event")
     })
@@ -554,7 +536,6 @@ async fn a_state_by_event_under_a_closed_door_says_so() {
         .send(FromClient::Door {
             open: false,
             wall_ms: door_ms as u64,
-            tail: None,
         })
         .await;
     let row = wait_row(&o, "the door closed", |r| r.trace_door == Some(false)).await;
@@ -615,7 +596,7 @@ async fn a_state_by_event_under_a_closed_door_without_show_says_nothing_reads_it
         return;
     };
     // admin-con reconnects declaring a ceiling without `show`: its
-    // admission asks nothing and completes at `caught_up`.
+    // admission asks nothing and completes at its hello.
     let Operated {
         rig,
         karl,
@@ -628,8 +609,7 @@ async fn a_state_by_event_under_a_closed_door_without_show_says_nothing_reads_it
         admin_con,
     } = o;
     drop(admin_con);
-    let mut c = Connector::redial(&admin_config, &["load", "save-point"], false).await;
-    c.send(FromClient::CaughtUp).await;
+    let c = Connector::redial(&admin_config, &["load", "save-point"], false).await;
     let mut o = Operated {
         rig,
         karl,
@@ -647,16 +627,17 @@ async fn a_state_by_event_under_a_closed_door_without_show_says_nothing_reads_it
     })
     .await;
     let state_ms = chrono::Utc::now().timestamp_millis();
-    o.admin_con.send(live_at(1, "turn.closed", state_ms)).await;
-    wait_row(&o, "idle by the turn's close", |r| {
+    o.admin_con
+        .trace_unread(&live_at(1, "turn.closed", state_ms))
+        .await;
+    let row = wait_row(&o, "idle by the turn's close", |r| {
         r.state_source.as_deref() == Some("event")
     })
     .await;
     o.admin_con
         .send(FromClient::Door {
             open: false,
-            wall_ms: (state_ms + 40) as u64,
-            tail: None,
+            wall_ms: (row.load_state_at.unwrap().timestamp_millis() + 40) as u64,
         })
         .await;
     let row = wait_row(&o, "the door closed", |r| r.trace_door == Some(false)).await;
@@ -694,7 +675,6 @@ async fn take_verb_unhurried(c: &mut Connector) -> (u64, String, Principal) {
                 verb,
                 principal,
             }) => return (id, verb, principal),
-            Some(ToClient::Ack { .. }) => {}
             other => panic!("expected a verb frame, got {other:?}"),
         }
     }
@@ -723,7 +703,6 @@ async fn a_close_re_ask_never_stretches_the_silence_bound() {
         .send(FromClient::Door {
             open: false,
             wall_ms: chrono::Utc::now().timestamp_millis() as u64,
-            tail: None,
         })
         .await;
     let (ask, verb, _) = take_verb_unhurried(&mut o.admin_con).await;
@@ -773,7 +752,9 @@ async fn a_transition_read_after_the_close_takes_no_line_on_the_warning_or_the_c
         return;
     };
     let state_ms = chrono::Utc::now().timestamp_millis();
-    o.admin_con.send(live_at(1, "turn.closed", state_ms)).await;
+    o.admin_con
+        .trace_unread(&live_at(1, "turn.closed", state_ms))
+        .await;
     wait_row(&o, "idle by the turn's close", |r| {
         r.state_source.as_deref() == Some("event")
     })
@@ -782,7 +763,6 @@ async fn a_transition_read_after_the_close_takes_no_line_on_the_warning_or_the_c
         .send(FromClient::Door {
             open: false,
             wall_ms: (state_ms + 40) as u64,
-            tail: None,
         })
         .await;
     let (ask, verb, _) = take_verb(&mut o.admin_con).await;
@@ -895,7 +875,6 @@ async fn an_admin_con_stating_no_capability_is_asked_no_show_at_a_close() {
         .send(FromClient::Door {
             open: false,
             wall_ms: chrono::Utc::now().timestamp_millis() as u64,
-            tail: None,
         })
         .await;
     wait_row(&o, "the door closed", |r| r.trace_door == Some(false)).await;
@@ -929,7 +908,9 @@ async fn a_state_by_event_under_a_door_an_older_admin_con_closed_says_nothing_re
     let o = readmitted_older(o, &["show", "load", "save-point"]).await;
     let mut o = o;
     let state_ms = chrono::Utc::now().timestamp_millis();
-    o.admin_con.send(live_at(1, "turn.closed", state_ms)).await;
+    o.admin_con
+        .trace_unread(&live_at(1, "turn.closed", state_ms))
+        .await;
     wait_row(&o, "idle by the turn's close", |r| {
         r.state_source.as_deref() == Some("event")
     })
@@ -938,7 +919,6 @@ async fn a_state_by_event_under_a_door_an_older_admin_con_closed_says_nothing_re
         .send(FromClient::Door {
             open: false,
             wall_ms: (state_ms + 40) as u64,
-            tail: None,
         })
         .await;
     let row = wait_row(&o, "the door closed", |r| r.trace_door == Some(false)).await;

@@ -11,7 +11,7 @@ use super::frames::{
     FromClient, Plane, Principal, Refusal, ToClient, VerbFault, VerbOutcome, capability,
 };
 use super::listener::VerbError;
-use super::tests::{Fake, Lab, Registered, SOON, position, position_in, show_answer, trace_event};
+use super::tests::{Fake, Lab, Registered, SOON, show_answer};
 use crate::store::AgentId;
 use crate::store::audit::{FAIL_FIRST_RECORD, FAIL_REFUSAL, FIRST_FAULT, FirstFault};
 use serde_json::json;
@@ -132,15 +132,18 @@ fn assert_servers_show(first: &Record) {
 /// (Spec 8).
 pub(super) async fn hello(lab: &Lab, agent: &Registered, ceiling: &[&str]) -> Fake {
     let mut fake = lab.connect(&agent.admin).await;
+    fake.feeds(&agent.name);
     fake.send(FromClient::Hello {
         agent: agent.name.clone(),
         plane: Plane::Admin,
-        tail: Some(position(100)),
         ceiling: Some(ceiling.iter().map(|v| (*v).to_owned()).collect()),
-        door: Some(true),
+        door: Some(false),
         no_transfer: None,
         uid: None,
-        capabilities: Some(vec![capability::CLOSE_SHOW.to_owned()]),
+        capabilities: Some(vec![
+            capability::FEED.to_owned(),
+            capability::CLOSE_SHOW.to_owned(),
+        ]),
     })
     .await;
     match fake.recv().await {
@@ -177,7 +180,6 @@ pub(super) async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str]) ->
     })
     .await;
     assert!(matches!(fake.recv().await, Some(ToClient::Landed { id: landed }) if landed == id));
-    fake.send(FromClient::CaughtUp).await;
     lab.wait_for(&agent.id, "connected", |a| a.admin.connected)
         .await;
     fake
@@ -285,7 +287,6 @@ async fn a_ceiling_without_show_asks_and_records_nothing() {
     let Some(lab) = Lab::open().await else { return };
     let karl = lab.register("karl").await;
     let mut admin = hello(&lab, &karl, &["load"]).await;
-    admin.send(FromClient::CaughtUp).await;
     lab.wait_for(&karl.id, "connected", |a| a.admin.connected)
         .await;
     assert!(admin.recv().await.is_none(), "no frame follows the answer");
@@ -314,7 +315,6 @@ async fn each_opening_of_the_door_asks_its_own_show_and_each_answer_names_its_ow
         .send(FromClient::Door {
             open: false,
             wall_ms: 1_790_000_000_000,
-            tail: None,
         })
         .await;
     let close = take_show(&mut admin).await;
@@ -322,7 +322,6 @@ async fn each_opening_of_the_door_asks_its_own_show_and_each_answer_names_its_ow
         .send(FromClient::Door {
             open: true,
             wall_ms: 1_790_000_000_001,
-            tail: Some(position(200)),
         })
         .await;
     let opening = take_show(&mut admin).await;
@@ -579,7 +578,7 @@ async fn an_answered_show_has_its_outcome_though_the_connection_closes_mid_write
 }
 
 /// **An ask dropped while its frame waits on a full channel leaves nothing
-/// behind** (Spec 2.13): admin-con stops reading, acks fill the server's
+/// behind** (Spec 2.13): admin-con stops reading, answers fill the server's
 /// write path, and the server's `show` is cancelled by its caller while its
 /// send waits. Its entries leave both of the connection's maps and its
 /// first record is answered `failed`, the frame never having left.
@@ -592,27 +591,9 @@ async fn an_ask_dropped_before_its_frame_leaves_answers_its_first_failed() {
     let Some(lab) = Lab::open().await else { return };
     let karl = lab.register("karl").await;
     let mut admin = admitted(&lab, &karl, &["show"]).await;
-    // Acks that outrun every buffer between the server's queue and this
-    // reader, which never reads them, so the write channel stays full.
-    let generation = "g".repeat(4096);
-    let events = 5_000u64;
-    for n in 1..=events {
-        admin
-            .send(FromClient::Event {
-                position: position_in(&generation, 100 + n),
-                replayed: false,
-                event: trace_event(n, "turn", json!({})),
-            })
-            .await;
-    }
-    let until = tokio::time::Instant::now() + Duration::from_secs(30);
-    while lab.listener.acknowledged(&karl.id).map(|p| p.offset) != Some(100 + events) {
-        assert!(
-            tokio::time::Instant::now() < until,
-            "never acknowledged through the last"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    lab.listener
+        .writes_stand(&karl.id, async || admin.send(FromClient::FeedAsk).await)
+        .await;
     assert_eq!(lab.listener.held_asks(&karl.id), Some((0, 0)));
 
     let cancelled = tokio::time::timeout(
@@ -964,7 +945,6 @@ async fn an_admissions_outcome_tried_again_leaves_its_landing_inside_the_deadlin
         (1..4).contains(&tries),
         "the tries stopped short of the deadline: {tries}"
     );
-    admin.send(FromClient::CaughtUp).await;
     lab.wait_for(&karl.id, "connected", |a| a.admin.connected)
         .await;
     assert_eq!(

@@ -14,12 +14,13 @@ use super::admin_con_tests::{installed, verb};
 use super::fake_service::{FakeService, Script};
 use super::frames::VerbFault;
 use super::listener::VerbError;
+use super::service_invoker::ServiceInvoker;
 use super::tests::{Lab, SOON};
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use weaver_connectors::link::admin_con_rig::{GRACE, Running, Service, Trace, config};
+use weaver_connectors::link::admin_con_rig::{GRACE, Running, Service, config};
 use weaver_connectors::link::service_invoker_rig::*;
 
 // ---------- against the real listener: the slot and the stop ----------
@@ -31,7 +32,6 @@ struct Con {
     service: Arc<Service>,
     id: crate::store::AgentId,
     path: PathBuf,
-    _trace: Trace,
     _out: tempfile::TempDir,
 }
 
@@ -41,15 +41,13 @@ impl Con {
     async fn open(grants: &[&str]) -> Option<Self> {
         let lab = Lab::open().await?;
         let service = Service::new(grants, "unloaded");
-        let trace = Trace::new();
         let out = crate::test_dir::tempdir().unwrap();
-        let (id, path) = installed(&lab, &trace.socket, out.path(), None).await;
+        let (id, path) = installed(&lab, &service.fake.socket, out.path()).await;
         Some(Self {
             lab,
             service,
             id,
             path,
-            _trace: trace,
             _out: out,
         })
     }
@@ -62,7 +60,8 @@ impl Con {
         let mut cfg = config(&self.path);
         cfg.verb_bound = BOUND;
         cfg.stop_grace = grace;
-        let mut con = Running::start(cfg, self.service.clone());
+        let invoker = ServiceInvoker::new(&self.service.fake.socket, "karl", BOUND);
+        let mut con = Running::start(cfg, Arc::new(invoker));
         con.wait("admitted", |s| s.admitted).await;
         self.lab
             .wait_for(&self.id, "the admission's show", |a| {
@@ -310,8 +309,7 @@ async fn not_granted_is_audited_as_never_run() {
 #[tokio::test]
 async fn an_install_leaves_out_a_rules_table_and_an_entry_of_it_refuses() {
     let sha = |b: &[u8]| super::admin_service::sha256_hex(b);
-    let fake = FakeService::start(&["lay-schema", "install-state", "seed"], "unloaded");
-    fake.with(|s| s.speaks = 9);
+    let fake = FakeService::start(&["lay-schema", "install-state"], "unloaded");
     let (invoker, _) = invoker(&fake, SOON);
     invoker.grants().await.unwrap();
     let mut file = crate::schema_file::parse(weaver_link::examples::RULE.as_bytes()).unwrap();

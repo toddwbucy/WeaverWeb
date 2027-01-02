@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 use crate::admin_tests::{send_as, signed_in};
 use crate::agents_tests::{next_frame, nothing_asked};
 use crate::host;
-use crate::link::frames::{FromClient, ToClient, VerbFault, VerbOutcome, capability};
+use crate::link::frames::{FromClient, ToClient, VerbFault, VerbOutcome};
 use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::prepare_move_tests::{MOVED, approved_route, laid, route_row, row, template};
@@ -23,7 +23,7 @@ use crate::surfaces::cycle_tables::{
 };
 use crate::surfaces::tables::{INSTALL_STALE, INSTALL_UNCHECKED, INSTALL_UNKEPT, why};
 use crate::traceview::TraceEvent;
-use crate::verbs_tests::{Operated, audited, operated_saying};
+use crate::verbs_tests::{Operated, audited, operated};
 
 const CEILING: [&str; 2] = ["show", "install-tables"];
 
@@ -31,13 +31,12 @@ const CEILING: [&str; 2] = ["show", "install-tables"];
 /// `MOVED` staged and laid with its one approved route and a node row; the
 /// version's identity.
 async fn rig() -> Option<(Operated, String)> {
-    rig_on(operated_saying(&CEILING, &[capability::HOLD]).await?).await
+    rig_on(operated(&CEILING).await?).await
 }
 
 /// As [`rig`], the listener's silence bound `silence`.
 async fn rig_with(silence: std::time::Duration) -> Option<(Operated, String)> {
-    rig_on(crate::verbs_tests::operated_saying_with(&CEILING, &[capability::HOLD], silence).await?)
-        .await
+    rig_on(crate::verbs_tests::operated_with(&CEILING, silence).await?).await
 }
 
 async fn rig_on(o: Operated) -> Option<(Operated, String)> {

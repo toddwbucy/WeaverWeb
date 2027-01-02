@@ -39,16 +39,7 @@ async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], extra: &[&str
 }
 
 /// The capabilities every service states that is asked anything here.
-const STATED: [&str; 8] = [
-    capability::FEED,
-    capability::CLOSE_SHOW,
-    capability::LOOP,
-    capability::GATE,
-    capability::PROMPT,
-    capability::CHECK,
-    capability::MOVE,
-    capability::HOLD,
-];
+const STATED: [&str; 2] = [capability::FEED, capability::CLOSE_SHOW];
 
 /// admin-con with `ceiling` and exactly `stated`, admitted as `admitted`'s.
 async fn admitted_stating(
@@ -228,13 +219,7 @@ async fn the_faces_asks_are_sent_only_where_the_ceiling_and_the_grant_carry_them
         .collect();
 
     let otto = lab.register("otto").await;
-    let mut fake = admitted(
-        &lab,
-        &otto,
-        &less,
-        &[capability::NAMED, capability::CONVERSATION],
-    )
-    .await;
+    let mut fake = admitted(&lab, &otto, &less, &[]).await;
     let operator = person_as(&lab.store, &otto.id, Some("operator")).await;
     let refused = at_once(
         lab.listener
@@ -248,13 +233,7 @@ async fn the_faces_asks_are_sent_only_where_the_ceiling_and_the_grant_carry_them
     nothing_sent(&mut fake).await;
 
     let ada = lab.register("ada").await;
-    let mut fake = admitted(
-        &lab,
-        &ada,
-        &every,
-        &[capability::NAMED, capability::CONVERSATION],
-    )
-    .await;
+    let mut fake = admitted(&lab, &ada, &every, &[]).await;
     let observer = person_as(&lab.store, &ada.id, Some("observer")).await;
     let refused = at_once(
         lab.listener
@@ -358,13 +337,7 @@ fn a_name_a_cap_and_a_conversation_are_judged_when_the_ask_is_made() {
 async fn a_named_install_a_read_the_list_and_a_removal_reach_admin_con_and_their_records_stand() {
     let Some(lab) = Lab::open().await else { return };
     let karl = lab.register("karl").await;
-    let mut fake = admitted(
-        &lab,
-        &karl,
-        &admin_service::lines(),
-        &[capability::NAMED, capability::CONVERSATION],
-    )
-    .await;
+    let mut fake = admitted(&lab, &karl, &admin_service::lines(), &[]).await;
     let operator = person_as(&lab.store, &karl.id, Some("operator")).await;
     let bytes = b"loop = 1\n".to_vec();
     let sha = sha256_hex(&bytes);
@@ -702,7 +675,7 @@ async fn the_loop_door_judges_a_read_and_a_list_by_the_ask() {
     ];
     for (n, (ask, answer)) in answers.into_iter().enumerate() {
         let agent = lab.register(&format!("a{n}")).await;
-        let mut fake = admitted(&lab, &agent, &admin_service::lines(), &[capability::NAMED]).await;
+        let mut fake = admitted(&lab, &agent, &admin_service::lines(), &[]).await;
         let person = person_as(&lab.store, &agent.id, Some("operator")).await;
         let install = saved_install(&lab.store, &agent.id, &person.person_id, &bytes)
             .await
@@ -806,13 +779,7 @@ async fn kept_of(lab: &Lab, agent: &AgentId) -> Vec<KeptConversation> {
 async fn a_conversation_set_reaches_admin_con_and_the_kept_value_is_the_latest_kept() {
     let Some(lab) = Lab::open().await else { return };
     let karl = lab.register("karl").await;
-    let mut fake = admitted(
-        &lab,
-        &karl,
-        &admin_service::lines(),
-        &[capability::CONVERSATION],
-    )
-    .await;
+    let mut fake = admitted(&lab, &karl, &admin_service::lines(), &[]).await;
     let operator = person_as(&lab.store, &karl.id, Some("operator")).await;
     let set = |channel: u64, conversation: Option<&'static str>| {
         let (listener, agent, person) = (lab.listener.clone(), karl.id.clone(), operator.clone());

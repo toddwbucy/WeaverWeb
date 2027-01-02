@@ -10,13 +10,13 @@
 use axum::http::StatusCode;
 
 use crate::admin_tests::send_as;
-use crate::link::frames::{FromClient, LaidLoop, ToClient, VerbOutcome, capability};
+use crate::link::frames::{FromClient, LaidLoop, ToClient, VerbOutcome};
 use crate::loop_library::LOOPS;
 use crate::page_words::{decoded, save_form};
 use crate::store::AgentId;
 use crate::store::loop_text::digest;
 use crate::template_library::TEMPLATES;
-use crate::verbs_tests::operated_saying;
+use crate::verbs_tests::operated;
 use crate::workbench_load_tests::{laid_from, looped_with};
 use crate::workbench_tests::{drawn, open_step};
 
@@ -39,14 +39,13 @@ async fn every_template_takes_a_new_agent_to_an_installed_loop() {
         "validate",
         "load",
     ];
-    let states = [capability::LOOP, capability::NAMED, capability::MOVE];
     for template in &TEMPLATES {
         let library = LOOPS
             .iter()
             .find(|l| l.schema == Some(template.version_id))
             .unwrap_or_else(|| panic!("{} has a loop", template.version_id));
         assert_eq!(library.sha256, template.loop_sha256);
-        let Some(mut o) = operated_saying(&CEILING, &states).await else {
+        let Some(mut o) = operated(&CEILING).await else {
             return;
         };
         let (setup, karl) = laid_from(&mut o, template.version_id).await;
@@ -93,8 +92,7 @@ async fn frame(o: &mut crate::verbs_tests::Operated) -> ToClient {
 #[tokio::test]
 async fn a_wire_file_is_saved_checked_installed_and_read_back() {
     const CEILING: [&str; 3] = ["show", "install-loop", "read-loop"];
-    let Some(mut o) = operated_saying(&CEILING, &[capability::LOOP, capability::NAMED]).await
-    else {
+    let Some(mut o) = operated(&CEILING).await else {
         return;
     };
     let s = o.rig.store().clone();

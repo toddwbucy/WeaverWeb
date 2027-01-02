@@ -502,17 +502,15 @@ async fn a_connection_closing_to_read_the_grants_takes_no_new_work() {
 }
 
 /// **The lines counted are those this connection can carry** (Spec 7.2,
-/// 2.13; issue #473): for each group, an admin-con that states its
-/// capability and lacks the line in its ceiling is offered the close, and
-/// the same admin-con without the capability is refused, since its next
-/// hello would not declare the line either. The eight lifecycle verbs need
-/// no capability, and a grant that names no admin line counts nowhere. The
-/// enrollment's two lines count for a person who holds `install-loop`, since
-/// no role names them.
+/// 2.13; issue #473): an admin-con that lacks a line in its ceiling is
+/// offered the close. The replay's line and the keeping's are counted only
+/// where its hello stated them, since its next hello would not declare them
+/// either. A grant that names no admin line counts nowhere. The enrollment's
+/// two lines count for a person who holds `install-loop`, since no role names
+/// them.
 ///
-/// Perturbations: count the lines of contract version 6 whatever the
-/// hello stated, or every line there is, and `install-loop` is offered
-/// without `loop`.
+/// Perturbation: count every line there is, and `replay` is offered without
+/// its capability.
 #[tokio::test]
 async fn only_the_lines_this_connection_carries_are_counted() {
     let Some(o) = operated_saying(&["show"], &[]).await else {
@@ -522,25 +520,25 @@ async fn only_the_lines_this_connection_carries_are_counted() {
     let mut admin_con = o.admin_con;
     for (line, needs) in [
         ("validate", None),
-        ("install-loop", Some(capability::LOOP)),
-        ("read-loop", Some(capability::LOOP)),
-        ("gate-request", Some(capability::GATE)),
-        ("gate-adopt", Some(capability::GATE)),
-        ("read-prompt", Some(capability::PROMPT)),
-        ("list-save-points", Some(capability::PROMPT)),
-        ("check-model", Some(capability::CHECK)),
-        ("lay-schema", Some(capability::MOVE)),
-        ("install-state", Some(capability::MOVE)),
-        ("release-turn", Some(capability::HOLD)),
-        ("refuse-turn", Some(capability::HOLD)),
-        ("install-tables", Some(capability::HOLD)),
-        ("set-conversation", Some(capability::CONVERSATION)),
-        ("remove-loop", Some(capability::NAMED)),
+        ("install-loop", None),
+        ("read-loop", None),
+        ("gate-request", None),
+        ("gate-adopt", None),
+        ("read-prompt", None),
+        ("list-save-points", None),
+        ("check-model", None),
+        ("lay-schema", None),
+        ("install-state", None),
+        ("release-turn", None),
+        ("refuse-turn", None),
+        ("install-tables", None),
+        ("set-conversation", None),
+        ("remove-loop", None),
         ("replay", Some(capability::REPLAY)),
         ("keep-save-points", Some(capability::KEEP)),
     ] {
         // No role names the enrollment's lines: an install asks them.
-        let grant = if needs == Some(capability::GATE) {
+        let grant = if line.starts_with("gate-") {
             "install-loop"
         } else {
             line

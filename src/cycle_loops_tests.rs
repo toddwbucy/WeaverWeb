@@ -37,14 +37,14 @@ use crate::surfaces::cycle_loops::{
     GATE_NOT_ASKED_UNCONFIRMED, NO_SUCH_VERSION, NOT_CONFIRMED, gate_said,
 };
 use crate::traceview::TraceEvent;
-use crate::verbs_tests::{Operated, audited, operated_saying, operated_saying_with};
+use crate::verbs_tests::{Operated, audited, operated, operated_with};
 
 /// The ceiling of a service at version 10, as far as these asks go.
 const CEILING: [&str; 4] = ["show", "install-loop", "read-loop", "remove-loop"];
 const LAID: &str = "2026-12-18T05:00:00Z";
 
 async fn rig() -> Option<Operated> {
-    operated_saying(&CEILING, &[capability::LOOP, capability::NAMED]).await
+    operated(&CEILING).await
 }
 
 pub(crate) fn answer(verb: &str, exit: i32, answer: serde_json::Value) -> VerbOutcome {
@@ -912,13 +912,7 @@ async fn sent_and_not_confirmed_is_said_as_such() {
 /// answers at the silence bound and says the ask runs on.
 #[tokio::test]
 async fn an_ask_past_the_pages_wait_is_accepted() {
-    let Some(mut o) = operated_saying_with(
-        &CEILING,
-        &[capability::LOOP, capability::NAMED],
-        std::time::Duration::from_secs(4),
-    )
-    .await
-    else {
+    let Some(mut o) = operated_with(&CEILING, std::time::Duration::from_secs(4)).await else {
         return;
     };
     let session = o.bea_session.clone();
@@ -954,8 +948,7 @@ async fn an_ask_past_the_pages_wait_is_accepted() {
 /// own heading, as before, and this page says the loop was removed.
 #[tokio::test]
 async fn an_ask_refused_before_admin_con_is_headed_not_asked() {
-    let Some(mut o) = operated_saying(&["show"], &[capability::LOOP, capability::NAMED]).await
-    else {
+    let Some(mut o) = operated(&["show"]).await else {
         return;
     };
     let session = o.bea_session.clone();

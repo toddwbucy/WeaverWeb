@@ -18,12 +18,12 @@ use serde_json::json;
 use crate::admin_tests::{form, send_as, signed_in};
 use crate::chat_tests::chat_of;
 use crate::host;
-use crate::link::frames::{FromClient, ToClient, VerbOutcome, capability};
+use crate::link::frames::{FromClient, ToClient, VerbOutcome};
 use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::traceview::TraceEvent;
-use crate::verbs_tests::{Operated, operated_saying, send_hx};
+use crate::verbs_tests::{Operated, operated, send_hx};
 
 const RUN: &str = "0123456789abcdef";
 const TURN: &str = "t-7";
@@ -66,15 +66,7 @@ fn held(ste: bool) -> serde_json::Value {
 /// karl operated, admin-con stating what a service does, its
 /// ceiling `ceiling`; bea holding `operator` on it.
 async fn operated_holding(ceiling: &[&str]) -> Option<Operated> {
-    let stated = [
-        capability::LOOP,
-        capability::GATE,
-        capability::PROMPT,
-        capability::CHECK,
-        capability::MOVE,
-        capability::HOLD,
-    ];
-    operated_saying(ceiling, &stated).await
+    operated(ceiling).await
 }
 
 /// The hold sent, and waited for until the listener holds it.

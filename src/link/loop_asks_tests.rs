@@ -55,7 +55,6 @@ async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str]) -> Fake {
     let capabilities = vec![
         capability::FEED.to_owned(),
         capability::CLOSE_SHOW.to_owned(),
-        capability::LOOP.to_owned(),
     ];
     fake.send(FromClient::Hello {
         agent: agent.name.clone(),

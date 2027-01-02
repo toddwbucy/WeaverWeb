@@ -21,7 +21,7 @@ use crate::verbs_tests::{Operated, answer, operated_saying, readmitted_admin};
 const LINE: &str = "keep-save-points";
 const LIST: &str = "list-save-points";
 const LINES: [&str; 3] = ["show", LIST, LINE];
-const STATES: [&str; 2] = [capability::PROMPT, capability::KEEP];
+const STATES: [&str; 2] = [capability::KEEP];
 const PACK: &str = "tp-0123456789abcdef";
 
 fn digest(of: char) -> String {

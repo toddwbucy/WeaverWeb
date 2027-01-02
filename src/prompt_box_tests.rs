@@ -34,7 +34,7 @@ use crate::surfaces::prompt_box::{
     SHIPPED_MARK, TOO_LARGE_TO_CARRY, TYPED_NOT_SAVED, parse_install, parse_restore, parse_save,
     why,
 };
-use crate::verbs_tests::{Operated, operated_saying, operated_saying_with};
+use crate::verbs_tests::{Operated, operated, operated_with};
 
 /// The lines of a version 4 ceiling these pages ask, beside `show`.
 const CEILING: [&str; 6] = [
@@ -190,7 +190,7 @@ async fn answer_listing(o: &mut Operated, id: u64, list: serde_json::Value) {
 
 /// An operator's admin-con at version 4, the agent at rest.
 async fn rigged() -> Option<Operated> {
-    let o = operated_saying(&CEILING, &[capability::PROMPT]).await?;
+    let o = operated(&CEILING).await?;
     set_state(&o, "unloaded").await;
     Some(o)
 }
@@ -740,7 +740,7 @@ async fn save_checks_the_text_and_keeps_a_refused_one() {
 /// by the store's recheck rather than with its own line.
 #[tokio::test]
 async fn save_takes_text_whatever_the_ceiling_says() {
-    let Some(mut narrow) = operated_saying(&NARROW, &[]).await else {
+    let Some(mut narrow) = operated(&NARROW).await else {
         return;
     };
     set_state(&narrow, "unloaded").await;
@@ -910,7 +910,7 @@ async fn htmx_post(
 async fn a_save_whose_outcome_is_not_known_is_not_confirmed() {
     use crate::store::commit::{FAIL_THE_READ_BACK, lose_the_commits_answer};
     use crate::surfaces::prompt_box::{NOT_CONFIRMED_SAID, REFUSED_SAID};
-    let Some(narrow) = operated_saying(&NARROW, &[]).await else {
+    let Some(narrow) = operated(&NARROW).await else {
         return;
     };
     set_state(&narrow, "unloaded").await;
@@ -945,7 +945,7 @@ async fn a_save_whose_outcome_is_not_known_is_not_confirmed() {
 /// not the box's.
 #[tokio::test]
 async fn each_write_answers_in_the_box_where_htmx_posted_it() {
-    let Some(mut narrow) = operated_saying(&NARROW, &[]).await else {
+    let Some(mut narrow) = operated(&NARROW).await else {
         return;
     };
     set_state(&narrow, "unloaded").await;
@@ -1047,7 +1047,7 @@ async fn each_write_answers_in_the_box_where_htmx_posted_it() {
 /// refuses, and its redrawn base is not 1.
 #[tokio::test]
 async fn a_refused_save_keeps_its_base_until_the_box_is_read_again() {
-    let Some(mut narrow) = operated_saying(&NARROW, &[]).await else {
+    let Some(mut narrow) = operated(&NARROW).await else {
         return;
     };
     set_state(&narrow, "unloaded").await;
@@ -1126,7 +1126,7 @@ async fn a_refused_save_keeps_its_base_until_the_box_is_read_again() {
 async fn the_held_digest_is_matched_up_to_the_latest_read() {
     use crate::link::prompt_box::PromptBack;
     use crate::surfaces::prompt_box::{OnAgent, Read, installed_said, saves_at};
-    let Some(narrow) = operated_saying(&NARROW, &[]).await else {
+    let Some(narrow) = operated(&NARROW).await else {
         return;
     };
     let s = narrow.rig.store().clone();
@@ -1244,7 +1244,7 @@ async fn a_save_answers_though_the_box_is_not_read_again_in_time() {
     };
     const BOUND: std::time::Duration = std::time::Duration::from_millis(300);
     const STALL: std::time::Duration = std::time::Duration::from_secs(5);
-    let Some(mut narrow) = operated_saying(&NARROW, &[]).await else {
+    let Some(mut narrow) = operated(&NARROW).await else {
         return;
     };
     set_state(&narrow, "unloaded").await;
@@ -1419,7 +1419,7 @@ async fn an_answer_in_the_box_keeps_its_outcome_though_the_box_is_not_read() {
     };
     const BOUND: std::time::Duration = std::time::Duration::from_millis(300);
     const STALL: std::time::Duration = std::time::Duration::from_secs(5);
-    let Some(mut narrow) = operated_saying(&NARROW, &[]).await else {
+    let Some(mut narrow) = operated(&NARROW).await else {
         return;
     };
     set_state(&narrow, "unloaded").await;
@@ -1742,13 +1742,7 @@ async fn the_prompts_text_is_checked_before_any_record() {
 /// and the box is drawn without its text.
 #[tokio::test]
 async fn a_read_that_ended_is_drawn_though_the_other_is_waited_for() {
-    let Some(mut o) = operated_saying_with(
-        &CEILING,
-        &[capability::PROMPT],
-        std::time::Duration::from_secs(4),
-    )
-    .await
-    else {
+    let Some(mut o) = operated_with(&CEILING, std::time::Duration::from_secs(4)).await else {
         return;
     };
     set_state(&o, "unloaded").await;
@@ -1789,13 +1783,7 @@ async fn a_read_that_ended_is_drawn_though_the_other_is_waited_for() {
 #[tokio::test]
 async fn the_listings_ask_never_holds_a_prompt_read_that_ended() {
     use crate::link::listener::AskPoint;
-    let Some(mut o) = operated_saying_with(
-        &CEILING,
-        &[capability::PROMPT],
-        std::time::Duration::from_secs(4),
-    )
-    .await
-    else {
+    let Some(mut o) = operated_with(&CEILING, std::time::Duration::from_secs(4)).await else {
         return;
     };
     set_state(&o, "unloaded").await;

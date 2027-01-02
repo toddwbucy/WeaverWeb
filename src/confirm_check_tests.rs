@@ -881,10 +881,7 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
     table.insert("key".into(), toml::Value::String(key));
     let config = toml::to_string(&table).unwrap();
     let ceiling = ["show", "load", "check-model"];
-    let stated = vec![
-        crate::link::frames::capability::CLOSE_SHOW.to_owned(),
-        crate::link::frames::capability::CHECK.to_owned(),
-    ];
+    let stated = vec![crate::link::frames::capability::CLOSE_SHOW.to_owned()];
     let mut admin_con =
         crate::agents_tests::Connector::dial_saying(&config, &ceiling, Some(stated), None).await;
     assert!(matches!(
@@ -1439,10 +1436,7 @@ async fn a_check_failing_before_the_frame_holds_the_load() {
     let key = std::fs::read_to_string(table["key_file"].as_str().unwrap()).unwrap();
     table.insert("key".into(), toml::Value::String(key));
     let config = toml::to_string(&table).unwrap();
-    let stated = vec![
-        crate::link::frames::capability::CLOSE_SHOW.to_owned(),
-        crate::link::frames::capability::CHECK.to_owned(),
-    ];
+    let stated = vec![crate::link::frames::capability::CLOSE_SHOW.to_owned()];
     let mut admin_con = crate::agents_tests::Connector::dial_saying(
         &config,
         &["show", "load", "check-model"],

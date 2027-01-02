@@ -19,7 +19,7 @@ use serde_json::json;
 use crate::admin_tests::send_as;
 use crate::agents_tests::{next_frame as next, nothing_asked};
 use crate::link::admin_service::sha256_hex;
-use crate::link::frames::{FromClient, Principal, ToClient, VerbOutcome, capability};
+use crate::link::frames::{FromClient, Principal, ToClient, VerbOutcome};
 use crate::page_words::decoded;
 use crate::state_value::Shape;
 use crate::store::audit::Target;
@@ -155,11 +155,7 @@ const SAVED: &str = "0005-20261216T140000Z.save-point";
 /// An operator's admin-con stating `move`, its ceiling the move's lines,
 /// the agent at rest.
 async fn rigged() -> Option<Operated> {
-    rigged_with(
-        &["show", "seed", "lay-schema", "install-state"],
-        &[capability::PROMPT, capability::MOVE],
-    )
-    .await
+    rigged_with(&["show", "seed", "lay-schema", "install-state"], &[]).await
 }
 
 async fn rigged_with(ceiling: &[&str], capabilities: &[&str]) -> Option<Operated> {
@@ -1125,8 +1121,7 @@ async fn the_prompts_install_is_judged_on_install_state() {
         (&["show", "seed"][..], false),
         (&["show", "install-state"][..], true),
     ] {
-        let Some(mut o) = rigged_with(ceiling, &[capability::PROMPT, capability::MOVE]).await
-        else {
+        let Some(mut o) = rigged_with(ceiling, &[]).await else {
             return;
         };
         let s = o.rig.store().clone();

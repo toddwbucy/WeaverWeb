@@ -87,6 +87,8 @@ pub(crate) async fn lay_over(config: &str, service: FakeService, speaking: bool)
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
 
+    // admin-con reads the feed to an `idle` before a verb.
+    service.with(|s| s.feed_idle = Duration::from_millis(100));
     let dir = crate::test_dir::tempdir().unwrap();
     let mut table: toml::Table = config.parse().unwrap();
     let key = table.remove("key").unwrap();

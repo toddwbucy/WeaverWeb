@@ -325,23 +325,21 @@ async fn install_asked(o: &mut Operated, text: &str, cap: u64) -> u64 {
 
 /// The next install admin-con is asked, whole, laid under `laid_as`.
 async fn install_asked_as(o: &mut Operated, text: &str, laid_as: &str, cap: u64) -> u64 {
-    loop {
-        match o.admin_con.recv().await {
-            Some(ToClient::InstallLoop {
-                id,
-                sha256,
-                bytes,
-                name,
-                max_decodes,
-                ..
-            }) => {
-                assert_eq!(sha256, digest(text));
-                assert_eq!(bytes.decode().unwrap(), text.as_bytes());
-                assert_eq!((name.as_deref(), max_decodes), (Some(laid_as), Some(cap)));
-                return id;
-            }
-            other => panic!("expected the install, got {other:?}"),
+    match o.admin_con.recv().await {
+        Some(ToClient::InstallLoop {
+            id,
+            sha256,
+            bytes,
+            name,
+            max_decodes,
+            ..
+        }) => {
+            assert_eq!(sha256, digest(text));
+            assert_eq!(bytes.decode().unwrap(), text.as_bytes());
+            assert_eq!((name.as_deref(), max_decodes), (Some(laid_as), Some(cap)));
+            id
         }
+        other => panic!("expected the install, got {other:?}"),
     }
 }
 

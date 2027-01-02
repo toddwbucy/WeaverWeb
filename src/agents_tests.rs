@@ -2760,17 +2760,15 @@ async fn a_register_asked_before_a_revocation_landed_is_refused() {
     rig.register(&session, "box-a", "karl").await;
 }
 
-/// The next frame admin-con receives, past any acknowledgement.
+/// The next frame admin-con receives.
 pub(crate) async fn next_frame(c: &mut Connector) -> ToClient {
-    loop {
-        match c.recv().await {
-            Some(frame) => return frame,
-            None => panic!("no frame reached admin-con"),
-        }
+    match c.recv().await {
+        Some(frame) => frame,
+        None => panic!("no frame reached admin-con"),
     }
 }
 
-/// No frame but acknowledgements reaches admin-con within its bound.
+/// No frame reaches admin-con within its bound.
 pub(crate) async fn nothing_asked(c: &mut Connector) {
     let frame = c.recv().await;
     assert!(frame.is_none(), "{frame:?}");

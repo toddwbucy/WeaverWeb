@@ -395,17 +395,15 @@ async fn a_button_posts_the_held_ask_parsed_first() {
         );
         tokio::spawn(async move { send_hx(&app, "POST", &uri, Some(body), &session).await })
     };
-    let id = loop {
-        match tokio::time::timeout(SOON, o.admin_con.recv())
-            .await
-            .expect("the held turn")
-        {
-            Some(ToClient::HeldTurn { id, run, turn, .. }) => {
-                assert_eq!((run.as_str(), turn.as_str()), (RUN, TURN));
-                break id;
-            }
-            other => panic!("expected a held_turn, got {other:?}"),
+    let id = match tokio::time::timeout(SOON, o.admin_con.recv())
+        .await
+        .expect("the held turn")
+    {
+        Some(ToClient::HeldTurn { id, run, turn, .. }) => {
+            assert_eq!((run.as_str(), turn.as_str()), (RUN, TURN));
+            id
         }
+        other => panic!("expected a held_turn, got {other:?}"),
     };
     o.admin_con
         .send(FromClient::Verb {

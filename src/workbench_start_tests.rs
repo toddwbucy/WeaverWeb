@@ -76,17 +76,15 @@ fn press(
 
 /// The next install of the state admin-con is asked: its id and its frame.
 async fn install_taken(o: &mut Operated) -> (u64, Value) {
-    loop {
-        match o.admin_con.recv().await {
-            Some(ToClient::InstallState {
-                id, sha256, bytes, ..
-            }) => {
-                let bytes = bytes.decode().unwrap();
-                assert_eq!(sha256, sha256_hex(&bytes));
-                return (id, serde_json::from_slice(&bytes).unwrap());
-            }
-            other => panic!("expected the install of the state, got {other:?}"),
+    match o.admin_con.recv().await {
+        Some(ToClient::InstallState {
+            id, sha256, bytes, ..
+        }) => {
+            let bytes = bytes.decode().unwrap();
+            assert_eq!(sha256, sha256_hex(&bytes));
+            (id, serde_json::from_slice(&bytes).unwrap())
         }
+        other => panic!("expected the install of the state, got {other:?}"),
     }
 }
 

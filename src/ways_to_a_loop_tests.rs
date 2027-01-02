@@ -74,13 +74,11 @@ async fn every_template_takes_a_new_agent_to_an_installed_loop() {
     }
 }
 
-/// The next frame admin-con is asked, past any acknowledgement.
+/// The next frame admin-con is asked.
 async fn frame(o: &mut crate::verbs_tests::Operated) -> ToClient {
-    loop {
-        match o.admin_con.recv().await {
-            Some(frame) => return frame,
-            None => panic!("no frame reached admin-con"),
-        }
+    match o.admin_con.recv().await {
+        Some(frame) => frame,
+        None => panic!("no frame reached admin-con"),
     }
 }
 

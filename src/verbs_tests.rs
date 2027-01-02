@@ -221,15 +221,13 @@ pub(crate) async fn refused(
 
 /// The next verb frame admin-con receives.
 pub(crate) async fn take_verb(c: &mut Connector) -> (u64, String, Principal) {
-    loop {
-        match c.recv().await {
-            Some(ToClient::Verb {
-                id,
-                verb,
-                principal,
-            }) => return (id, verb, principal),
-            other => panic!("expected a verb frame, got {other:?}"),
-        }
+    match c.recv().await {
+        Some(ToClient::Verb {
+            id,
+            verb,
+            principal,
+        }) => (id, verb, principal),
+        other => panic!("expected a verb frame, got {other:?}"),
     }
 }
 

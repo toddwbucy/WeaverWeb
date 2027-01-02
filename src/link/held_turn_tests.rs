@@ -652,16 +652,14 @@ async fn wait_hold(lab: &Lab, agent: &AgentId, stands: bool) {
     }
 }
 
-/// The next `held_turn` frame's id, any acknowledgement before it passed.
-async fn next_held_past_acks(fake: &mut Fake) -> u64 {
-    loop {
-        match tokio::time::timeout(SOON, fake.recv())
-            .await
-            .expect("the held turn's answer")
-        {
-            Some(ToClient::HeldTurn { id, .. }) => return id,
-            other => panic!("expected a held_turn, got {other:?}"),
-        }
+/// The next `held_turn` frame's id.
+async fn next_held_turn(fake: &mut Fake) -> u64 {
+    match tokio::time::timeout(SOON, fake.recv())
+        .await
+        .expect("the held turn's answer")
+    {
+        Some(ToClient::HeldTurn { id, .. }) => id,
+        other => panic!("expected a held_turn, got {other:?}"),
     }
 }
 
@@ -743,7 +741,7 @@ async fn a_not_held_or_an_unloaded_show_clears_the_hold() {
         let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
         tokio::spawn(async move { listener.answer_hold(&person, &agent, release(), SOON).await })
     };
-    let id = next_held_past_acks(&mut fake).await;
+    let id = next_held_turn(&mut fake).await;
     fake.send(FromClient::Verb {
         id,
         outcome: Some(ran(
@@ -782,14 +780,12 @@ async fn a_not_held_or_an_unloaded_show_clears_the_hold() {
                 .await
         })
     };
-    let id = loop {
-        match tokio::time::timeout(SOON, fake.recv())
-            .await
-            .expect("the show")
-        {
-            Some(ToClient::Verb { id, verb, .. }) if verb == "show" => break id,
-            other => panic!("expected the show, got {other:?}"),
-        }
+    let id = match tokio::time::timeout(SOON, fake.recv())
+        .await
+        .expect("the show")
+    {
+        Some(ToClient::Verb { id, verb, .. }) if verb == "show" => id,
+        other => panic!("expected the show, got {other:?}"),
     };
     fake.send(FromClient::Verb {
         id,
@@ -805,24 +801,21 @@ async fn a_not_held_or_an_unloaded_show_clears_the_hold() {
     wait_hold(&lab, &ada.id, false).await;
 }
 
-/// The next `held_turn` frame's id and answer, any acknowledgement before
-/// it passed.
-async fn next_answer_past_acks(fake: &mut Fake) -> (u64, HeldAnswer) {
-    loop {
-        match tokio::time::timeout(SOON, fake.recv())
-            .await
-            .expect("the held turn's answer")
-        {
-            Some(ToClient::HeldTurn { id, answer, .. }) => return (id, answer),
-            other => panic!("expected a held_turn, got {other:?}"),
-        }
+/// The next `held_turn` frame's id and answer.
+async fn next_answer(fake: &mut Fake) -> (u64, HeldAnswer) {
+    match tokio::time::timeout(SOON, fake.recv())
+        .await
+        .expect("the held turn's answer")
+    {
+        Some(ToClient::HeldTurn { id, answer, .. }) => (id, answer),
+        other => panic!("expected a held_turn, got {other:?}"),
     }
 }
 
 /// The next frame of `want`, each frame of the other answer told `busy`.
 async fn next_of(fake: &mut Fake, want: HeldAnswer) -> u64 {
     loop {
-        let (id, answer) = next_answer_past_acks(fake).await;
+        let (id, answer) = next_answer(fake).await;
         if answer == want {
             return id;
         }
@@ -896,7 +889,7 @@ async fn a_refusal_takes_a_releases_place_in_the_asking_again() {
 
     // The refusal is sent and not yet answered.
     let refused = press(&lab, &ada.id, &person, HeldAnswer::Refuse);
-    let (id, answer) = next_answer_past_acks(&mut fake).await;
+    let (id, answer) = next_answer(&mut fake).await;
     assert_eq!(answer, HeldAnswer::Refuse);
     go.notify_one();
     let done = told(released).await;
@@ -916,7 +909,7 @@ async fn a_refusal_takes_a_releases_place_in_the_asking_again() {
         "the ask that was not sent"
     );
     fake.send(busy(id)).await;
-    let (id, answer) = next_answer_past_acks(&mut fake).await;
+    let (id, answer) = next_answer(&mut fake).await;
     assert_eq!(answer, HeldAnswer::Refuse, "the refusal is asked again");
     fake.send(busy(id)).await;
 
@@ -968,7 +961,7 @@ async fn a_release_is_not_sent_behind_a_refusal_answered_at_once() {
         .await
         .expect("the second release is asked");
     let refused = press(&lab, &ada.id, &person, HeldAnswer::Refuse);
-    let (id, answer) = next_answer_past_acks(&mut fake).await;
+    let (id, answer) = next_answer(&mut fake).await;
     assert_eq!(answer, HeldAnswer::Refuse);
     fake.send(turn_refused(id, &ada.name)).await;
     let done = told(refused).await;
@@ -985,7 +978,7 @@ async fn a_release_is_not_sent_behind_a_refusal_answered_at_once() {
     }
 
     let later = press(&lab, &ada.id, &person, HeldAnswer::Release);
-    let (_, answer) = next_answer_past_acks(&mut fake).await;
+    let (_, answer) = next_answer(&mut fake).await;
     assert_eq!(answer, HeldAnswer::Release, "a new word is sent");
     later.abort();
 }
@@ -1017,14 +1010,12 @@ async fn a_hold_read_after_a_show_was_asked_stands_at_its_unloaded_answer() {
                 .await
         })
     };
-    let id = loop {
-        match tokio::time::timeout(SOON, fake.recv())
-            .await
-            .expect("the show")
-        {
-            Some(ToClient::Verb { id, verb, .. }) if verb == "show" => break id,
-            other => panic!("expected the show, got {other:?}"),
-        }
+    let id = match tokio::time::timeout(SOON, fake.recv())
+        .await
+        .expect("the show")
+    {
+        Some(ToClient::Verb { id, verb, .. }) if verb == "show" => id,
+        other => panic!("expected the show, got {other:?}"),
     };
     fake.trace_unread(&turn_path(200, RUN, held_payload(from_now(300_000))))
         .await;
@@ -1065,16 +1056,16 @@ async fn a_busy_answer_is_asked_again_until_a_final_answer() {
         let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
         tokio::spawn(async move { listener.answer_hold(&person, &agent, release(), SOON).await })
     };
-    let id = next_held_past_acks(&mut fake).await;
+    let id = next_held_turn(&mut fake).await;
     fake.send(busy(id)).await;
-    let id = next_held_past_acks(&mut fake).await;
+    let id = next_held_turn(&mut fake).await;
     assert_eq!(
         lab.listener.hold(&ada.id).unwrap().asking,
         Some(HeldAnswer::Release),
         "the hold says it is asked again"
     );
     fake.send(busy(id)).await;
-    let id = next_held_past_acks(&mut fake).await;
+    let id = next_held_turn(&mut fake).await;
     fake.send(FromClient::Verb {
         id,
         outcome: Some(ran(
@@ -1122,7 +1113,7 @@ async fn the_asking_again_stops_when_the_hold_clears_or_its_time_passes() {
         let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
         tokio::spawn(async move { listener.answer_hold(&person, &agent, release(), SOON).await })
     };
-    let id = next_held_past_acks(&mut fake).await;
+    let id = next_held_turn(&mut fake).await;
     fake.send(busy(id)).await;
     // The hold ends once the asking again has begun: a `busy` read with no
     // hold in view is the answer as it came.
@@ -1142,12 +1133,8 @@ async fn the_asking_again_stops_when_the_hold_clears_or_its_time_passes() {
         matches!(done, super::listener::HoldAsked::Cleared),
         "{done:?}"
     );
-    loop {
-        match tokio::time::timeout(Duration::from_millis(600), fake.recv()).await {
-            Ok(other) => panic!("nothing more was to be asked, got {other:?}"),
-            Err(_) => break,
-        }
-    }
+    let more = tokio::time::timeout(Duration::from_millis(600), fake.recv()).await;
+    assert!(more.is_err(), "nothing more was to be asked, got {more:?}");
 
     // Past the deadline and 30 s: the busy is the answer.
     fake.trace_unread(&turn_path(220, RUN, held_payload(from_now(-31_000))))
@@ -1157,7 +1144,7 @@ async fn the_asking_again_stops_when_the_hold_clears_or_its_time_passes() {
         let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
         tokio::spawn(async move { listener.answer_hold(&person, &agent, release(), SOON).await })
     };
-    let id = next_held_past_acks(&mut fake).await;
+    let id = next_held_turn(&mut fake).await;
     fake.send(busy(id)).await;
     let done = tokio::time::timeout(SOON, asked).await.unwrap().unwrap();
     assert!(

@@ -10454,8 +10454,22 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                                 // of it does. As a close's: the server's own
                                 // ask, holding nothing.
                                 Ok(outs) => {
-                                    let Carried { ended, missed } =
-                                        inner.carry_catch(&agent.agent_id, &tx, outs).await;
+                                    // **The close ends a landing that
+                                    // stands** (Spec 2.12), whose own bound is
+                                    // the event's.
+                                    let carrying = inner.carry_catch(&agent.agent_id, &tx, outs);
+                                    let carried = tokio::select! {
+                                        carried = carrying => Some(carried),
+                                        _ = close_rx.changed() => None,
+                                    };
+                                    let Some(Carried { ended, missed }) = carried else {
+                                        reason = if silent.load(Ordering::Relaxed) {
+                                            "silent for the bound: the peer stopped reading"
+                                        } else {
+                                            "closed by revocation, rotation or halt"
+                                        };
+                                        break;
+                                    };
                                     // **An event that changes the row and was
                                     // not written is made good by a `show`**
                                     // (Spec 7.11): no replay brings it again.
@@ -12532,9 +12546,16 @@ impl Inner {
         // succeeds**: landed first and then ingested, a failed write that
         // closes the connection would leave the event in the window and the
         // replay would ingest it a second time around the reconnect mark.
-        // Every other event enters as it arrives.
+        // Every other event enters as it arrives. **A landing that the store
+        // does not answer within the silence bound has failed** (Spec 2.12):
+        // its write may or may not have reached the row, which a `show` settles.
         if let Some(observation) = observation
-            && !self.land(agent, observation).await
+            && !deadline::before(
+                self.land(agent, observation),
+                tokio::time::Instant::now() + self.silence,
+            )
+            .await
+            .unwrap_or(false)
         {
             return Err(event);
         }

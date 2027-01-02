@@ -12005,7 +12005,9 @@ the run before, and only the answer ends that doubt (section 2.14).
 **An event whose row could not be written asks `show` too**, where the connection takes a close's.
 The catch holds the line by then, so no replay brings the event again, and the row would say what
 stood before it until the trace door next opens (`toddwbucy/WeaverWeb#695`). It is asked one
-`CLOSE_REASK` after the first such event, once for all that came meanwhile.
+`CLOSE_REASK` after the first such event, once for all that came meanwhile. A write that the
+store does not answer within the silence bound has failed in this sense (2027-01-02), and the
+connection's close ends one that stands, so neither waits for the store.
 
 ```graph
 node: web-admin-con-sends-taken-only-for-what-the-server-stored

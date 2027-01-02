@@ -717,10 +717,10 @@ async fn the_check_is_not_asked_where_admin_con_is_down_or_takes_none() {
     let now = "The appliance is not connected to Weaver Web now.";
     let page = until(&rig.app, &setup, &ada, now).await;
     assert_eq!(parts(&page), ["done", "done", "now", "waits"], "{page}");
-    // It connects, and its service takes no check: the wait ends at once.
+    // It connects with no service behind it: the wait ends at once.
     rig.checks.takes_as(Some(false));
-    let older = "The appliance does not say that it can check a model";
-    let page = until(&rig.app, &setup, &ada, older).await;
+    let silent = "The appliance's service does not answer admin-con";
+    let page = until(&rig.app, &setup, &ada, silent).await;
     assert!(!page.contains(now), "{page}");
     stopped(&page);
     // Not connected to the wait's end.

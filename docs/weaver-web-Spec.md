@@ -7435,8 +7435,8 @@ text.
   section 8.12), so the list read again marks it, its last line, as what the next load
   restores. The agent page keeps its lifecycle verbs, plain `restore` among them.
 - **Each verb is offered or disabled with the first condition that fails**, in one short line
-  of at most 36 characters, as Build's are: a grant carrying its line, admin-con connected, its
-  service at version 4 (the `prompt` capability), the ceiling carrying the line, and, for
+  of at most 36 characters, as Build's are: a grant carrying its line, admin-con connected,
+  the ceiling carrying the line, and, for
   Install prompt, the agent unloaded and not in transition, then no schema laid ("A schema is
   laid: use Install state.") and then a version saved ("No version is saved yet."), and for Restore,
   the agent unloaded and a row that can be picked. Save needs the grant carrying `seed` alone. The
@@ -7633,9 +7633,8 @@ shape, or a change is held for a confirm. admin's `prompt_refused` naming `entri
 Weaver Web's sentence.
 
 **Seed left this page on 2027-01-02**, and its old
-address answers 303 to the database: it sent the prompt and the entries to an agent of versions 6
-and 7, and an agent from version 8 on takes Install state in its place. Its records stay as they were written (`state_seed`, `state_seed_entry`,
-`state_seed_answer`), and no code writes one.
+address answers 303 to the database: Install state took its place. Its records stay as they were
+written (`state_seed`, `state_seed_entry`, `state_seed_answer`), and no code writes one.
 
 **Every table of the prepared state is append-only by trigger.** Each is new in `0068`, so no
 stored row is read under a new rule. The audit's targets gain three kinds, each by its row's
@@ -8139,10 +8138,10 @@ address and the window below stand on the operator's word of 2026-12-17.
 
 **The lanes.**
 
-- **Loop**: the loop the turn ran, by its name, file and digest: at version 10 the named
+- **Loop**: the loop the turn ran, by its name, file and digest: the named
   loop `turn.started` names (`payload.loop`), read against the `load` event's `loops`
   (`name`, `file`, `sha256`, `max_decodes`), keyed on `sha256` as WeaverAgent's trace Spec
-  says; below version 10 the `load` event's `composer`. Under it the laid schema's named
+  says; in a trace recorded before named loops, the `load` event's `composer`. Under it the laid schema's named
   queries, each naming the tables its proof finds it reads (`schema_file::prove`, which
   stands the tables in SQLite and records each table a query reads).
 - **Trace**: the turn's events in the order they landed, each a card with its sequence,
@@ -8302,7 +8301,7 @@ loop's reads alone.
 
 **What the left column opens.**
 
-- **The loop**: its name, its file's digest, the version laid, and at version 10 the
+- **The loop**: its name, its file's digest, the version laid, and the
   agent's loops with their `max_decodes`.
 - **A query**: its SQL, the tables it reads, and each read of it in the turn shown.
 - **A rule**: the named append's table and bindings, and the behaviour rows that name it;
@@ -9190,7 +9189,7 @@ answer's own words the step draws two more, each on a line of its own:
 **The fault is that `load`'s own, known by its time**: the answer says when the verb started and
 how long it ran, the event when it was written, and both are the appliance's clock. The answer and
 the trace come by two ways, so the step waits up to 2 seconds for the fault. A refusal that names
-no time, as an older service sends, is drawn without one. The last words are read from
+no time is drawn without one. The last words are read from
 the listener's window, escaped, and kept in no row. **Both are drawn to a person who holds a grant
 on the agent** and to no other admin (section 2.13), since they are the agent's own. **The agent's
 page shows the latest run's** beside its load state (section 2.13), until a later run's first event.
@@ -10993,13 +10992,10 @@ is admin-con's half (child 1). The
 declaration's members, the pull's duty and the check at pairing are the stack's later
 children.
 
-- **The check is a verb ask by `check-model`**, `{"check_model":{"principal":...}}` on a
-  control connection opened at version 5, as `restore_named` is a verb ask by `restore`.
+- **The check is a verb ask by `check-model`**, `{"check_model":{"principal":...}}`, as `restore_named` is a verb ask by `restore`.
   The service answers it `started`, then `ran` with the root program's exit status and
-  object, or `fault`. A service of version 4 or before is sent no check: admin-con
-  answers `not_started` naming the version it speaks, and nothing reaches the service.
-- **The grants answer names sixteen lines at version 5**, the fifteen and then
-  `check-model`, and the hello's ceiling carries every one it names.
+  object, or `fault`.
+- **The grants answer names `check-model`**, and the hello's ceiling carries every one it names.
 - **admin-con carries each answer as admin wrote it** and parses no refusal class of
   admin's (section 2.14): `model_checked` at exit 0, naming `file_type`, `files` and
   `artifact` and no digest; and at exit 1 `model_mismatch` (naming `check`, `file-type` or
@@ -11049,11 +11045,9 @@ to: web-the-models-check-is-asked-at-version-5
 WeaverAgent pull request 771 merged it on 2026-12-12 (WeaverAgent main `c45fdafb`), on the
 Planner's word of 2026-12-12 (s63). Version 8 carries it unchanged (section 7.9).
 
-- **The service names it on the final line.** At version 7 or later, `ran` and `fault`
+- **The service names it on the final line.** `ran` and `fault`
   carry `started_ms`, when the root program started in Unix milliseconds, and
-  `elapsed_ms`, how long it took, after `verb`. A `run` answer's `ended` is rendered at
-  the asking connection's version, so a connection opened below 7 reads neither. A
-  `refused` line carries neither at any version. Every admin act also leaves an
+  `elapsed_ms`, how long it took, after `verb`. A `refused` line carries neither. Every admin act also leaves an
   `admin.act` record on the agent's trace after its next load, which this repository
   does not yet read.
 - **admin-con carries a `ran`'s time beside the answer, never in it**: the `verb`
@@ -11108,12 +11102,11 @@ connector's bullets (C3b, on the same word).
 - **Each is a verb ask on its own line**: `{"lay_schema":{"length":N,"sha256":...,
   "version":V,"origin":...,"principal":...}}` then the bytes, a verb ask by `lay-schema`, and
   `{"install_state":{"length":N,"sha256":...,"principal":...}}` then the bytes, a verb ask by
-  `install-state`, each on a control connection opened at version 8 or later. A service of version 7
-  or before is sent neither: admin-con answers `not_started` naming the version it speaks.
+  `install-state`.
   The answer carries the root program's object as admin wrote it: `schema_laid`, naming the
   digest, the length, the version, the origin and `again`, or a refusal; `state_seeded` or a
   refusal as section 7.7 reads them.
-- **From version 8 the prompt's install runs on `install-state`.** The service reads that
+- **The prompt's install runs on `install-state`.** The service reads that
   line's grant for an `install_prompt` (section 7.5) and lists its run under that line, so
   admin-con names `install-state` for it to the service and answers the server under
   `seed`, the server's line for the prompt; a ceiling without `install-state` answers it
@@ -11292,10 +11285,7 @@ the panel a person answers from is section 6.5's.
   - `{"held_turn":{"answer":...,"run":...,"turn":...,"principal":...}}` is a verb ask by the
     answer's line, `release-turn` or `refuse-turn`;
   - `{"install_tables":{"length":N,"sha256":...,"principal":...}}`, then the bytes, is a verb
-    ask by `install-tables`;
-  - each goes on a control connection opened at version 9 or later.
-  - A service of version 8 or before is sent neither: admin-con answers `not_started` naming
-    the version it speaks.
+    ask by `install-tables`.
   - The answer carries the root program's object as admin wrote it: `turn_released` or
     `turn_refused` naming the run and the turn; `tables_installed` naming the digest, the
     length and the save point; or a refusal (`not_held`, `unanswered`, and the others the
@@ -16578,7 +16568,6 @@ ran.
 | a page that says who spoke names the program and its owner beside that program's turns, and calls no turn a person's that may be a program's (section 2.18, `web-a-programs-turn-names-the-program-and-its-owner`) | `a_programs_turn_names_the_program_and_its_owner` in `src/program_shown_tests.rs`, `a_fed_turn_is_whose_it_was` in `src/store/program_messages.rs` and `a_message_is_taken_anew_and_the_talk_goes_on` in `src/play_on_tests.rs`, each fault planted and measured 2026-12-31: a turn's name taken without its run; a turn that may be a program's said to be a person's; the program left out of Talk, or of the Analysis tab; a turn that was fed again judged as a new one; the first turn after those judged as fed; or a message looked for at any time |
 | each refusal of a program's ask is one word of its contract's table, judged in the table's order, with nothing sent (section 2.18, `web-a-refusal-of-a-program-has-one-word`) | tests in `src/surfaces/program_door.rs` and `src/program_door_tests.rs`, each fault planted and measured 2026-12-30: `each_refusal_has_a_word_of_its_own` holds the words, the statuses and the order to the contract's table; let a program ask whose owner may not, and `the_key_and_the_owners_right_come_first` fails; send to another run than the one named, or to one that never takes a message, and `the_agent_refuses_by_how_it_stands` fails; take a list for an object, and `a_body_is_exactly_the_contracts` fails; let a third ask in, and `a_third_ask_at_once_is_busy` fails; answer every wrong key at once, and `wrong_keys_from_one_address_are_slowed` fails; merge the door into the app, whose path that nothing serves is then outside the `Origin` check, and `only_the_doors_own_routes_stand_outside_the_origin_check` fails |
 
-| admin-con opens the service at version 4 and falls back to the highest version below it that the service names, declaring the fifteen lines' ceiling at version 4, the twelve at version 3, the ten at version 2 and the eight at version 1 (sections 7.4 and 7.5) | perturbations in `src/link/service_invoker_tests.rs`: `a_version_4_service_is_opened_at_4_and_grants_the_fifteen_lines`: let `admin_service::lines` stop at the twelve, and the three lines of the prompt are left out (measured 2026-12-05); `a_version_3_service_is_opened_at_3_and_grants_the_twelve_lines`: let `admin_service::lines` stop at the ten, and the two lines of the enrollment are left out; `a_version_2_service_is_opened_at_2_and_grants_the_ten_lines`: let `admin_service::lines` name the eight at every version, and the two lines of the loop are left out; fall back to version 1 whatever the refusal names, and the service is opened at 1; `a_version_1_service_is_served_at_version_1`: take the `version_unknown` refusal as it stands, and the grants fail; keep opening below 4 past a restart, and the restarted service stays at 1 (each measured 2026-12-01) |
 | the prompt goes in as sent, at most 32,768 bytes as the agent carries it (its JSON string form, quotes and line breaks counted twice, a control character other than tab, line feed and carriage return refused), and reads back in one of its four answers, the save points are a read as `show` is, and a save point is named for the next load, each through admin-con at version 4 alone, its bytes and names checked before a byte is written and its answers checked against their shapes (section 7.5) | perturbations in `crates/weaver-connectors/src/link/service_prompt_tests.rs`, against the fake service: `a_prompt_goes_in_as_sent_and_reads_back_as_kept`: write the install's line without its bytes, and the service refuses it `ask_malformed`; `the_prompts_four_answers_are_read`: read an `unknown` answer as none, and its row is red; `a_prompt_answer_outside_its_shapes_is_a_fault`: drop the digest's check on a read, and the differing digest's bytes go on; drop the bare answers' judge, and the unkept answer's short digest goes on; `the_prompts_digest_is_checked_before_a_byte_is_written`: drop the digest's check, and the service receives the bytes; `the_prompts_bound_is_32768_bytes`: put the bound back at 262,144, and the pin fails; `a_prompts_carried_length_is_its_json_string_form`, worked lengths: count a line feed once, and a browser's line break is 3 bytes in place of 4; admit a control character as one byte, and an escape character is counted; drop U+007F to U+009F from the refused range, and DEL is counted; move the bound one byte, and 32,768 bytes of text are refused; `the_save_points_are_a_read_as_show_is`: answer a dropped listing by the `run` poll, as a verb's, and it is not `unknown` at once; `a_save_point_is_named_for_the_next_load`: drop the name's check, and a name holding a control character reaches the service; `a_version_3_service_is_sent_no_ask_of_version_4`: drop `Sent::needs`'s arm for the prompt, and the seed reaches the version 3 service; in `src/link/admin_con_tests.rs`, against a fake server: `admin_con_carries_the_prompt_and_a_previous_state_at_version_4`: leave `prompt` out of the hello's capabilities, and the hello states none; `admin_con_answers_a_prompt_frame_it_may_not_run_without_running_it`: drop the save point's shape check at the frame, and the empty name is answered `outside_ceiling` rather than as malformed (each measured 2026-12-05) |
 | the model's check is asked of a service at version 5 alone, by `check-model` among sixteen granted lines, each answer carried as admin wrote it, a version 4 service sent none, the service's refusals before a start and a fault a verb's, and the check bounded by its own `check_bound_secs`, 7200 unless set and at most 86400 (section 7.6) | perturbations in `crates/weaver-connectors/src/link/service_check_tests.rs`, against the fake service: `version_5_names_sixteen_lines`: leave `CHECK_LINES` out of `admin_service::lines`, and version 5 names fifteen; `the_models_check_is_carried_as_admin_answered`: send the check as a plain `verb` ask naming `check-model`, and the service refuses it `verb_unknown`, not one of the eight; `a_version_4_service_is_sent_no_check`: drop `Sent::needs`'s arm for the check, and its line reaches the version 4 service, which refuses it `ask_unknown`; `the_checks_refusals_and_fault_are_a_verbs`: answer every refusal of the check as `unknown`, and the `not_granted` is read `unknown`; in `src/link/admin_con_tests.rs`, against a fake server: `admin_con_asks_the_models_check_at_version_5_under_its_own_bound`: take the verb's bound for every ask, and the check is answered `unknown`; in `crates/weaver-connectors/src/link/admin_con.rs`, `bound_tests`: `the_check_takes_its_own_bound`: answer the verb's bound for the check, and its row is red; `the_checks_bound_is_one_second_to_a_day`: drop the check against `CHECK_BOUND_MAX`, and a bound of a day and a second is taken (each measured 2026-12-10) |
 | the service's transcript is WeaverAgent's byte for byte at commit `3d54fb6d`, every connector line this repository's types can say is said byte for byte, every service line parses to its type, admin-con's invoker and its client of the feed send exactly the transcript's lines, and the catch keeps the transcript's feed (sections 7.4 and 7.11) | perturbations in `src/link/service_transcript_tests.rs`: `the_transcript_is_its_pin`: change one byte of the fixture, and the pin fails; `every_connector_line_our_types_can_say_is_said_byte_for_byte`: order `restore_named`'s members principal first, and its line is named; `every_service_line_parses`: spell the control line's `prompt` under another tag, and the prompt's none fails to parse; `the_invoker_speaks_the_transcripts_lines`: send the listing as a `verb` ask of `list-save-points`, and the server finds no such line and the stray is named (each measured 2026-12-05); `every_service_line_parses`: read `model_unread` under another kind, and the transcript's unread base reads as a refusal (measured 2026-12-11); `the_invoker_speaks_version_11s_settings`: write an unset `buffer` as null, and the stray is named; `the_feeds_client_speaks_the_transcripts_feed`: spell the client's `taken` ask `took`, and the stray is named; `the_transcripts_feed_is_caught_whole` in `src/link/catch_tests.rs`: judge each line's `prev` against its own digest, and the chain reads broken; `the_twenty_one_words_are_spelled_as_the_contract_writes_them` in `crates/weaver-link/src/link/admin_service_tests.rs`: misspell `AGENT_UNKNOWN`, and its row fails (each measured 2026-12-27). The Planner compares the figure against WeaverAgent's tree at each push word |

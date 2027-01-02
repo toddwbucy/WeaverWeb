@@ -1077,8 +1077,6 @@ pub enum Act {
     Turn(TurnText),
     /// **The agent's wire file, installed from a saved version** (Spec 7.4).
     InstallLoop(LoopInstall),
-    /// **The agent's wire file, read back** (Spec 7.4).
-    ReadLoop,
     /// **Gate-con's key and request made on the box** (Spec 7.4), at the
     /// loop's install.
     GateRequest,
@@ -1495,7 +1493,6 @@ impl Act {
             Act::Verb(_)
             | Act::VerbOfRun { .. }
             | Act::InstallLoop(_)
-            | Act::ReadLoop
             | Act::GateRequest
             | Act::GateAdopt(_)
             | Act::InstallPrompt(_)
@@ -1673,7 +1670,6 @@ impl Act {
             Act::Verb(verb) | Act::VerbOfRun { verb, .. } => verb,
             Act::Turn(_) => "turn",
             Act::InstallLoop(_) => "install-loop",
-            Act::ReadLoop => "read-loop",
             Act::GateRequest => "gate-request",
             Act::GateAdopt(_) => "gate-adopt",
             Act::InstallPrompt(_) => "seed",
@@ -1745,13 +1741,6 @@ impl Act {
                 bytes: WireBytes::of(&bytes),
                 name,
                 max_decodes,
-            },
-            Act::ReadLoop => ToClient::ReadLoop {
-                id,
-                principal: Principal::Person {
-                    person_id: person_id.to_owned(),
-                },
-                name: None,
             },
             Act::ReadNamedLoop(name) => ToClient::ReadLoop {
                 id,

@@ -408,7 +408,7 @@ async fn a_person_sets_what_the_agent_keeps() {
 /// the buttons there; offer them to an observer; or raise an alert for a press.
 #[tokio::test]
 async fn an_agent_without_the_ask_is_asked_nothing() {
-    for (lines, states) in [(&LINES[..], &STATES[..1]), (&LINES[..2], &STATES[..])] {
+    for (lines, states) in [(&LINES[..], &STATES[..0]), (&LINES[..2], &STATES[..])] {
         let Some(mut o) = operated_saying(lines, states).await else {
             return;
         };

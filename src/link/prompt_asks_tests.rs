@@ -28,7 +28,7 @@ use crate::store::AgentId;
 use serde_json::json;
 use std::time::Duration;
 
-/// The fifteen lines of the operator contract's version 4.
+/// Fifteen of the lines that the service grants.
 const FIFTEEN: [&str; 15] = [
     "show",
     "validate",
@@ -42,7 +42,7 @@ const FIFTEEN: [&str; 15] = [
     "read-loop",
     "gate-request",
     "gate-adopt",
-    "seed",
+    "install-state",
     "read-prompt",
     "list-save-points",
 ];
@@ -52,9 +52,8 @@ const SAVE_POINT: &str = "0003-20261204T231500Z.save-point";
 /// The save point's digest, as admin's `RestoreNamed` names it.
 const DIGEST: &str = "3f0a5c1e9b7d24680acebd13579f2468ace0bdf13579bdf2468ace013579bdf2";
 
-/// admin-con with `ceiling`, stating `prompt` where `prompts` says so,
-/// admitted: its admission's `show` answered and landed, the replay caught
-/// up.
+/// admin-con with `ceiling`, admitted: its admission's `show` answered and
+/// landed.
 async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str]) -> Fake {
     let mut fake = lab.connect(&agent.admin).await;
     fake.feeds(&agent.name);

@@ -1671,7 +1671,7 @@ mod tests {
     const LINES: [&str; 4] = ["seed", "read-prompt", "list-save-points", "restore"];
 
     /// **Each verb says the first condition that fails** (Spec 6.4, 7.5):
-    /// the grant, the connection, the service's version, the ceiling, then
+    /// the grant, the connection, the ceiling, then
     /// the agent's state, an install refused in transition and a restore
     /// not. Every reason holds one line in Build's column.
     ///
@@ -1682,7 +1682,9 @@ mod tests {
     #[test]
     fn each_verb_says_the_first_condition_that_fails() {
         let all = set(&LINES);
-        let ceiling: Vec<String> = LINES.iter().map(|l| (*l).to_owned()).collect();
+        let ceiling: Vec<String> = (LINES.iter().chain(&["install-state"]))
+            .map(|l| (*l).to_owned())
+            .collect();
         let at = offers;
         assert_eq!(
             at(&all, true, &ceiling, Some("unloaded"), false),

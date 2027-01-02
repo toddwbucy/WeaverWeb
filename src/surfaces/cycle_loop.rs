@@ -11,7 +11,7 @@
 //! read only and Save is drawn disabled with its reason, never hidden.
 //!
 //! `POST /agents/{agent}/cycle/loop` is the wire file's save (Spec 6.3) in
-//! the admin writes' one order, its steps the board's own
+//! the admin writes' one order
 //! ([`ready`], [`first_and_save`]): the identity's shape
 //! and the form (400, no record), the session, the grant (none: as an
 //! unknown agent; no `operator`: 403; each one refusal record), the agent
@@ -28,10 +28,8 @@
 //! ([`parse_save`]), a wire file judged ([`judged`]), the steps before the
 //! first record ([`ready`]), the first record and the write
 //! ([`first_and_save`]) and the answer from how it landed
-//! ([`landed_answer`]). The panes page's wire file, its drafts and objects take
-//! them here, and the hooks' door judges a session's
-//! file by [`judged`]. They stood in `surfaces::loop_page` until the three
-//! old views began to retire (the operator's ruling of 2026-12-18).
+//! ([`landed_answer`]). The Workbench's own save takes them here, and the
+//! hooks' door judges a session's file by [`judged`].
 
 use axum::Router;
 use axum::body::Bytes;
@@ -142,10 +140,9 @@ fn said_by_hooks(
 }
 
 /// **Who last wrote the bytes at a hooks save's path**, by the server's
-/// own records alone (Spec 2.17): the latest of a person's save on the
-/// draft page, a column turn's files and a hooks turn's listing, each
-/// matched by the path and the digest; [`WRITER_UNKNOWN`] where none names
-/// them.
+/// own records alone (Spec 2.17): the later of a column turn's files and a
+/// hooks turn's listing, each matched by the path and the digest;
+/// [`WRITER_UNKNOWN`] where none names them.
 async fn file_writer(
     store: &Store,
     id: &AgentId,
@@ -155,10 +152,6 @@ async fn file_writer(
     use crate::store::draft_write::LastWriter;
     let when = |at: chrono::DateTime<chrono::Utc>| at.format("%Y-%m-%d %H:%M:%S UTC").to_string();
     let known = match store.draft_last_writer(id, path, sha256).await? {
-        LastWriter::Person { name, at } => Some((
-            at,
-            format!("saved on the draft page by {name}, {}", when(at)),
-        )),
         LastWriter::Turn { sequence, at } => Some((
             at,
             format!("written by Claude Code's turn {sequence}, {}", when(at)),
@@ -349,7 +342,7 @@ pub(crate) fn percent_decoded(raw: &[u8]) -> Option<Vec<u8>> {
 
 /// What the form must hold, sent by any client.
 pub const NOT_THE_FORM: &str =
-    "The form is not the loop page's: it carries the text and the version once each.";
+    "The form is not the loop editor's: it carries the text and the version once each.";
 /// A carriage return that is not part of a line break.
 pub const CARRIAGE_RETURN: &str =
     "The file holds a carriage return that is not part of a line break.";
@@ -400,26 +393,18 @@ pub(crate) fn version_of(raw: &[u8]) -> Result<i32, String> {
 /// **A wire file judged as a save judges it** (Spec 6.3, 7.4): read as
 /// UTF-8 strictly, never lossily; each CRLF stored as LF; refused empty,
 /// past 262,144 bytes, holding a NUL, or holding a carriage return left
-/// after the fold. A save's text and a draft of Claude Code's are judged
-/// here alike. Each refusal is one sentence.
+/// after the fold. Each refusal is one sentence.
 pub fn judged(raw: Vec<u8>) -> Result<String, String> {
-    judged_as(raw, WIRE_FILE_MOST, "a wire file")
-}
-
-/// **[`judged`], under another bound**: an object's test is judged as a
-/// wire file is, within a draft file's 1 MiB (Spec 6.3), its bound named
-/// as `kind`'s.
-pub fn judged_as(raw: Vec<u8>, most: usize, kind: &str) -> Result<String, String> {
     let text = String::from_utf8(raw).map_err(|_| "The file is not UTF-8.".to_owned())?;
     let text = text.replace("\r\n", "\n");
     if text.is_empty() {
         return Err("The file is empty.".to_owned());
     }
-    if text.len() > most {
+    if text.len() > WIRE_FILE_MOST {
         return Err(format!(
-            "The file is {} bytes; {kind} is at most {}.",
+            "The file is {} bytes; a wire file is at most {}.",
             grouped(text.len()),
-            grouped(most)
+            grouped(WIRE_FILE_MOST)
         ));
     }
     if text.contains('\0') {
@@ -436,8 +421,7 @@ pub fn judged_as(raw: Vec<u8>, most: usize, kind: &str) -> Result<String, String
 }
 
 /// **A save, ready for its task**: every step before the first record
-/// passed (Spec 2.13, 6.3), for the board's wire file and the cycle page's
-/// loop editor alike (Spec 6.5, act c).
+/// passed (Spec 2.13, 6.5).
 pub(crate) struct Ready {
     pub(crate) id: AgentId,
     pub(crate) session: super::gate::Session,
@@ -543,8 +527,16 @@ pub(crate) async fn first_and_save(
     Ok((first, landed))
 }
 
-/// **A save's answer from how it landed**, for a save of the form and a
-/// draft's alike: the page again where it landed; a `failed` outcome and
+/// **The way back to the column**, the loop open in it.
+fn column_again(agent: &str) -> Response {
+    (
+        StatusCode::SEE_OTHER,
+        [(header::LOCATION, format!("/agents/{agent}/cycle?open=loop"))],
+    )
+        .into_response()
+}
+
+/// **A save's answer from how it landed**: the column again where it landed; a `failed` outcome and
 /// the refusal where the authority went or the head moved; and **no
 /// outcome where the commit's fate is unknown** (Spec 2.13).
 pub(crate) async fn landed_answer(
@@ -555,14 +547,7 @@ pub(crate) async fn landed_answer(
 ) -> Response {
     let unknown = crate::store::commit::outcome_unknown(&landed);
     match landed {
-        Ok(Saved::Done { .. }) => (
-            StatusCode::SEE_OTHER,
-            [(
-                header::LOCATION,
-                super::loop_page::PANES_PATH.replace("{agent}", agent),
-            )],
-        )
-            .into_response(),
+        Ok(Saved::Done { .. }) => column_again(agent),
         Ok(Saved::AuthorityGone) => {
             let _ = store.audit_outcome(first, false).await;
             (
@@ -612,7 +597,7 @@ enum Landed {
     Moved(String),
 }
 
-/// **The save**, the board's steps, landing on the column.
+/// **The save**, landing on the column.
 async fn save(
     store: Store,
     seams: &Seams,
@@ -627,8 +612,7 @@ async fn save(
     let task_store = store.clone();
     let task_agent = agent.clone();
     // **From its first record to its outcome in a task the request cannot
-    // cut, bounded until its COMMIT is sent** (Spec 2.13), as the board's
-    // save runs.
+    // cut, bounded until its COMMIT is sent** (Spec 2.13).
     let landed = super::admin::step_four_with(&seams.policy, async move {
         let store = task_store;
         let (first, landed) = first_and_save(&store, &ready).await?;
@@ -643,11 +627,7 @@ async fn save(
     })
     .await;
     match landed {
-        Ok(Landed::Done) => (
-            StatusCode::SEE_OTHER,
-            [(header::LOCATION, format!("/agents/{agent}/cycle?open=loop"))],
-        )
-            .into_response(),
+        Ok(Landed::Done) => column_again(&agent),
         Ok(Landed::Moved(mine)) => {
             let drawn = super::cycle::page_with(
                 store,

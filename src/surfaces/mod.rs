@@ -53,13 +53,6 @@ pub mod hugging_face;
 pub mod keeping;
 #[cfg(feature = "passkeys")]
 pub mod keys;
-pub mod loop_assemble;
-pub mod loop_draft;
-pub mod loop_hand;
-pub mod loop_install;
-pub mod loop_object;
-pub mod loop_page;
-pub mod loop_parts;
 pub mod markdown;
 pub mod packs;
 pub mod prepare;
@@ -77,7 +70,6 @@ pub mod schema_edit;
 pub mod setup;
 #[cfg(feature = "passkeys")]
 pub mod sign_in;
-pub mod step_contracts;
 pub mod tables;
 pub mod tables_refused;
 pub mod talk;
@@ -819,16 +811,14 @@ pub(crate) fn assert_framed(page: &str) {
 /// by**, which draw nothing of their own. Every other class a page names is
 /// one the stylesheet draws ([`census`]).
 #[cfg(test)]
-pub(crate) const HOOK_CLASSES: [&str; 23] = [
+pub(crate) const HOOK_CLASSES: [&str; 21] = [
     "back",
     "choice",
     "found",
     "gate",
     "header-facts",
-    "legs",
     "loop",
     "next",
-    "objects",
     "others",
     "parts",
     "refusal",

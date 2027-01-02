@@ -260,7 +260,7 @@ fn one<'a>(fields: &'a [(String, String)], name: &str) -> Option<&'a str> {
 }
 
 /// **A text saved as the agent's next version** over the head `read`, by
-/// the loop page's own save (Spec 6.3): its identity.
+/// the loop editor's own save (Spec 6.5): its identity.
 async fn save(
     store: &Store,
     seams: &Reading,

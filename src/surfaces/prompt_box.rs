@@ -3,7 +3,7 @@
 //!
 //! **The system prompt box and restore by name** (Spec 6.4, 7.5; the prompt
 //! box, child 3), the first pane of the Prepare state page, moved there from
-//! the Loop page's Build column with its routes (the operator's ruling of
+//! the old Loop page's Build column with its routes (the operator's ruling of
 //! 2026-12-10). The page loads the box from `GET /agents/{agent}/prepare/prompt`
 //! through htmx, the fragment alone where the request is htmx's, and a plain
 //! link to the same address draws it on a page of its own. **Each write
@@ -115,7 +115,7 @@ pub const NOT_THE_PROMPT_FORM: &str = "The form is not the prompt box's: it carr
 pub const NOT_THE_INSTALL_FORM: &str =
     "The form is not Install prompt's: it names one saved version, once.";
 
-/// **What Install prompt takes away**, said beside its button (Spec 6.3).
+/// **What Install prompt takes away**, said beside its button (Spec 6.4).
 pub const PROMPT_REPLACES: &str = "Install prompt replaces all of the agent's state with the prompt alone: every entry that the agent holds goes.";
 /// **The mark of the shipped default** (the operator's word of
 /// 2026-12-08): the box holds it where no version is saved.
@@ -155,7 +155,7 @@ pub const NOT_THE_RESTORE_FORM: &str =
 pub const WHY_MOST: usize = 36;
 
 /// **Each verb's reasons, the first condition that fails**, each at most
-/// [`WHY_MOST`] characters (Spec 6.3).
+/// [`WHY_MOST`] characters (Spec 6.4).
 pub mod why {
     pub const SEED_NOT_GRANTED: &str = "Your grants lack seed.";
     pub const READ_NOT_GRANTED: &str = "Your grants lack read-prompt.";
@@ -174,7 +174,7 @@ pub mod why {
     pub const IN_TRANSITION: &str = "The agent is in transition.";
     pub const NONE_LOADABLE: &str = "No save point can be restored.";
     pub const NOT_SAVED: &str = "No version is saved yet.";
-    /// **A schema is laid** (Spec 6.3, 7.9): a prompt sent alone replaces
+    /// **A schema is laid** (Spec 6.4, 7.9): a prompt sent alone replaces
     /// all of state, so the routes and every row would go. Install state
     /// sends the saved prompt with them.
     pub const LAID: &str = "A schema is laid: use Install state.";
@@ -200,7 +200,7 @@ pub mod why {
     ];
 }
 
-/// **What the box offers, or why not** (Spec 6.3, 7.5): each verb's first
+/// **What the box offers, or why not** (Spec 6.4, 7.5): each verb's first
 /// failing condition, `None` where it is offered. Presentation alone: each
 /// ask checks everything again, and the agent judges last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -407,7 +407,7 @@ pub enum OnAgent {
 }
 
 /// **Which saved version the agent holds, and whether the latest saved
-/// version differs** (Spec 6.3, 7.5), in one line under the box.
+/// version differs** (Spec 6.4, 7.5), in one line under the box.
 pub fn installed_said(latest: Option<&Saved>, on: &OnAgent) -> String {
     let held = |sha: &str, version: &Option<i64>| match version {
         Some(v) => format!("saved version {v}"),
@@ -460,7 +460,7 @@ pub struct Row {
     pub next: bool,
 }
 
-/// **The box and the list as drawn** (Spec 6.3, 7.5).
+/// **The box and the list as drawn** (Spec 6.4, 7.5).
 pub struct BoxView {
     pub agent_id: String,
     /// The box's text: the latest saved version's, the shipped default
@@ -886,7 +886,7 @@ async fn offers_of(
         row.in_transition_at.is_some(),
         listener.takes_moves(id) == Some(true),
     );
-    // **Never over a laid schema** (Spec 6.3): the prompt alone would
+    // **Never over a laid schema** (Spec 6.4): the prompt alone would
     // replace all of state, the routes and the tables' rows with it.
     if offers.install.is_none() && store.schema_laid(id).await?.is_some() {
         offers.install = Some(why::LAID);
@@ -957,7 +957,7 @@ pub const REFUSED_SAID: &str = "Refused";
 /// An answer past which the write may have run, said above the box.
 pub const NOT_CONFIRMED_SAID: &str = "Not confirmed: read the box again before you write again.";
 
-/// **A write answers in the box** (Spec 6.3; the operator's walk of
+/// **A write answers in the box** (Spec 6.4; the operator's walk of
 /// 2026-12-10, which found Save leading to a page of its own with no way
 /// back but through the agent's page): where htmx posted Save, Install
 /// prompt or Restore from the box, the answer is the box drawn again in
@@ -1337,14 +1337,14 @@ async fn install_asked(
         Ok(Some(why)) => return (StatusCode::FORBIDDEN, why).into_response(),
         Err(answer) => return answer,
     }
-    // **A laid schema refuses it before any record** (Spec 6.3): the
+    // **A laid schema refuses it before any record** (Spec 6.4): the
     // prompt alone would replace all of state, its rows among it.
     match store.schema_laid(&id).await {
         Ok(None) => {}
         Ok(Some(_)) => return (StatusCode::CONFLICT, why::LAID).into_response(),
         Err(e) => return fault(e),
     }
-    // **The latest saved version, resolved before any record** (Spec 6.3):
+    // **The latest saved version, resolved before any record** (Spec 6.4):
     // Install prompt sends what was saved, and only the version the page
     // showed.
     let latest = match store.system_prompt_latest(&id).await {
@@ -1408,7 +1408,7 @@ async fn install_asked(
     .await
 }
 
-/// **Save** (`POST`, Spec 6.3; the operator's word of 2026-12-08), a write
+/// **Save** (`POST`, Spec 6.4; the operator's word of 2026-12-08), a write
 /// of this server's store alone, offered on every agent whatever its admin
 /// service speaks, in a write's order (Spec 2.13): the form parsed (400);
 /// the text checked by the seed's rule before any record, drawn back in the
@@ -1693,7 +1693,7 @@ mod tests {
 
     const LINES: [&str; 4] = ["seed", "read-prompt", "list-save-points", "restore"];
 
-    /// **Each verb says the first condition that fails** (Spec 6.3, 7.5):
+    /// **Each verb says the first condition that fails** (Spec 6.4, 7.5):
     /// the grant, the connection, the service's version, the ceiling, then
     /// the agent's state, an install refused in transition and a restore
     /// not. Every reason holds one line in Build's column.
@@ -1817,7 +1817,7 @@ mod tests {
     }
 
     /// **Which saved version the agent holds, and whether the latest
-    /// differs, in one line** (Spec 6.3, 7.5): read back from the agent, a
+    /// differs, in one line** (Spec 6.4, 7.5): read back from the agent, a
     /// held prompt named by the newest saved version holding its digest, or
     /// as no saved version's, and none held; where it is not read back,
     /// the last install from here, or never; and against the latest saved

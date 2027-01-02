@@ -1,7 +1,7 @@
 //! conforms: web-the-system-prompt-is-saved-in-weaver-web
 //!
 //! **The system prompt's saved versions** (`src/store/system_prompt.rs`,
-//! migration `0064`; Spec 6.3, 7.5): a save lands as the next version with
+//! migration `0064`; Spec 6.4, 7.5): a save lands as the next version with
 //! its person, time and digest, an edit is a new version, a stale or
 //! unchanged save writes nothing, the session and the grant carrying
 //! `seed` are re-checked inside the write, and the table refuses an

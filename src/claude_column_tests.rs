@@ -1,10 +1,10 @@
 //! conforms: web-claude-code-conversation-is-drawn-from-the-store
 //! conforms: web-a-drafts-file-names-who-last-wrote-it
 //!
-//! **The agent's conversation in the Loop page's Claude column**
-//! (`src/surfaces/claude_conversation.rs`; Spec 6.3, 2.16; act of
-//! 2026-12-05, child 5c): a turn posted from the column is its box, which
-//! re-reads itself until the turn's end and then stops; the column draws
+//! **The agent's conversation on its Claude Code page**
+//! (`src/surfaces/claude_conversation.rs`; Spec 2.16; act of
+//! 2026-12-05, child 5c): a turn posted from the page is its box, which
+//! re-reads itself until the turn's end and then stops; the page draws
 //! the conversation from the store, so a page's load asks weaver-claude
 //! nothing; every grant holder reads it, a person holding the admin grant
 //! alone writes it, and a person holding no grant learns nothing; a lost
@@ -608,7 +608,7 @@ async fn the_column_says_the_mode_in_use_plainly() {
 }
 
 /// **Claude Code's memory is shown read only, in two views** (Spec 2.16):
-/// the Loop page loads the agent's memory beside the column and IAM's
+/// the agent's Claude Code page loads the agent's memory and IAM's
 /// Claude Code page the shared memory, each one `memory` ask through the
 /// ask core, recorded; each file is named with its size and digest, its
 /// text escaped, a file not read said as such, and the digest a turn's
@@ -619,7 +619,7 @@ async fn the_column_says_the_mode_in_use_plainly() {
 ///
 /// Perturbations (measured 2026-12-05): draw the shared memory in the
 /// agent's view, and the agent's file is missing; escape nothing, and the
-/// text is markup; drop the Loop page's hook, and the page loads no view;
+/// text is markup; drop the agent page's hook, and the page loads no view;
 /// drop IAM's, and its page loads none; answer the bare fragment without
 /// htmx, and the post has no page or way back.
 #[tokio::test]
@@ -973,7 +973,6 @@ async fn a_turn_carries_the_agents_facts() {
         "Load state:".to_owned(),
         NO_RECORD.to_owned(),
         NO_LOOP.to_owned(),
-        "Its objects: none yet.".to_owned(),
         "Selected: nothing.".to_owned(),
     ] {
         assert!(facts.contains(&words), "{words}: {facts}");

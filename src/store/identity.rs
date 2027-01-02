@@ -109,7 +109,7 @@ pub const CHECK_LINES: [&str; 1] = ["check-model"];
 pub const MOVE_LINES: [&str; 2] = ["lay-schema", "install-state"];
 
 /// **The prompt's three lines** (Spec 7.5): in the vocabulary and the
-/// roles, and asked only from the Loop page, `seed` and `read-prompt` by
+/// roles, and asked only from the prompt box, `seed` and `read-prompt` by
 /// frames of their own carrying the prompt or reading it back, and
 /// `list-save-points` in a `verb` frame whose answer is read as a listing;
 /// never among the agent page's plain lifecycle forms. A named restore runs

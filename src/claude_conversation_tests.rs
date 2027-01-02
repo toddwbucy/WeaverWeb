@@ -161,15 +161,6 @@ impl Turns {
                 }})
                 .to_string()
             }
-            // A person's save from the draft page, written as asked.
-            "write" => {
-                let text = ask["text"].as_str().unwrap();
-                json!({"written": {
-                    "path": ask["path"], "size": text.len(),
-                    "sha256": crate::claude::fixtures::sha256(text.as_bytes()), "previous": null,
-                }})
-                .to_string()
-            }
             "memory" => {
                 let agent = if ask["agent"].is_string() {
                     json!([

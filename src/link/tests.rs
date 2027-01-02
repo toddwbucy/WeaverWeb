@@ -41,7 +41,7 @@ pub(super) fn serial() -> &'static tokio::sync::Mutex<()> {
 /// it** (Spec 6.3, 7.4): an install names a saved version of the agent's
 /// by migration `0045`'s trigger, and the link's tests share one store, so
 /// each version is minted its own `lp-` identity, saved by `person` at the
-/// head's number plus one. The bytes must be a text the Loop page saves:
+/// head's number plus one. The bytes must be a text the loop editor saves:
 /// UTF-8, no NUL, 1 to 262,144 bytes.
 pub(super) async fn saved_install(
     store: &Store,

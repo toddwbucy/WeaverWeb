@@ -342,7 +342,7 @@ impl ServerConfig {
 
     /// **The drafts' two sockets** (Spec 2.16; the operator's ruling 2 of
     /// 2026-12-12): with the switch off, both where both are named and
-    /// absolute, since a person reads, writes and tests a draft with Claude
+    /// absolute, since the hooks (Spec 2.17) ask both services with Claude
     /// Code's column off, and otherwise none, a config that started before
     /// starting as it did; with the switch on, both, each named and
     /// absolute, or the start is refused.

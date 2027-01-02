@@ -249,7 +249,7 @@ fn form_fields(page: &str, action: &str, prompt: Option<&str>) -> Option<String>
 }
 
 /// **The box reads back its four answers and lists the save points**
-/// (Spec 6.3, 7.5): the prompt kept is drawn in the box with its digest and
+/// (Spec 6.4, 7.5): the prompt kept is drawn in the box with its digest and
 /// save point, none, unkept and unknown each with an empty box and its
 /// line; the list draws each save point newest last, the last marked as
 /// what the next load restores, a loadable row with its radio and one that
@@ -443,7 +443,7 @@ async fn saves(o: &Operated) -> i64 {
 }
 
 /// **Install prompt sends the latest saved version, and the box says what
-/// the agent holds** (Spec 6.3, 7.5; the operator's word of 2026-12-08):
+/// the agent holds** (Spec 6.4, 7.5; the operator's word of 2026-12-08):
 /// with nothing saved Install prompt is not offered and a post of it is
 /// refused before any ask; a save offers it, its own form naming the
 /// version and carrying the button, and that form's fields are sent; the
@@ -657,7 +657,7 @@ async fn install_prompt_sends_the_latest_saved_version() {
 }
 
 /// **Save checks the text before any record and keeps a refused text in
-/// the box** (Spec 6.3): a prompt holding a control character, or past the
+/// the box** (Spec 6.4): a prompt holding a control character, or past the
 /// bound as the agent carries it, is drawn back as typed with its sentence
 /// and no record; a save over an older version than the newest is stale
 /// and one of the newest's text unchanged, each keeping the typed text with
@@ -715,7 +715,7 @@ async fn save_checks_the_text_and_keeps_a_refused_one() {
     nothing_asked(&mut o.admin_con).await;
 }
 
-/// **The box takes text on an agent whose admin is older** (Spec 6.3; the
+/// **The box takes text on an agent whose admin is older** (Spec 6.4; the
 /// operator's word of 2026-12-08): on a connection that did not state
 /// `prompt` the box opens holding the shipped default with its mark, Save
 /// offered, Install prompt disabled with the version's reason and the
@@ -1102,7 +1102,7 @@ async fn a_refused_save_keeps_its_base_until_the_box_is_read_again() {
 }
 
 /// **The digest the agent holds is matched up to the latest version
-/// read** (Spec 6.3; #394, round 1): a version saved after the box read its
+/// read** (Spec 6.4; #394, round 1): a version saved after the box read its
 /// latest is never named beside it, so a digest only that newer version
 /// holds is "a prompt no saved version holds", and the latest read is said
 /// to differ from it.
@@ -1216,7 +1216,7 @@ async fn a_refused_save_answers_its_refusal_though_its_redraw_is_slow() {
     WRITE_BOUND_FOR_TEST.with(|b| b.set(None));
 }
 
-/// **A save answers though the box is not read again in time** (Spec 6.3;
+/// **A save answers though the box is not read again in time** (Spec 6.4;
 /// #394, round 2): with the saved-version read stalled past the redraw's
 /// bound, a stale save answers 409 and a landed one 200 within the bound,
 /// each with its outcome and the box's line, the stale one with its text as
@@ -1281,7 +1281,7 @@ async fn a_save_answers_though_the_box_is_not_read_again_in_time() {
 }
 
 /// **A write's redraw shows no saved text to a person who may no longer
-/// read the agent** (Spec 6.3; #398): the grant is taken away once the
+/// read the agent** (Spec 6.4; #398): the grant is taken away once the
 /// redraw has asked the agent and before it is answered. A save that landed
 /// answers 200 with its outcome and no saved text and no editor; a stale
 /// save answers 409 with its outcome and its own text read only, never the
@@ -1542,7 +1542,7 @@ async fn restore_names_a_loadable_save_point() {
     nothing_asked(&mut o.admin_con).await;
 }
 
-/// **Each verb is offered or disabled with its first reason** (Spec 6.3,
+/// **Each verb is offered or disabled with its first reason** (Spec 6.4,
 /// 7.5): an observer reads the box and the list, Save, Install prompt and
 /// Restore disabled for the grant and the box read only; an agent not
 /// unloaded disables Install prompt and Restore for its operator while the
@@ -1687,7 +1687,7 @@ fn the_forms_are_decoded_strictly() {
     }
 }
 
-/// **The text is checked before any record** (Spec 6.3, 7.5): a person
+/// **The text is checked before any record** (Spec 6.4, 7.5): a person
 /// with no grant on the agent who saves text the rule refuses meets the
 /// unknown agent and leaves no record; the same person's text of the
 /// rule's shape is refused as the no-grant refusal, one record; their
@@ -1895,7 +1895,7 @@ async fn a_read_never_started_keeps_its_reason() {
     ));
 }
 
-/// **The grant of `seed` is judged before the saved version** (Spec 6.3;
+/// **The grant of `seed` is judged before the saved version** (Spec 6.4;
 /// #489): an observer, whose roles on the agent do not carry the line,
 /// posting Install prompt with nothing saved and with a stale version is
 /// refused 403 with one refusal record each, the answer saying the grant's

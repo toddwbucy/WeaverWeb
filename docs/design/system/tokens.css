@@ -66,7 +66,7 @@
   --shadow-card: 0 1px 0 rgba(255, 255, 255, .035) inset, 0 12px 32px -20px rgba(0, 0, 0, .95);
   --shadow-lift: 0 18px 40px -20px rgba(0, 0, 0, 1);
   --shadow-deep: 0 24px 64px -24px rgba(0, 0, 0, .9);
-  /* the kind of a part (n-) and of a line (k-) on the Loop board, hue carrying the kind, each beside its word */
+  /* the kind of a part (n-) and of a line (k-), hue carrying the kind, each beside its word */
   --n-route: #7aa7ff; --n-service: #b49cff; --n-data: #63d2b8; --n-external: #e3a6f0; --n-script: #f5a66b;
   --k-rpc: #8f9bff; --k-data: #63d2b8; --k-event: #f19ac7;
 }

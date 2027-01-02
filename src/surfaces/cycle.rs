@@ -98,8 +98,7 @@ pub const NOT_IN_THIS_VERSION: [&str; 3] = [
 /// What the chat says of itself: what it holds and where a turn goes.
 pub const CHAT_SAID: &str = "Each turn goes through the gate and lands on the trace. This chat holds only the turns this page placed: a turn's text is never recorded, so a reload starts the chat empty.";
 
-/// **What the chat knows of the agent's turns** (Spec 6.5; 6.3's act 2c), read
-/// as the board's Talk to the agent tab reads them: why no composer
+/// **What the chat knows of the agent's turns** (Spec 6.5): why no composer
 /// stands, or the shared-conversation note and the page's wait.
 /// Presentation alone: the turn's route checks everything again.
 pub(crate) struct Chat {
@@ -1333,7 +1332,7 @@ async fn opened(store: &Store, open: &str, ctx: Ctx<'_>) -> anyhow::Result<Opene
         });
     }
     if open == "election" {
-        // The board and the agent's page lead here, whatever is laid.
+        // The agent's page leads here, whatever is laid.
         let Some(e) = laid.and_then(|l| l.file.election.as_ref()) else {
             let (title, said) = match laid {
                 Some(_) => (ELECTION_DEFAULT, ELECTION_DEFAULT_SAID),

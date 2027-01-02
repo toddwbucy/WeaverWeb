@@ -290,11 +290,11 @@ async fn a_verb_not_offered_is_disabled_with_why_and_never_absent() {
 /// **The agent page names where a save point is chosen** (Spec 2.13,
 /// 7.5): at the operator contract's version 4 the declaration's
 /// `[restore]` retires, and the run section says the save point is named
-/// in the agent's database, under the system prompt, linking it (act 2b;
-/// the box left the Loop page on 2026-12-10), where it restated admin's `[restore]`
+/// in the agent's database, under the system prompt, linking it (act 2b),
+/// where it restated admin's `[restore]`
 /// rule. Perturbation: restore the old statement, and its words are found.
 #[tokio::test]
-async fn the_agent_page_names_the_loop_page_for_a_save_point() {
+async fn the_agent_page_names_the_database_page_for_a_save_point() {
     let Some((rig, _, karl, _, _, session)) = granted().await else {
         return;
     };

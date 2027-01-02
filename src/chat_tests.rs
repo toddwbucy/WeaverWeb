@@ -67,8 +67,8 @@ fn log_of(chat: &str) -> &str {
 /// gate-con is connected** (Spec 6.5): the right column says what it
 /// holds; where the person's grants carry `turn` and gate-con is connected
 /// its form posts to the agent's turn route and appends the answer to the
-/// chat's log, which is empty at the page's load; otherwise it says why, in
-/// the board's words, and holds no form. The shared-conversation note
+/// chat's log, which is empty at the page's load; otherwise it says why and
+/// holds no form. The shared-conversation note
 /// stands only where a second person holds `turn`.
 ///
 /// Perturbations (measured 2026-12-15 on the ring, which drew the same

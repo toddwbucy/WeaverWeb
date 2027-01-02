@@ -3778,7 +3778,7 @@ impl Listener {
         self.inner.epoch
     }
 
-    /// **The alerts' raising half**, for what a surface raises itself.
+    /// **The alerts' raising half**, for what the program raises itself.
     pub fn alerts(&self) -> &Alerts {
         &self.inner.alerts
     }
@@ -3820,7 +3820,7 @@ impl Listener {
     /// the save points** (Spec 7.5, 8): its hello stated
     /// [`capability::PROMPT`], which admin-con states only where its service
     /// opened at the operator contract's version 4. `None` where no admitted
-    /// admin connection stands; the Loop page reads `false` as the service
+    /// admin connection stands; the prompt box reads `false` as the service
     /// at an older version.
     pub fn takes_prompts(&self, agent: &AgentId) -> Option<bool> {
         let live = self.inner.live.lock().unwrap();
@@ -4696,20 +4696,6 @@ impl Listener {
         agent: &AgentId,
         act: Act,
     ) -> (Option<Admission>, Result<Enqueued, VerbError>) {
-        let (admission, asked, _) = self.ask_under_raising(admission, asker, agent, act).await;
-        (admission, asked)
-    }
-
-    /// **[`Listener::ask_under`], saying whether it raised an alert** for
-    /// its refusal, so a caller that raises its own for the same failure,
-    /// a reload left half done, raises none where this one did (Spec 2.14).
-    pub async fn ask_under_raising(
-        &self,
-        admission: Admission,
-        asker: &Asker,
-        agent: &AgentId,
-        act: Act,
-    ) -> (Option<Admission>, Result<Enqueued, VerbError>, bool) {
         self.asked_by(admission, asker, agent, act, None).await
     }
 
@@ -4730,11 +4716,10 @@ impl Listener {
         act: Act,
         by: tokio::time::Instant,
     ) -> (Option<Admission>, Result<Enqueued, VerbError>) {
-        let (admission, asked, _) = self.asked_by(admission, asker, agent, act, Some(by)).await;
-        (admission, asked)
+        self.asked_by(admission, asker, agent, act, Some(by)).await
     }
 
-    /// The one body of [`Listener::ask_under_raising`] and
+    /// The one body of [`Listener::ask_under`] and
     /// [`Listener::ask_under_by`]: `by`, where given, the caller's deadline.
     async fn asked_by(
         &self,
@@ -4743,7 +4728,7 @@ impl Listener {
         agent: &AgentId,
         act: Act,
         by: Option<tokio::time::Instant>,
-    ) -> (Option<Admission>, Result<Enqueued, VerbError>, bool) {
+    ) -> (Option<Admission>, Result<Enqueued, VerbError>) {
         let (inner, asker_, agent_) = (self.inner.clone(), asker.clone(), agent.clone());
         let (plane, subject) = (act.plane(), act.line().to_owned());
         let task = async move {
@@ -4830,7 +4815,7 @@ impl Listener {
                 },
             ));
         }
-        (admission, asked, raises)
+        (admission, asked)
     }
 
     /// **A person's listing of the save points** (Spec 7.5, 2.13), on the

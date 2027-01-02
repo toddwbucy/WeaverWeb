@@ -330,3 +330,181 @@ async fn a_form_not_of_the_editors_shape_is_refused_with_no_record() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(loop_records(&s).await.is_empty());
 }
+
+/// **A wire file is refused one byte past 262,144, empty, holding a NUL,
+/// a carriage return left after the fold (a lone one, or the first of
+/// `\r\r\n`), or not UTF-8**, each with its one sentence and no record; a
+/// `%` not followed by two hex digits (`%+5`) is not the form; 262,144 bytes
+/// save; and **the fixture saved through the form keeps its digest**,
+/// though the browser sends its line breaks as CRLF.
+///
+/// Perturbations: move the bound one byte, and 262,145 bytes save; decode
+/// the form lossily, and a byte sequence that is not UTF-8 saves with
+/// U+FFFD; drop the hex check, and `%+5` decodes; drop the carriage
+/// return's refusal, and a lone one saves (each measured 2026-11-26).
+#[tokio::test]
+async fn a_wire_file_is_refused_past_its_bound_empty_with_a_nul_or_not_utf8() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let uri = format!("/agents/{}/cycle/loop", o.karl);
+    let post = |form: String| {
+        let (app, uri, session) = (o.rig.app.clone(), uri.clone(), o.bea_session.clone());
+        async move { send_as(&app, "POST", &uri, Some(form), &session).await }
+    };
+    let past = vec![b'#'; 262_145];
+    for (form, said) in [
+        (save_form(b"", "0"), "The file is empty."),
+        (
+            save_form(&past, "0"),
+            "The file is 262,145 bytes; a wire file is at most 262,144.",
+        ),
+        (save_form(b"a\0b\n", "0"), "The file holds a NUL byte."),
+        (
+            save_form(b"a\rb\n", "0"),
+            "The file holds a carriage return that is not part of a line break.",
+        ),
+        (
+            save_form(b"a\r\nb\n", "0"),
+            "The file holds a carriage return that is not part of a line break.",
+        ),
+        (
+            "text=%+5&version=0".to_owned(),
+            "The form is not the loop editor's: it carries the text and the version once each.",
+        ),
+        (save_form(b"a\xffb\n", "0"), "The file is not UTF-8."),
+        (
+            format!("{}\r", save_form(b"x", "0")),
+            "The version is not a whole number of at most 2,147,483,647.",
+        ),
+        (
+            save_form(b"x", "2147483648"),
+            "The version is not a whole number of at most 2,147,483,647.",
+        ),
+        (
+            "text=x".to_owned(),
+            "The form is not the loop editor's: it carries the text and the version once each.",
+        ),
+    ] {
+        let (status, _, answer) = post(form).await;
+        assert_eq!((status, answer.as_str()), (StatusCode::BAD_REQUEST, said));
+    }
+    assert!(
+        loop_records(&s).await.is_empty(),
+        "a parse refusal writes no record"
+    );
+    assert!(s.loop_head(&karl).await.unwrap().is_none());
+    let (status, headers, answer) = post(save_form(ONE.as_bytes(), "0")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
+    assert_eq!(
+        headers[header::LOCATION],
+        format!("/agents/{}/cycle?open=loop", o.karl).as_str()
+    );
+    let head = s.loop_head(&karl).await.unwrap().unwrap();
+    assert_eq!(head.sha256, digest(ONE), "the text keeps its digest");
+    assert_eq!(head.text, ONE);
+    let most = vec![b'#'; 262_144];
+    let (status, _, answer) = post(save_form(&most, "1")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
+    let head = s.loop_head(&karl).await.unwrap().unwrap();
+    assert_eq!((head.version, head.bytes), (2, 262_144));
+}
+
+/// **The request's bound admits the largest file the contract admits, in
+/// its longest form**: 262,144 line breaks, each sent as `%0D%0A`, 1,572,864
+/// bytes of value, saves; a body past the route's bound is refused 413.
+#[tokio::test]
+async fn the_largest_file_crosses_the_requests_bound() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    let uri = format!("/agents/{}/cycle/loop", o.karl);
+    let form = save_form(&[b'\n'; 262_144], "0");
+    assert_eq!(form.len(), "text=&version=0".len() + 1_572_864);
+    let (status, _, answer) = send_as(&o.rig.app, "POST", &uri, Some(form), &o.bea_session).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{answer}");
+    let head = s.loop_head(&karl).await.unwrap().unwrap();
+    assert_eq!(head.bytes, 262_144);
+    assert_eq!(head.text, "\n".repeat(262_144));
+    let past = format!(
+        "text={}&version=1",
+        "a".repeat(crate::surfaces::cycle_loop::LOOP_FORM_MOST)
+    );
+    let (status, _, _) = send_as(&o.rig.app, "POST", &uri, Some(past), &o.bea_session).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+/// **A save naming the integer's top version is stale** (point 8): 409
+/// with its outcome failed, never a 500.
+#[tokio::test]
+async fn a_save_at_the_top_version_is_stale() {
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let (status, _, answer) = send_as(
+        &o.rig.app,
+        "POST",
+        &format!("/agents/{}/cycle/loop", o.karl),
+        Some(save_form(b"# top\n", "2147483647")),
+        &o.bea_session,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    let last = loop_records(&s).await.pop().unwrap();
+    assert_eq!(last.2.as_deref(), Some("failed"));
+}
+
+/// **A save stalled past its bound is never made** (Spec 2.13): bea's save
+/// is held just before its commit until the deadline its step was placed
+/// under; the request is answered 503 at the bound, the commit was never
+/// sent, no version stands and the save's first record reads with no
+/// outcome. The save runs in a task the request cannot cut, as an admin's
+/// write does.
+///
+/// Perturbation: run the save in the request's own future, and the held
+/// commit is not bounded, the version landing.
+#[tokio::test]
+async fn a_save_stalled_past_its_bound_is_never_made() {
+    use crate::deadline::hold::{self, Point};
+    use crate::surfaces::admin::WRITE_BOUND_FOR_TEST;
+    const BOUND: std::time::Duration = std::time::Duration::from_millis(1500);
+    let Some(o) = operated(&["show"]).await else {
+        return;
+    };
+    let s = o.rig.store().clone();
+    let karl: AgentId = o.karl.parse().unwrap();
+    WRITE_BOUND_FOR_TEST.with(|b| b.set(Some(BOUND)));
+    let held = hold::arm(Point::AdminWrite);
+    let asked = tokio::time::timeout(
+        BOUND * 4,
+        send_as(
+            &o.rig.app,
+            "POST",
+            &format!("/agents/{}/cycle/loop", o.karl),
+            Some(save_form(b"loop = 1\n", "0")),
+            &o.bea_session,
+        ),
+    )
+    .await;
+    WRITE_BOUND_FOR_TEST.with(|b| b.set(None));
+    let (status, _, page) = asked.expect("the save was answered at its bound");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{page}");
+    assert!(page.contains("the write was not made"), "{page}");
+    assert!(!held.let_go(), "the commit was never sent");
+    drop(held);
+    assert!(
+        s.loop_head(&karl).await.unwrap().is_none(),
+        "no version stands"
+    );
+    let records = loop_records(&s).await;
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(
+        records[0].2, None,
+        "its first record stands with no outcome"
+    );
+}

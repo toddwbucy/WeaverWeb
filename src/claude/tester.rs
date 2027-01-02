@@ -285,7 +285,7 @@ impl Tester {
                 (fixtures::HARNESS_NAME, fixtures::HARNESS),
             ],
         );
-        // **What the pass is recorded against** (Spec 6.3): the Python the
+        // **What the answer says it ran** (Spec 2.16): the Python the
         // test runs under and the digests of the two files laid.
         let ran = Ran {
             python: found,

@@ -1472,6 +1472,9 @@ async fn a_tailless_admin_hello_and_a_line_past_the_bound_are_malformed() {
     tailless.expect_refusal(Refusal::Malformed).await;
     assert!(!lab.agent(&karl.id).await.admin.connected);
 
+    // That hello marked karl's appliance as older than the server takes, so
+    // the gate plane is tried on another agent.
+    let karl = lab.register("rita").await;
     let mut long = lab.admit(&karl, Plane::Gate).await;
     let line = vec![b'a'; super::frames::LINE_BOUND + 64];
     let _ = long.writer.write_all(&line).await;

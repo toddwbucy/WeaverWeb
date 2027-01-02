@@ -1,10 +1,8 @@
 //! The store: the Postgres pool, the migrations, and the reads of
 //! `weaver-web-Spec` section 4 over the tables of its section 2.
 //!
-//! **All six of that section's reads are served here** as of 2026-09-11.
-//! The fifth landed with The Record and the sixth with the plan's schema, which
-//! is where section 4 said that one was owed. The Experiments list's read
-//! is the one still owed, at the act that builds it.
+//! **Each read of that section is served here**, in `read`. The reads of plans
+//! and of staged experiments left on 2027-01-02, no page having called them.
 
 pub mod access;
 pub mod admin;
@@ -21,7 +19,6 @@ pub mod claude_mode;
 pub(crate) mod commit;
 pub mod cycle;
 pub mod draft_write;
-pub mod experiment;
 pub mod faces;
 pub mod grants;
 pub mod held_answer;
@@ -44,7 +41,6 @@ pub mod mark_ahead;
 pub mod model_check;
 pub mod model_pull;
 pub mod pack;
-pub mod plan;
 pub mod program_messages;
 pub mod programs;
 pub mod prompt_record;
@@ -73,16 +69,7 @@ pub mod trace_setting;
 pub mod transfer;
 pub mod tuple;
 
-pub use experiment::{Arm, Experiment, ExperimentState, Registered, StagedExperiment, Sweep};
-pub use key::{AgentId, ArmId, PlanId, PositionKey, RunId, TurnId};
-// **`plan::Arm` is not re-exported and `experiment::Arm` is**, and the path
-// is the point rather than a collision worked around. They are one thing at
-// two resolutions: the arm as the plan composes it, and the arm as the
-// frozen sweep fans it, one row per value with the run it produced. A front
-// door that exported both bare would flatten the resolution out of the
-// name, so the plan's stays qualified and reads `plan::Arm` where it is
-// used.
-pub use plan::{Disposition, Entry, Plan, Registration};
+pub use key::{AgentId, PositionKey, RunId, TurnId};
 pub use read::{Alternatives, Chip, Cursor, PositionPoint, RunPage, RunTuple};
 
 use sqlx::PgPool;

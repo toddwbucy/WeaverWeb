@@ -19,37 +19,6 @@
 pub(crate) use crate::link::names::shaped;
 use serde::{Deserialize, Serialize};
 
-/// A plan's identity, spelled `pl-` and sixteen hex per section 2.
-///
-/// An arm's identity does not resolve to a plan's, and the compiler says so
-/// rather than the database:
-///
-/// ```compile_fail,E0308
-/// use weaver_web::store::{ArmId, Store};
-/// # async fn f(store: Store, arm: ArmId) {
-/// store.plan(&arm).await.unwrap();
-/// # }
-/// ```
-///
-/// The same call with a `PlanId` compiles, which is the pin's other half:
-///
-/// ```no_run
-/// use weaver_web::store::{PlanId, Store};
-/// # async fn f(store: Store, plan: PlanId) {
-/// store.plan(&plan).await.unwrap();
-/// # }
-/// ```
-///
-/// **The kind is in the type and not only in the bytes.** The identities of
-/// section 2's authored rows are all text, so a bare `String` lets an arm's
-/// identity be handed where a plan's is owed: the schema refuses it, but not
-/// until a round trip, and a read so addressed answers `None`, which every
-/// caller reads as "no such plan" rather than as "wrong kind of key". The
-/// newtype is what makes section 2's claim - that a key of the wrong kind is
-/// refused at the boundary - true of the boundary a caller actually meets.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
-pub struct PlanId(String);
-
 macro_rules! identity {
     ($t:ty, $prefix:literal, $what:literal) => {
         impl $t {
@@ -85,36 +54,18 @@ macro_rules! identity {
     };
 }
 
-identity!(PlanId, "pl-", "a plan's identity");
-identity!(ArmId, "ar-", "an arm's identity");
 identity!(AgentId, "ag-", "an agent's identity");
-
-impl std::fmt::Display for PlanId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-/// An arm's identity, spelled `ar-` and sixteen hex per section 2.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
-pub struct ArmId(String);
-
-impl std::fmt::Display for ArmId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
 
 /// A registered agent's identity, spelled `ag-` and sixteen hex per section
 /// 2.12, the register of agents.
 ///
-/// A plan's identity does not resolve to an agent's, and the compiler says so
+/// A run's identity does not resolve to an agent's, and the compiler says so
 /// rather than the database:
 ///
 /// ```compile_fail,E0308
-/// use weaver_web::store::{PlanId, Store};
-/// # async fn f(store: Store, plan: PlanId) {
-/// store.agent(&plan).await.unwrap();
+/// use weaver_web::store::{RunId, Store};
+/// # async fn f(store: Store, run: RunId) {
+/// store.agent(&run).await.unwrap();
 /// # }
 /// ```
 ///
@@ -174,44 +125,15 @@ mod tests {
     /// per `weaver-web-Spec` section 2, and that is what makes the section's
     /// claim true of the value and not only of the type.
     ///
-    /// Perturbation: return `Ok(Self(s.to_owned()))` unconditionally and an
-    /// arm's identity parses as a plan's, a query string's nonsense parses
-    /// as either, and section 4's sixth read answers `None` for all of them
-    /// - which a caller reads as no such plan.
+    /// Perturbation: return `Ok(Self(s.to_owned()))` unconditionally and a
+    /// setup's identity parses as an agent's, as does a query string's
+    /// nonsense, and the register answers no such agent for all of them.
     ///
     /// conforms: web-an-authored-identity-says-what-it-addresses
     #[test]
     fn a_string_becomes_an_identity_only_when_it_is_spelled_for_its_kind() {
-        let plan: PlanId = "pl-0123456789abcdef".parse().unwrap();
-        assert_eq!(plan.as_str(), "pl-0123456789abcdef");
-        assert!("ar-0123456789abcdef".parse::<ArmId>().is_ok());
-        assert!("ag-0123456789abcdef".parse::<AgentId>().is_ok());
-        assert!(
-            "pl-0123456789abcdef".parse::<AgentId>().is_err(),
-            "a plan's identity is not an agent's"
-        );
-
-        for wrong in [
-            "ar-0123456789abcdef",  // another kind's, which is the whole point
-            "pl-0123456789ABCDEF",  // upper hex, which the domain does not admit
-            "pl-0123456789abcde",   // fifteen
-            "pl-0123456789abcdef0", // seventeen
-            "pl-0123456789abcdeg",  // not hex
-            "pl-",
-            "",
-            "0123456789abcdef",
-        ] {
-            assert!(
-                wrong.parse::<PlanId>().is_err(),
-                "{wrong} must not be a plan's identity"
-            );
-        }
-
-        // **Deserialization is the same boundary.** A derived impl would take
-        // any string off a query or a body, which is the path act 5's matrix
-        // opens when it links to a plan.
-        assert!(serde_json::from_str::<PlanId>("\"pl-0123456789abcdef\"").is_ok());
-        assert!(serde_json::from_str::<PlanId>("\"ar-0123456789abcdef\"").is_err());
+        let agent: AgentId = "ag-0123456789abcdef".parse().unwrap();
+        assert_eq!(agent.as_str(), "ag-0123456789abcdef");
 
         // **A run's identity is not shaped and must not be**, per section
         // 2.2: it is the record's spelling, so there is nothing to validate
@@ -222,9 +144,27 @@ mod tests {
             spelled,
             "taken as the record spells it"
         );
-        assert!(
-            spelled.parse::<PlanId>().is_err(),
-            "and no authored shape would have admitted it"
-        );
+
+        for wrong in [
+            "st-0123456789abcdef",  // another kind's, which is the whole point
+            "ag-0123456789ABCDEF",  // upper hex, which the domain does not admit
+            "ag-0123456789abcde",   // fifteen
+            "ag-0123456789abcdef0", // seventeen
+            "ag-0123456789abcdeg",  // not hex
+            "ag-",
+            "",
+            "0123456789abcdef",
+            spelled,
+        ] {
+            assert!(
+                wrong.parse::<AgentId>().is_err(),
+                "{wrong} must not be an agent's identity"
+            );
+        }
+
+        // **Deserialization is the same boundary.** A derived impl would take
+        // any string off a query or a body.
+        assert!(serde_json::from_str::<AgentId>("\"ag-0123456789abcdef\"").is_ok());
+        assert!(serde_json::from_str::<AgentId>("\"st-0123456789abcdef\"").is_err());
     }
 }

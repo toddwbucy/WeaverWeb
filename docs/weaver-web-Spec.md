@@ -483,7 +483,7 @@ chose as the baseline**, so it can be derived neither at the read, which
 section 2.7 forbids, nor at the ingest, which would need every pair before
 the second run exists. Storing the signature moves the cost: the comparison
 becomes a set operation over two stored values rather than a walk over two
-emissions, and section 4's fourth read records it where section 2.6 records
+emissions, and the read that shows it records it where section 2.6 records
 any other, which is what section 4 already says keeps section 2.7's rule
 rather than spending it. **What section 2.7 forbids is a derivation nobody
 can find**, and a similarity computed from two stored signatures and recorded
@@ -705,33 +705,13 @@ five states of section 5.1. Each row carries:
 - **the row's version**, per section 3.2, frozen with the rest at
   registration
 
-```graph
-node: web-registered-question-is-immutable
-kind: assertion
-tag: compile-pin
-
-edge: asserts
-from: weaver-web
-to: web-registered-question-is-immutable
-```
-
 **Registration freezes the row and not the table.** A registered experiment
-is immutable per section 9's pin, and the rows around it go on being
+is immutable, its question with the rest of it, and the rows around it go on being
 edited, which is why the state is a member rather than a table each.
 
 **A sweep's value set freezes with the rest of the row.** Section 5.4 states
 the ruling and argues it from the freeze above, and this section carries the
 consequence rather than the argument.
-
-```graph
-node: web-registered-experiment-is-immutable
-kind: assertion
-tag: compile-pin
-
-edge: asserts
-from: weaver-web
-to: web-registered-experiment-is-immutable
-```
 
 **An experiment that never ran keeps its row.** That is pre-registration
 falling out of the interface rather than being imposed on it, per the
@@ -826,7 +806,7 @@ the run down. The family index exists so a session's runs are one read rather th
 walk up parent references, per section 2.2, the session being the identity the trace's
 runs share.
 
-**Four of these carry section 4's fifth read - the artifact, the family, the lineage and
+**Four of these carry The Record's read of section 4 - the artifact, the family, the lineage and
 the ingest order - and this list named one of the four until 2026-09-11.** The artifact
 index has stood since the first migration and was missing here. The lineage index is
 new: a foreign key constrains and does not index, so a branch's siblings were a
@@ -839,8 +819,7 @@ read time except where the query is recorded.** A value that must be
 derived is derived once at ingest and stored, because a value computed in
 the interface is a value nobody else can reproduce.
 
-**The exception is section 4's and it is not new**, only made live by the
-fourth read of 2026-09-08. Section 4 admits an open query on the condition
+**The exception is section 4's.** It admits an open query on the condition
 that the query is recorded beside its result, and says in its own words that
 **what this section forbids is a derivation nobody can find**. A sweep's
 similarity is that case exactly: it is a property of two runs and of which
@@ -1340,37 +1319,16 @@ edge: asserts
 from: weaver-web
 to: web-an-authored-identity-says-what-it-addresses
 
-node: web-an-arm-registers-at-most-once
-kind: assertion
-tag: perturbation
-
-edge: asserts
-from: weaver-web
-to: web-an-arm-registers-at-most-once
-
-node: web-an-arm-frees-at-most-one-member
-kind: assertion
-tag: perturbation
-
-edge: asserts
-from: weaver-web
-to: web-an-arm-frees-at-most-one-member
-
-node: web-entry-states-the-value-its-disposition-names
-kind: assertion
-tag: perturbation
-
-edge: asserts
-from: weaver-web
-to: web-entry-states-the-value-its-disposition-names
 ```
 
-**Two of these three are the schema's and one is the write's**, which is why they land
-at two acts. The bound on freed members and the entry's value are properties of a row,
-so migration 0009 holds them and its watches perturb them. **Registering at most once is
-a property of a transaction** - section 5.1 has the reference set only where it was null
-and in one commit with the staged experiment - so the constraint 0009 builds is what
-that write leans on and the record is claimed at the act that writes.
+**The bound on freed members and the entry's value are the schema's**, properties of a row that
+migration 0009 holds. **Registering at most once is a property of a transaction**: section 5.1 has
+the reference set only where it was null and in one commit with the staged experiment, so the
+constraint 0009 builds is what that write is to lean on.
+
+**No code reads or writes these tables** (the operator's approval of 2027-01-02, after a survey of
+what no page used). The reads that stood from 2026-09-11 had no page and left; the act that builds
+the matrix brings its own.
 
 ### 2.10 The refs
 
@@ -5506,8 +5464,8 @@ to: web-position-is-stored-at-ingest
 **The parting position is derived here too, and only for a branch.** A run
 carrying a parent reference has its parent already in the store, so the
 ingest walks the two token paths once and stores the first position they
-differ at, or stores nothing where they never part. **Deriving it here is
-what makes section 4's fourth read a read.** A comparison of two token paths
+differ at, or stores nothing where they never part. **Deriving it here
+keeps its reader a read.** A comparison of two token paths
 is a walk whatever else it is called, and a walk at the read is the thing
 section 2.7 refuses: doing it once at the ingest costs one pass over a run
 that is being written anyway, and doing it at every read costs one pass per
@@ -5755,7 +5713,7 @@ to: web-stale-version-edit-refuses
 ```
 - **Registration freezes the row at the version it holds and advances
   nothing.** It is a state change rather than a write of its own: the row
-  moves from draft to registered and becomes immutable per section 9's pin,
+  moves from draft to registered and becomes immutable,
   and what made it immutable is a member the row already carried. An edit
   arriving against a registered row refuses on the state and not on the
   version, which is a different refusal and says so.
@@ -5784,7 +5742,7 @@ last `validate` answer a reading rather than a promise.
 
 ## 4. The read path
 
-Six queries, and the schema of section 2 exists to make each an index hit.
+Four queries, and the schema of section 2 exists to make each an index hit.
 
 1. **One position's alternatives**, by run, turn and position. This is the
    click, and it is `weaver-analysis field` served from the store rather
@@ -5792,65 +5750,12 @@ Six queries, and the schema of section 2 exists to make each an index hit.
 2. **A contiguous range of positions** carrying the emitted token, surprisal
    and entropy. This is the timeline and the transcript.
 3. **The run's tuple.** This is the label on every reading taken from it.
-4. **One staged experiment's value set, each value with its run where one
-   exists.** The unit of this read is the **value and not the run**, because
-   section 5.4 has an arm that never ran keep its place in the set, and a
-   read whose unit were the run would return six rows for eight values and
-   erase the absence the frozen set exists to record. A value with no run
-   returns itself and nothing else, which is the answer.
-
-   **An arm that frees nothing returns one arm whose value is absent.**
-   Section 2.9 has such an arm register with no swept member and produce one
-   run, so there is no set for this read's unit to walk. It returned nothing
-   at all until 2026-09-11, which left that run reachable only by a reader
-   who already held its identity - **the one reader this section says it does
-   not serve**, and the sketch calls an arm that moves two or three members
-   and frees none "the ordinary hypothesis", so it is not a case the matrix
-   may decline to draw. The value is **absent and not null**: a point arm was
-   produced under no value, which is a different fact from a sweep whose
-   value is JSON null, and section 6 has the view name the absence rather
-   than draw it. The swept member is absent for the same reason and is not an
-   empty string.
-
-   Where a run exists it carries its tuple, its signature per section 2.2,
-   and **its parting position where it has one**, the first at which its
-   token path left its parent's, derived once at ingest per section 3.1 and
-   stored beside the branch position. **An arm whose path never parted
-   carries none**, which the read returns as the absence it is. All three
-   are index hits: the arms by their parent reference, and the other two by
-   their own columns.
-
-   **Neither the similarity nor the parting position is computed here.** A
-   similarity is the open query of the condition below, computed over what
-   this read returns and recorded in section 2.6. **The parting position is
-   not computed at all**, being stored, which is what a comparison of two
-   token paths must be for this to be a read rather than a walk.
-
-**For a per-generation sweep the parting position is the reading and the
-signature is not needed.** Same weights and same window mean the arms are
-comparable byte for byte, so the parting position section 3.1 stored says
-everything the arm was authored to ask.
-
-**An arm with no parting position is the strongest reading the set can
-return, not a missing one.** It means the arm moved a value and reproduced
-its parent anyway, which for a per-generation sweep is the finding rather
-than the absence of one, and the charter's own control arm is why: a branch
-that changes nothing draws what its parent drew, so an arm that changed
-something and still drew it says the value it moved reached nothing. Read as
-a gap it would look like an arm that failed to run, which section 4's value
-unit already keeps apart. **The signature earns its place
-on a load-time sweep**, where section 5.2 has the comparison structural
-rather than byte-exact and a parting position says only that two different
-models wrote different essays.
-
-5. **Every run's tuple, filtered.** This is The Record, and it is the one read whose unit
+4. **Every run's tuple, filtered.** This is The Record, and it is the one read whose unit
    is the set rather than a member of it. The charter's section 3.6 has that surface
    hold every run and branch with the tuple that produced it, and a chip narrows the set
    rather than naming a place, so what the surface asks for is the rows a filter admits
-   and never a run it already knows. **The four above answer a reader who has a run or
-   an experiment, and this one answers a reader who has neither**, which is why none of
-   them could serve The Record and why no arrangement of them would: read three takes a
-   run's identity as its argument and read four takes an experiment's.
+   and never a run it already knows. **The three above answer a reader who has a run, and
+   this one answers a reader who has none**, which is why none of them could serve The Record.
 
    **The filters are four and section 2.7 indexes each.** The record identity for the
    runs admitted under one, the record's session for a session's family, the parent
@@ -5900,66 +5805,12 @@ from: weaver-web
 to: web-the-run-list-is-paged-and-records-nothing
 ```
 
-6. **One plan whole**, by its identity: the parent run every arm branches from, its
-   arms, and for each arm the members it names with the disposition it gives each.
-   This is the matrix of `docs/project/sketch-ablation-matrix.md` reading what an
-   operator is still composing, and it is the read section 2.9's row exists to be the
-   subject of.
+**The reads of a staged experiment and of a plan left on 2027-01-02** (sections 2.5 and 2.9): no
+page had called either since 2026-09-11. Each is owed again at the act that builds the page that
+draws it, with the list of the experiments.
 
-   **The arms come back in a stated order and not an authored one.** Section 2.9
-   gives a plan its arms and records no order, because the sketch generates them from
-   the closed tuple space rather than having an operator place them - so there is no
-   authoring order to return and the store holds none. What this read owes instead is
-   the *same* order on every box, which a collation does not give: an ICU collation
-   sorts `col-10` before `col-2` and ignores punctuation, so two boxes would render one
-   plan two ways. The order is the arm's key in byte order, which is a total order.
-   **Whether the matrix owes an operator an order of its own is open at issue #549**,
-   and the queue's order is a second question that issue names and does not settle.
-
-   **An arm's status is not a member and is not computed.** Section 5.1 has the arm
-   take the five states of the staged experiment it became, so the status is that row's
-   state read across the arm's reference, and an arm whose reference is null has
-   not been registered - which the null records rather than a sixth word this document
-   would have to name. **The read joins and does not derive**, which is the difference
-   between reading a fact stored once and inventing a vocabulary for the absence of one.
-
-   **An arm is not a run and this read reaches none.** Section 2.9 has an arm reach
-   its runs through its staged experiment, so a matrix that wanted the arms of a
-   registered arm asks read four with that arm's experiment. Folding the two here
-   would return a plan whose unregistered arms looked like experiments that had not
-   run, which is the absence section 4's fourth read already keeps honest.
-
-   **It records nothing**, section 2.6's condition reaching a derivation rather than a
-   plan an operator is editing.
-
-**The fourth read is this document returning rather than a surface proceeding.** The
-three before it stood alone until 2026-09-08, when the rule below was met rather than
-bypassed: the tuple ablation and the essay exemplars were assembled by hand from
-deposits because no query answered them, and a sweep that cannot be read is a sweep
-nobody would author.
-
-**The fifth is that rule working twice.** This document counted four reads sufficient
-for The Record until 2026-09-11, and the seat that came to build it found the store
-could not list. The surface returned here before it was built and the read landed first,
-which is the whole of what the rule below asks.
-
-**The sixth is the rule working a third time, and from the other direction.** The fifth
-was found missing by a seat that came to build a surface. This one was named owed by
-this section before the schema it reads existed, and it landed in the act that built
-that schema rather than in the act that wants it, which is the cheaper of the two ways
-the rule can be met.
-
-A surface that needs a seventh query is a surface this document has not described, and
-it returns here before it is built. **The ordinal moves with the count**, this sentence
-having read fifth until the fifth landed and sixth until the sixth did, where a rule
-naming an ordinal that has arrived binds nothing.
-
-**One is owed and named rather than discovered.** **The Experiments list**: read four
-takes an experiment's identity, so the surface that holds every experiment has no query,
-and its read is owed at the act that builds it. **Naming it here is this rule met rather
-than deferred**, and section 6 counts these six against the surfaces they serve rather
-than against all of them. **Two were owed until 2026-09-11**, the plan's read being the
-sixth above.
+A surface that needs a query this section does not name is a surface this document has not
+described, and it returns here before it is built.
 
 **A deposit is not a row here and The Record holds one through its run.** The charter's
 section 3.6 says every run, branch and deposit, and section 2.2 has a deposit reach this
@@ -6192,10 +6043,9 @@ stylesheet no longer draws is found.
 
 **A surface that renders what is kept reads the store and nothing else** - Open a trace,
 The Record, Experiments, the matrix, and the returned half of Stage. Of these only The Record
-has a page. **Section 4's six reads
-serve Open a trace, The Record, the matrix and the returned half of Stage, and not
-Experiments.** That surface is a list and read four takes an experiment's identity, so
-it has no query, and its read is owed at the act that builds it.
+has a page. **Section 4's reads serve
+Open a trace and The Record.** Experiments, the matrix and the returned half of Stage have no read,
+and theirs are owed at the acts that build them.
 
 **Three surfaces are to author, and one of them writes more than one table. None of the three
 is built.** Compose is to write a declaration and Models an artifact row on import, each one
@@ -16913,11 +16763,10 @@ ran.
 |---|---|
 | a position is addressed by run, turn and position | compile-pin on the key type |
 | ingest is idempotent on that key | perturbation: replay one window twice |
-| nothing is computed at read time except where the query is recorded | review, over the four reads the crate served, the fifth joining them with The Record and the sixth with the plan |
+| nothing is computed at read time except where the query is recorded | review, over the reads of section 4 |
 | a recorded query names every run it addressed | perturbation: drop one, the row refuses |
 | an incomplete shard set joins to nothing | perturbation: drop one file the index names, the join returns none |
 | presence never gates a load | review, over the load path: this crate's catalog is not read there |
-| a registered experiment is immutable | compile-pin: no mutating path off the frozen type |
 | an absent forced mark is unknown and never unforced | perturbation: default an absent mark to unforced, an unmarked run ingests as a sampled one |
 | a member the record did not carry renders as absent | perturbation: render an absent member as an empty cell, a device no deposit sent is indistinguishable from one the record sent empty |
 | an absent surprisal renders as absent | perturbation: zero-fill, the view is wrong |
@@ -16935,7 +16784,6 @@ ran.
 | an authored edit against a stale version refuses | perturbation: drop the version check, the second edit silently wins |
 | an authored row names its author or names none | perturbation: default the null to the operator, a row nobody can attribute reads as attributed and is uncorrectable |
 | every authoring write passes the member, and the column has no default | perturbation: give the column a null default and drop the member from one write path, the write lands and the row is indistinguishable from one whose author nobody could name |
-| a registered experiment's question is immutable with the rest of it | compile-pin: no mutating path off the frozen type reaches it |
 | import computes the identity rather than accepting one | perturbation: take the operator's digest, two boxes disagree about one artifact |
 | a record identity names at most one catalog row for a file or a directory artifact, a renamed split excepted per sections 2.3 and 10 | perturbation, at the schema: drop the unique index that holds for every shape but a split, a second import of the same file or directory opens a second row and a lookup answers two where it owes one |
 | the bearer is stored as a digest and never in the clear | perturbation, at the schema: store the bearer and look up on it, a read of the session table is a set of live sessions |
@@ -16946,11 +16794,8 @@ ran.
 | a chip filters only on a column section 2.7 indexes | review, over The Record's filters: a chip on an unindexed column is a sequential scan the surface offers as though it were cheap |
 | the run list is paged and records nothing | perturbation: page on the ingest's clock alone, a tie larger than the page drops its remainder, and record a query row per page, section 2.6 fills with a list nobody reruns |
 | the seated prefix's length is landed and never derived | perturbation: derive it here from the two counts, every row reads the first draw's position as the prefix and every whole-run arm branches one input too late |
-| an authored identity says what it addresses, and a received one is left as the record spelled it | compile-pin on the key types, and perturbation at the schema: drop a kind's domain and a plan takes an arm's identity, which a sequence could not have refused at all |
-| an arm registers at most once | perturbation: register a plan twice, the second pass writes a second staged experiment against one arm and the matrix reads two arms where the operator authored one |
+| an authored identity says what it addresses, and a received one is left as the record spelled it | compile-pin on the key types, and perturbation in `src/store/key.rs`, `a_string_becomes_an_identity_only_when_it_is_spelled_for_its_kind`: take any string as an agent's identity and a setup's is one |
 | a batch runs what it queues in the order it was queued in | perturbation, **owed**: drain by identity or by the state's clock, arms queued in one gesture share a timestamp and the operator's order is lost. **No instrument stands**: section 2.11 has no table and no writer yet, and the act that builds queueing builds both |
-| an arm frees at most one member | perturbation, at the schema: drop the partial index, one arm frees two and registers a sweep whose row carries one member and one value set |
-| an entry states the value its disposition names | perturbation, at the schema: drop the check, an entry says held and carries nothing, which is the absent-not-empty failure moved from the view into the store |
 | the task's verdict is landed and never scored here | perturbation: score a run in this crate, the verdict carries no scorer and the row claims a reading it did not receive |
 | a connection whose credential is not live is refused before its roster is read | perturbation: accept the hello and check the register after, a revoked connector's roster lands before the refusal and a surface renders an agent nobody admitted |
 | one live connection per credential | perturbation: let a second connection replace the first, a credential in two hands displaces the live connector silently and the row reads connected throughout; drop the serialization of admission and revocation, revoke while a hello is between its lookup and its installation, and the revoked credential relays until the next hello; let a stale teardown write disconnected after its replacement was admitted, and the row reads the plane missing while it relays |

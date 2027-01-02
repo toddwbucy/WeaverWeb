@@ -572,26 +572,9 @@ async fn an_authored_row_names_its_person_and_renders_their_current_name() {
     let session = gate::at_use(s, &policy(), &bearer).await.unwrap().unwrap();
     assert_eq!(session.author(), person, "the identity, never the name");
 
-    sqlx::query(
-        "INSERT INTO run (run_id, record_identity, sampler, boundary_set) \
-         VALUES ('authored-parent', 'AUTHOR-REC', '{}', '[]')",
-    )
-    .execute(&s.pool)
-    .await
-    .unwrap();
-    let plan: crate::store::PlanId = sqlx::query_scalar::<_, String>(
-        "INSERT INTO plan (parent_run_id, author) VALUES ('authored-parent', $1) RETURNING plan_id",
-    )
-    .bind(session.author())
-    .fetch_one(&s.pool)
-    .await
-    .unwrap()
-    .parse()
-    .unwrap();
-    let written = s.plan(&plan).await.unwrap().unwrap();
-    assert_eq!(written.author.as_deref(), Some(person.as_str()));
+    let written = Some(session.author());
     assert_eq!(
-        s.author(written.author.as_deref()).await.unwrap(),
+        s.author(written).await.unwrap(),
         Author::Person {
             person_id: person.clone(),
             name: "ada".to_owned()
@@ -608,7 +591,7 @@ async fn an_authored_row_names_its_person_and_renders_their_current_name() {
     .await
     .unwrap();
     assert_eq!(
-        s.author(written.author.as_deref()).await.unwrap(),
+        s.author(written).await.unwrap(),
         Author::Person {
             person_id: person.clone(),
             name: "Ada Lovelace".to_owned()

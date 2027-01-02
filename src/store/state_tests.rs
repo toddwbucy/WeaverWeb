@@ -21,7 +21,7 @@ use crate::state_value::{ENTRIES_MOST, Shape, written};
 use crate::store::audit::Target;
 use crate::store::state::{
     self, CONFIRM, DECLARE, DISCARD, DRAFT, FromClaude, PersonSource, RETIRE, REVISE, Revision,
-    SeedEntry, Source, Wrote,
+    Source, Wrote,
 };
 use crate::store::test_rows::session_of;
 use crate::store::{AgentId, Store};
@@ -679,7 +679,7 @@ async fn a_confirmed_changes_draft_names_the_person_who_confirmed_it() {
 /// **A retired entry's held change is offered no more, and a turn's file
 /// lands nothing once its person's authority is gone** (Spec 6.4;
 /// CodeRabbit on #416): retired, the entry's open change leaves the agent's
-/// open list, which Seed's held gate and the page read, and its discard is
+/// open list, which the install's held gate and the page read, and its discard is
 /// unknown; with the turn's person disabled, a file's item over the head
 /// lands no draft and is held nowhere, and the file's row says so.
 ///
@@ -784,40 +784,41 @@ async fn a_seeds_record_holds_digests_alone_and_the_tables_are_append_only() {
         )
         .await
         .unwrap();
-    let entry = |id: &str, key: &str, text: &str| SeedEntry {
-        entry_id: id.to_owned(),
-        entry_version: 1,
-        draft_version: 1,
-        key: key.to_owned(),
-        sha256: written(text).unwrap().sha256(),
-        bytes: text.len() as i32,
-    };
+    // **By statement**, since no code writes a seed any more.
     let prompt = crate::link::admin_service::sha256_hex(b"Be brief.");
-    let twice = s
-        .state_seed_record(
-            &first,
-            &karl,
-            &ada,
-            (1, &prompt, 9),
-            &[
-                entry(&notes, "notes", "\"n\""),
-                entry(&notes, "again", "\"n\""),
-            ],
-        )
-        .await;
-    assert!(twice.is_err(), "an entry sent twice was recorded");
-    s.state_seed_record(
-        &first,
-        &karl,
-        &ada,
-        (1, &prompt, 9),
-        &[
-            entry(&verbs, "verbs", "[]"),
-            entry(&notes, "notes", "\"n\""),
-        ],
+    sqlx::query(
+        "INSERT INTO state_seed (first_record, agent_id, person_id, prompt_version, \
+         prompt_sha256, prompt_bytes, entries) VALUES ($1, $2, $3, 1, $4, 9, 2)",
     )
+    .bind(&first)
+    .bind(karl.as_str())
+    .bind(&ada)
+    .bind(&prompt)
+    .execute(&s.pool)
     .await
     .unwrap();
+    let entry = async |ordinal: i32, id: &str, key: &str, text: &str| {
+        sqlx::query(
+            "INSERT INTO state_seed_entry (first_record, ordinal, entry_id, entry_version, \
+             draft_version, key, sha256, bytes) VALUES ($1, $2, $3, 1, 1, $4, $5, $6)",
+        )
+        .bind(&first)
+        .bind(ordinal)
+        .bind(id)
+        .bind(key)
+        .bind(written(text).unwrap().sha256())
+        .bind(text.len() as i32)
+        .execute(&s.pool)
+        .await
+    };
+    entry(0, &verbs, "verbs", "[]").await.unwrap();
+    entry(1, &notes, "notes", "\"n\"").await.unwrap();
+    for (id, key) in [(&notes, "again"), (&verbs, "notes")] {
+        assert!(
+            entry(2, id, key, "\"n\"").await.is_err(),
+            "an entry or a key sent twice was recorded"
+        );
+    }
     sqlx::query("INSERT INTO state_seed_answer (first_record, save_point) VALUES ($1, $2)")
         .bind(&first)
         .bind("seeded-1")

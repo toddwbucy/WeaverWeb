@@ -39,19 +39,10 @@
 //!   standing now; Confirm lands it over that head, Discard sets it aside,
 //!   each a plain form in the same order, its first record naming the held
 //!   change. It never lands by itself.
-//! - **Seed** (child 5, `seed`): one button, the person's alone, sending
-//!   the system prompt's latest saved version and every live entry's head
-//!   through admin-con's `seed_state` (the operator contract's section
-//!   8.14, version 6), offered only where every condition holds and each
-//!   refusal said, the frame's length beside it, and beside it that a seed
-//!   replaces all of the agent's state.
 
-mod seed;
-pub(crate) use seed::heads as seed_heads;
-pub use seed::{
-    ENTRIES_REFUSED, NOT_THE_SEED_FORM, SEED_ACTION, SEED_NOT_CONFIRMED, SEED_PATH, SEED_STALE,
-    carried, parse_seed, refusal_said as seed_refusal_said, why as seed_why,
-};
+mod heads;
+pub(crate) use heads::heads;
+pub use heads::{ENTRIES_REFUSED, refusal_said as install_refused_said, why as heads_why};
 
 use askama::Template;
 use axum::Router;
@@ -144,8 +135,6 @@ pub const GONE: &str =
 pub const NONE_DECLARED: &str = "No entry is declared yet.";
 /// An entry with no value saved.
 pub const NO_VALUE: &str = "No value saved yet.";
-/// Beside Seed: what a seed does (WeaverAgent's planned answer 4).
-pub const SEED_REPLACES: &str = "A seed replaces all of the agent's state: its system prompt and every entry, written in one act while the agent is unloaded.";
 /// A write's outcome where the page could not be read again after it.
 pub const NOT_READ_AGAIN: &str = "The entries could not be read again; read the page again.";
 
@@ -154,15 +143,23 @@ pub const NOT_READ_AGAIN: &str = "The entries could not be read again; read the 
 /// the loop open in it, where a loop is saved and installed.
 const RETIRED_LOOP_PATH: &str = "/agents/{agent}/loop/{*rest}";
 
+/// **Seed's old address**, which a page without its module left in the address
+/// bar: it leads to the agent's database.
+const RETIRED_SEED_PATH: &str = "/agents/{agent}/prepare/seed";
+
 /// The page's routes and the system prompt box's, merged into the reading
 /// surface's.
 pub fn routes(seams: Seams) -> Router<Store> {
     let (declare_seams, entry_seams) = (seams.clone(), seams.clone());
-    let (draft_seams, held_seams, state_seed_seams) = (seams.clone(), seams.clone(), seams.clone());
+    let (draft_seams, held_seams) = (seams.clone(), seams.clone());
     let (prompt_seams, seed_seams, restore_seams) = (seams.clone(), seams.clone(), seams.clone());
     let (prompt_save_seams, loop_seams) = (seams.clone(), seams);
     Router::new()
         .route(RETIRED_LOOP_PATH, axum::routing::get(to_the_loop))
+        .route(
+            RETIRED_SEED_PATH,
+            axum::routing::get(|Path(agent): Path<String>| async move { moved(&agent, None) }),
+        )
         .route(
             LOOP_ADDRESS,
             axum::routing::get(
@@ -228,18 +225,6 @@ pub fn routes(seams: Seams) -> Router<Store> {
                       body: Bytes| {
                     let seams = held_seams.clone();
                     async move { held_act(store, &seams, headers, agent, held, body).await }
-                },
-            ),
-        )
-        .route(
-            SEED_PATH,
-            axum::routing::post(
-                move |State(store): State<Store>,
-                      headers: HeaderMap,
-                      Path(agent): Path<String>,
-                      body: Bytes| {
-                    let seams = state_seed_seams.clone();
-                    async move { seed::seed(store, &seams, headers, agent, body).await }
                 },
             ),
         )
@@ -480,8 +465,6 @@ struct Said {
     /// A refused value as posted, at its entry, and whether the head moved
     /// under it, so its box draws the difference and Confirm.
     drafting: Option<(String, Drafted, bool)>,
-    /// A seed's outcome, said in the Seed pane.
-    seed: Option<String>,
     /// **The entry selected for Claude Code**, by its identity, from the
     /// page's query: the panel's tie where it is one of the entries drawn.
     tie: Option<String>,
@@ -691,14 +674,7 @@ struct Page {
     /// **The Claude Code panel** (Spec 6.3, 6.4), shared with the agent's Claude
     /// Code page.
     claude: ClaudePanel,
-    s: seed::SeedView,
     e: EntriesView,
-}
-
-#[derive(Template)]
-#[template(path = "prepare_seed_fragment.html")]
-struct SeedFragment {
-    s: seed::SeedView,
 }
 
 #[derive(Template)]
@@ -932,7 +908,7 @@ fn held_view(held: &Held, head: Option<&Draft>) -> HeldView {
 /// The agent full, in one sentence.
 pub fn full_said() -> String {
     format!(
-        "The agent has {ENTRIES_MOST} live entries, the most a seed carries: retire one to declare another."
+        "The agent has {ENTRIES_MOST} live entries, the most an install carries: retire one to declare another."
     )
 }
 
@@ -1014,7 +990,7 @@ fn to_the_cycle(agent: &str) -> Response {
 
 /// **The agent page with its database open** (`GET
 /// /agents/{agent}/loop?database=open`, Spec 6.3), what the Prepare state
-/// page drew: the system prompt box, the entries and Seed, an `entry`
+/// page drew: the system prompt box and the entries, an `entry`
 /// member selecting an entry for Claude Code.
 pub async fn database(
     store: Store,
@@ -1038,7 +1014,7 @@ pub async fn database(
 }
 
 /// **The rule under Claude Code's title on this page** (Spec 6.4).
-pub const CLAUDE_RULES: &str = "Prepares this agent's state and edits its loop's files: a change of state lands as the entry's next draft or is held here for you. Nothing reaches the agent until you press Seed, or save a version of the loop, install it and load the agent.";
+pub const CLAUDE_RULES: &str = "Prepares this agent's state and edits its loop's files: a change of state lands as the entry's next draft or is held here for you. Nothing reaches the agent until you press Install state, or save a version of the loop, install it and load the agent.";
 
 /// **The page, or the entries' box where htmx asked, read for a reader**
 /// at `status` with `said`: a person without a grant meets the unknown
@@ -1051,8 +1027,7 @@ async fn answered(
     status: StatusCode,
     said: Said,
 ) -> Response {
-    let wrote = said.outcome.clone().or_else(|| said.seed.clone());
-    let seed_said = said.seed.clone();
+    let wrote = said.outcome.clone();
     let (session, id, roles) = match readable(store, &seams.policy, headers, agent).await {
         Ok(read) => read,
         Err(answer) => return answer,
@@ -1073,25 +1048,6 @@ async fn answered(
         id,
         may_write: granted.contains(WRITE_LINE),
     };
-    let seeding = seed_said.is_some();
-    let s = match seed::seed_view(
-        store,
-        &seams.asker,
-        &reader.person,
-        &reader.id,
-        seams.cfg.install_state,
-        seed_said,
-    )
-    .await
-    {
-        Ok(s) => s,
-        Err(e) => return not_read(status, wrote, e),
-    };
-    // **A seed answers in its own pane** where htmx asked, the entries
-    // standing as they were.
-    if seeding && headers.contains_key("hx-request") {
-        return finished(status, SeedFragment { s }.render());
-    }
     let tie_entry = said.tie.clone();
     let part = said.part.clone();
     let mut e = match entries_view(store, agent, &reader, said).await {
@@ -1139,10 +1095,6 @@ async fn answered(
     };
     let (chrome, setup, conversation) = match read.await {
         Ok(read) => read,
-        Err(err) if seeding => {
-            tracing::error!("the Prepare state page's chrome could not be read: {err:#}");
-            return finished(status, SeedFragment { s }.render());
-        }
         Err(err) if e.outcome.is_some() || e.rows.iter().any(|r| r.said.is_some()) => {
             // **A write's outcome is never lost to the page's chrome**: it
             // is said in the box alone where the chrome cannot be read.
@@ -1174,7 +1126,6 @@ async fn answered(
                 TurnPage::Prepare,
             )
             .held_by_hooks(super::claude_conversation::hooks_hold(store, agent).await),
-            s,
             e,
         }
         .render(),
@@ -1521,7 +1472,7 @@ pub async fn revise(
                 StatusCode::OK,
                 // It stands on the page until the entries are read again, so it
                 // says nothing of the key, which a new entry may hold by then.
-                format!("Retired {key}: this entry has left the page and the seed."),
+                format!("Retired {key}: this entry has left the page and the next install."),
                 false,
             )),
             Wrote::Done(version) => Some((

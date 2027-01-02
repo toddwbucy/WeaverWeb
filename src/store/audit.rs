@@ -371,13 +371,11 @@ impl FirstRecord {
 }
 
 /// **Which act's save point an `ok` outcome keeps** (Spec 7.9, 7.12): the
-/// tables' install, the state's install or the state's seed, each whose
-/// answer at exit 0 the door has checked names one.
+/// tables' install or the state's install, each whose answer at exit 0 the door has checked names one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SavePointOf {
     Tables,
     StateInstall,
-    StateSeed,
 }
 
 impl SavePointOf {
@@ -390,9 +388,6 @@ impl SavePointOf {
             SavePointOf::StateInstall => {
                 "INSERT INTO state_install_answer (first_record, save_point) VALUES ($1, $2)"
             }
-            SavePointOf::StateSeed => {
-                "INSERT INTO state_seed_answer (first_record, save_point) VALUES ($1, $2)"
-            }
         }
     }
 
@@ -404,9 +399,6 @@ impl SavePointOf {
             }
             SavePointOf::StateInstall => {
                 "SELECT save_point FROM state_install_answer WHERE first_record = $1"
-            }
-            SavePointOf::StateSeed => {
-                "SELECT save_point FROM state_seed_answer WHERE first_record = $1"
             }
         }
     }

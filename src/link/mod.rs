@@ -51,7 +51,6 @@ pub mod replay_crossing;
 pub mod request;
 mod rest;
 pub mod state_install;
-pub mod state_seed;
 pub mod transfers;
 pub mod verbs;
 

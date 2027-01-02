@@ -428,6 +428,8 @@ async fn reading_the_grants_again_loses_no_contact() {
     let Some((rig, laid, karl, session)) = granted(&[], true).await else {
         return;
     };
+    // The press is answered only once the connection is admitted.
+    ceiling_of(&rig, &karl, 0).await;
     let (_, first) = row(&rig, &karl).await;
     laid.service
         .with(|s| s.grants = Grants::List(FIFTEEN.iter().map(|g| (*g).to_owned()).collect()));

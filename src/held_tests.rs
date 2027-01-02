@@ -273,7 +273,7 @@ async fn a_hold_shows_what_its_record_carries() {
 
 /// **Each button is disabled with why where a condition fails** (Spec
 /// 6.3): the ceiling not naming its line, apart for each; the person's
-/// grant not carrying it.
+/// grant not carrying it; admin-con away, said before both.
 ///
 /// Perturbation (measured 2026-12-16): drop the ceiling's check in
 /// `held::why_not`, and Refuse is drawn outside the ceiling.
@@ -303,6 +303,20 @@ async fn each_button_is_disabled_with_why_where_a_condition_fails() {
         decoded(column).contains("your roles on this agent do not carry release-turn"),
         "{column}"
     );
+
+    drop(o.admin_con);
+    let until = tokio::time::Instant::now() + SOON;
+    while o.rig.listener.admitted(&o.karl.parse().unwrap()) {
+        assert!(tokio::time::Instant::now() < until, "still admitted");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let path = format!("/agents/{}/held", o.karl);
+    let (_, _, panel) = send_as(&o.rig.app, "GET", &path, None, &o.bea_session).await;
+    assert!(button(&panel, "Release").contains("disabled"));
+    let away = decoded(&panel)
+        .matches(crate::surfaces::ADMIN_CON_AWAY)
+        .count();
+    assert_eq!(away, 2, "each button's reason: {panel}");
 }
 
 /// **The chat re-fetches the panel, and the banners carry the hold**

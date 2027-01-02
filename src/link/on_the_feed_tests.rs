@@ -233,13 +233,14 @@ async fn a_verb_still_draining_at_a_stop_is_answered_not_started() {
     let waits = person.person_id.clone();
     // A connection reads how often it says so as it opens.
     a.close_the_door().await;
-    let shown = server_shows(&a.lab, &a.id).await.len();
+    // The close's own `show` is asked after the row says the door closed.
+    wait_shows(&a.lab, &a.id, 3).await;
     let service = a.feed.service.clone();
     service
         .fake
         .with(|s| s.feed_idle = Duration::from_secs(600));
     a.open_the_door().await;
-    wait_shows(&a.lab, &a.id, shown + 1).await;
+    wait_shows(&a.lab, &a.id, 4).await;
     a.feed.event(1, "turn.started");
     a.feed.sent().await;
     let before = service.ran().len();

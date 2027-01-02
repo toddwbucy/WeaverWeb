@@ -10,7 +10,7 @@
 use axum::http::StatusCode;
 
 use crate::admin_tests::{send_as, signed_in};
-use crate::agents_tests::Connector;
+use crate::agents_tests::{next_frame, nothing_asked};
 use crate::host;
 use crate::link::frames::{FromClient, ToClient, VerbFault, VerbOutcome, capability};
 use crate::page_words::decoded;
@@ -23,7 +23,7 @@ use crate::surfaces::cycle_tables::{
 };
 use crate::surfaces::tables::{INSTALL_STALE, INSTALL_UNCHECKED, INSTALL_UNKEPT, why};
 use crate::traceview::TraceEvent;
-use crate::verbs_tests::{Operated, operated_saying};
+use crate::verbs_tests::{Operated, audited, operated_saying};
 
 const CEILING: [&str; 2] = ["show", "install-tables"];
 
@@ -54,35 +54,6 @@ async fn rig_on(o: Operated) -> Option<(Operated, String)> {
     row(&o, &moved, "node", "1", r#"{"id":1,"label":"a"}"#).await;
     laid(&o, &moved).await;
     Some((o, moved))
-}
-
-/// The next frame admin-con receives, past any acknowledgement.
-async fn next_frame(c: &mut Connector) -> ToClient {
-    loop {
-        match c.recv().await {
-            Some(ToClient::Ack { .. }) => {}
-            Some(frame) => return frame,
-            None => panic!("no frame reached admin-con"),
-        }
-    }
-}
-
-/// No frame but acknowledgements reaches admin-con within its bound.
-async fn nothing_asked(c: &mut Connector) {
-    while let Some(frame) = c.recv().await {
-        assert!(
-            matches!(frame, ToClient::Ack { .. }),
-            "a frame left the server: {frame:?}"
-        );
-    }
-}
-
-async fn audited(o: &Operated) -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM audit WHERE target_id = $1")
-        .bind(&o.karl)
-        .fetch_one(&o.rig.store().pool)
-        .await
-        .unwrap()
 }
 
 async fn column(o: &Operated, app: &axum::Router, session: &str, open: &str) -> String {

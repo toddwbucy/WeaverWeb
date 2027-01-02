@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use axum::http::StatusCode;
 
 use crate::admin_tests::{send_as, signed_in};
-use crate::agents_tests::Connector;
+use crate::agents_tests::{next_frame, nothing_asked};
 use crate::cycle::{Recorded, channels};
 use crate::host;
 use crate::link::frames::{FromClient, ToClient, VerbFault, VerbOutcome, capability};
@@ -34,42 +34,12 @@ fn heading(what: &str) -> String {
     format!("<h1>{what}</h1>")
 }
 use crate::traceview::TraceEvent;
-use crate::verbs_tests::{Operated, operated_saying, operated_saying_with};
+use crate::verbs_tests::{Operated, audited, operated_saying, operated_saying_with};
 
 const CEILING: [&str; 2] = ["show", "set-conversation"];
 
 async fn rig() -> Option<Operated> {
     operated_saying(&CEILING, &[capability::CONVERSATION]).await
-}
-
-/// The next frame admin-con receives, past any acknowledgement.
-async fn next_frame(c: &mut Connector) -> ToClient {
-    loop {
-        match c.recv().await {
-            Some(ToClient::Ack { .. }) => {}
-            Some(frame) => return frame,
-            None => panic!("no frame reached admin-con"),
-        }
-    }
-}
-
-/// No frame but acknowledgements reaches admin-con within its bound.
-async fn nothing_asked(c: &mut Connector) {
-    while let Some(frame) = c.recv().await {
-        assert!(
-            matches!(frame, ToClient::Ack { .. }),
-            "a frame left the server: {frame:?}"
-        );
-    }
-}
-
-/// The audit's rows naming the agent.
-async fn audited(o: &Operated) -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM audit WHERE target_id = $1")
-        .bind(&o.karl)
-        .fetch_one(&o.rig.store().pool)
-        .await
-        .unwrap()
 }
 
 /// The agent's stored `routes` rows, one per position.

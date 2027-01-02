@@ -1790,12 +1790,12 @@ async fn drop_adapter(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     const COMMIT: &str = "27b350a791e81d9a4d1ddca1c49282e9ec533768";
 
-    fn fields(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pub(in crate::surfaces::setup) fn fields(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         pairs
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))

@@ -24,7 +24,8 @@ fn arrived() -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 11, 17, 9, 5, 0).unwrap()
 }
 
-fn edited(edit: impl FnOnce(&mut Value)) -> String {
+/// The example with one edit made on its parsed value.
+pub(crate) fn edited(edit: impl FnOnce(&mut Value)) -> String {
     let mut value: Value = serde_json::from_str(EXAMPLE).unwrap();
     edit(&mut value);
     serde_json::to_string(&value).unwrap()

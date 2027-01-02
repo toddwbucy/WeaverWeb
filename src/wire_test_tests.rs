@@ -22,6 +22,7 @@ use crate::claude::asks::{Answer, TestState};
 use crate::claude::fixtures;
 use crate::claude::service;
 use crate::claude::tester::{self, Limits, Tester, TesterConfig};
+use crate::claude_tests::refused;
 
 /// The first `python3` on the test's `PATH`. A test of the runner needs a
 /// Python and fails without one, never passing by skipping.
@@ -231,13 +232,6 @@ fn tested(answer: Answer) -> (TestState, Option<i32>, u64, String, u64) {
             ..
         } => (state, exit, millis, output, output_bytes),
         other => panic!("not tested: {other:?}"),
-    }
-}
-
-fn refused(answer: &Answer) -> &str {
-    match answer {
-        Answer::Refused { word, .. } => word,
-        other => panic!("not refused: {other:?}"),
     }
 }
 

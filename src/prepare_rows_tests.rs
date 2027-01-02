@@ -141,7 +141,7 @@ pub(crate) fn row_form(staged: &str, row: &str, read: i64, fields: &[(&str, &str
 }
 
 /// A request, its body's entities decoded.
-async fn plain(
+pub(crate) async fn plain(
     o: &Operated,
     method: &str,
     uri: &str,
@@ -216,7 +216,7 @@ type Record = (String, Option<String>, Option<String>);
 
 /// The rows' records: each action, its outcome and its refusal, oldest
 /// first.
-async fn records(o: &Operated) -> Vec<Record> {
+pub(crate) async fn records(o: &Operated) -> Vec<Record> {
     sqlx::query_as(
         "SELECT action, outcome, refusal FROM audit WHERE target_kind = 'state_row' \
          ORDER BY at, audit_id",
@@ -226,7 +226,7 @@ async fn records(o: &Operated) -> Vec<Record> {
     .unwrap()
 }
 
-fn record(action: &str, outcome: Option<&str>, refusal: Option<&str>) -> Record {
+pub(crate) fn record(action: &str, outcome: Option<&str>, refusal: Option<&str>) -> Record {
     (
         action.to_owned(),
         outcome.map(str::to_owned),

@@ -12,10 +12,11 @@
 use axum::http::StatusCode;
 
 use crate::admin_tests::{send_as, signed_in};
-use crate::agents_tests::Connector;
+use crate::agents_tests::{next_frame, nothing_asked};
+use crate::cycle_loops_tests::answer;
 use crate::host;
 use crate::link::admin_service::sha256_hex;
-use crate::link::frames::{FromClient, Plane, ToClient, VerbOutcome, capability};
+use crate::link::frames::{FromClient, Plane, ToClient, capability};
 use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::store::audit::{PersonMethod, Principal, Target};
@@ -38,44 +39,11 @@ fn karl(o: &Operated) -> AgentId {
     o.karl.parse().unwrap()
 }
 
-/// The next frame admin-con receives, past any acknowledgement.
-async fn next_frame(c: &mut Connector) -> ToClient {
-    loop {
-        match c.recv().await {
-            Some(ToClient::Ack { .. }) => {}
-            Some(frame) => return frame,
-            None => panic!("no frame reached admin-con"),
-        }
-    }
-}
-
-/// No frame but acknowledgements reaches admin-con within its bound.
-async fn nothing_asked(c: &mut Connector) {
-    while let Some(frame) = c.recv().await {
-        assert!(
-            matches!(frame, ToClient::Ack { .. }),
-            "a frame left the server: {frame:?}"
-        );
-    }
-}
-
 /// **Admin's answer to the staged install of `TEXT`**, in the shape the
 /// listener's landing reads.
 fn installed() -> serde_json::Value {
     serde_json::json!({"kind": "loop_installed", "sha256": sha256_hex(TEXT.as_bytes()),
         "bytes": TEXT.len(), "name": "triage", "max_decodes": 3})
-}
-
-fn answer(verb: &str, exit: i32, answer: serde_json::Value) -> VerbOutcome {
-    VerbOutcome {
-        verb: verb.into(),
-        agent: "karl".into(),
-        exit_code: Some(exit),
-        answer: Some(answer),
-        raw_stdout: None,
-        stderr: None,
-        took: None,
-    }
 }
 
 /// **The agent switched to the hooks by ada**, through the switch's own

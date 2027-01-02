@@ -1,6 +1,6 @@
 The masthead is the server's bar on every page, in two rows: on top, brand, the agent switcher, four tabs, the open-alert count, the settings, who is signed in and sign out; beneath, the sub-tabs of the page's tab. Under both rows, an availability banner for each plane the server cannot reach.
 
-- The consumer provides the current agent's name (in `id`, inside `.agent-switch`), the pages the person's grants reach, the open-alert count and the person's name and highest role.
+- The consumer provides the pages the person's grants reach, the open-alert count and the person's name and highest role.
 - The current page is `.here`: `fg` with an `accent` underline. Every other link is `dim`.
 - The alert count is a `.status.fail` pill only when it is above zero; at zero it is not shown. It is a status, not a tab: it stands at the right, before the settings, and links to the agents.
 - The availability banner (`.unavailable`) is `accent-soft` on a `line` rule and names the agent, the plane's connector and since when, in the words the server uses: "agent unavailable, admin-con down", "turns unavailable, gate-con down".

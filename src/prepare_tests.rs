@@ -15,10 +15,10 @@ use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use tower::ServiceExt;
 
-use crate::admin_tests::{send_as, signed_in};
 use crate::host;
 use crate::page_words::decoded;
-use crate::passkeys_tests::{ORIGIN, authenticator};
+use crate::passkeys_tests::ORIGIN;
+use crate::prepare_schema_tests::{plain, prepared};
 use crate::state_value::{ENTRIES_MOST, NOT_A_KEY, Shape};
 use crate::store::AgentId;
 use crate::store::state::{DECLARE, DRAFT, NOT_A_SENTENCE, PersonSource, REVISE};
@@ -27,19 +27,7 @@ use crate::surfaces::prepare::{
     NO_VALUE, NONE_DECLARED, NOT_A_SHAPE, NOT_GRANTED, NOT_THE_FORM, OBSERVER_SAID, SEED_REPLACES,
     full_said, seed_why,
 };
-use crate::verbs_tests::{Operated, operated};
-
-/// karl operated, bea holding `operator` on it, cay `observer`, and dee a
-/// person holding no grant on it: the rig and the two sessions added.
-async fn prepared() -> Option<(Operated, String, String)> {
-    let o = operated(&["show"]).await?;
-    let s = o.rig.store().clone();
-    let (cay, cay_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "cay").await;
-    let granted = host::grant_add(&s, &cay, "observer", Some(&o.karl), None).await;
-    assert!(granted.ok, "{}", granted.value);
-    let (_, dee_session) = signed_in(&o.rig.app, &s, &mut authenticator(), "dee").await;
-    Some((o, cay_session, dee_session))
-}
+use crate::verbs_tests::Operated;
 
 /// A post as htmx makes it.
 async fn htmx(
@@ -67,18 +55,6 @@ async fn htmx(
         headers,
         decoded(std::str::from_utf8(&bytes).unwrap()),
     )
-}
-
-/// A plain request, its body's entities decoded.
-async fn plain(
-    app: &axum::Router,
-    method: &str,
-    uri: &str,
-    form: Option<String>,
-    session: &str,
-) -> (StatusCode, HeaderMap, String) {
-    let (status, headers, body) = send_as(app, method, uri, form, session).await;
-    (status, headers, decoded(&body))
 }
 
 /// The page's address for `agent`: the agent page with its database open

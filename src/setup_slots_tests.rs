@@ -9,12 +9,11 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 
-use crate::admin_tests::send_as;
 use crate::box_report::Kept;
 use crate::enrollment_tests::version_of;
 use crate::hugging_face::pull::HOLD_AFTER_HASH;
 use crate::setup_models_tests::{ended, pick, post_pick, rig_boxed, setup_of};
-use crate::setup_tests::{Rig, begin, paired};
+use crate::setup_tests::{Rig, another_setup, fragment};
 use crate::store::Store;
 
 type Held = Arc<(AtomicBool, AtomicBool)>;
@@ -44,13 +43,6 @@ async fn reached(held: &Held) {
 /// A repository's directory in the cache.
 fn repository_dir(cache: &std::path::Path, repository: &str) -> PathBuf {
     cache.join(format!("models--{}", repository.replace('/', "--")))
-}
-
-async fn another_setup(rig: &Rig, ada: &str, name: &str) -> String {
-    let (_, _, setup) = begin(rig.store(), ada, name).await;
-    let setup = setup.unwrap();
-    paired(rig.store(), &setup).await;
-    setup
 }
 
 /// The decoder of `setup` picked from `repository` as `choice`: its pull.
@@ -90,13 +82,6 @@ async fn becomes(s: &Store, pull: &str, want: &str) {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     panic!("{pull} is {}, never {want}", state(s, pull).await);
-}
-
-async fn fragment(rig: &Rig, setup: &str, session: &str) -> String {
-    let uri = format!("/setup/{setup}/models/pull");
-    let (status, _, body) = send_as(&rig.app, "GET", &uri, None, session).await;
-    assert!(status.is_success(), "{status}: {body}");
-    body.replace("&#39;", "'")
 }
 
 /// **Three pulls download at once at the default, and a fourth waits

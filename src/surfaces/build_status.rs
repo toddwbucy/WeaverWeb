@@ -100,12 +100,7 @@ pub async fn set(headers: HeaderMap, Form(ask): Form<BuildStatusAsk>) -> Respons
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn headers(cookie: &str) -> HeaderMap {
-        let mut headers = HeaderMap::new();
-        headers.insert(header::COOKIE, HeaderValue::from_str(cookie).unwrap());
-        headers
-    }
+    use crate::surfaces::gate_tests::headers;
 
     /// **The choice is read from its cookie alone**, and anything but
     /// `shown` reads as off.

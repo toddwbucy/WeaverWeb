@@ -22,6 +22,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::sync::watch;
 
+use crate::agents_tests::next_frame;
 use crate::claude::client::{Client, ServiceUids};
 use crate::claude::config::{ClaudeConfig, Mode};
 use crate::claude::hooks_folder::{access_list, tag};
@@ -30,15 +31,11 @@ use crate::claude::service::{self, Service};
 use crate::claude_code_tests::{Fake, post_form, tested_answers};
 use crate::hooks::door::{self, Door};
 use crate::hooks::{Answer, HooksPerson, NOT_PAIRED, notes};
+use crate::hooks_folder_tests::own;
 use crate::host;
 use crate::store::hooks::Path as HeldPath;
 use crate::store::key::AgentId;
 use crate::verbs_tests::{Operated, operated};
-
-fn own() -> u32 {
-    // SAFETY: `getuid` reads the process's uid and cannot fail.
-    unsafe { libc::getuid() }
-}
 
 /// The operator's account in the folder's access lists.
 fn operator() -> u32 {
@@ -1417,17 +1414,6 @@ async fn a_link_left_in_the_folder_refuses_the_switch_to_the_column() {
 
 /// A wire file for these tests, no agent's loop.
 const WIRE: &str = "def on_turn(board, text):\n    return text\n";
-
-/// The next frame admin-con receives, past any acknowledgement.
-async fn next_frame(c: &mut crate::agents_tests::Connector) -> crate::link::frames::ToClient {
-    loop {
-        match c.recv().await {
-            Some(crate::link::frames::ToClient::Ack { .. }) => {}
-            Some(frame) => return frame,
-            None => panic!("no frame reached admin-con"),
-        }
-    }
-}
 
 #[tokio::test]
 async fn a_save_loop_saves_the_file_where_the_head_is_the_one_named() {

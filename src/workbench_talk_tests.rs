@@ -17,7 +17,7 @@ use crate::passkeys_tests::authenticator;
 use crate::traceview::parse_line;
 use crate::verbs_tests::{
     Operated, SAID, answer, assert_fragment, close, dial_gate, no_frame, operated, operated_with,
-    says_loaded, send_hx, take_turn, take_verb,
+    says_loaded, send_hx, state_is, take_turn, take_verb,
 };
 use crate::workbench_tests::drawn;
 
@@ -38,16 +38,6 @@ fn landed_in(o: &Operated, run: &str, seq: u64, turn: Option<&str>, kind: &str, 
 
 fn text(words: &str) -> Value {
     json!({"content": [{"type": "text", "text": words}]})
-}
-
-/// karl's load state, as an opening's `show` would have left it.
-async fn state_is(o: &Operated, state: &str) {
-    sqlx::query("UPDATE agent SET load_state = $2 WHERE agent_id = $1")
-        .bind(&o.karl)
-        .bind(state)
-        .execute(&o.rig.store().pool)
-        .await
-        .unwrap();
 }
 
 async fn talk(o: &Operated, session: &str) -> String {

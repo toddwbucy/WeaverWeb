@@ -26,7 +26,7 @@ fn passage(file: &str, lines: &str) -> &'static str {
 }
 
 /// The passage's lines, trimmed, its doc comments and comments left out.
-fn code(text: &str) -> Vec<&str> {
+pub(super) fn code(text: &str) -> Vec<&str> {
     text.lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with("//"))
@@ -128,7 +128,7 @@ fn whole() -> Value {
 }
 
 /// The file a document derives, as text and read as TOML.
-fn file_of(value: &Value) -> (String, toml::Table) {
+pub(super) fn file_of(value: &Value) -> (String, toml::Table) {
     let document = Document::parse(value).unwrap_or_else(|e| panic!("{e}"));
     let text = agent_toml(
         &document,

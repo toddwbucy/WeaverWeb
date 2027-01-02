@@ -38,6 +38,7 @@ use crate::hugging_face::cache::Cache;
 use crate::hugging_face::pull::{Puller, Settings};
 use crate::hugging_face::{Client, RepoFile, RepoId};
 use crate::passkeys_tests::{ORIGIN, app, authenticator, passkeys};
+use crate::setup_models_tests::git_blob_id;
 use crate::store::Store;
 use crate::store::admin::Refusal;
 use crate::store::audit::{PersonMethod, Principal, Target};
@@ -62,13 +63,6 @@ fn hex(d: ring::digest::Digest) -> String {
 
 fn sha256(bytes: &[u8]) -> String {
     hex(ring::digest::digest(&ring::digest::SHA256, bytes))
-}
-
-fn git_blob_id(bytes: &[u8]) -> String {
-    let mut c = ring::digest::Context::new(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY);
-    c.update(format!("blob {}\0", bytes.len()).as_bytes());
-    c.update(bytes);
-    hex(c.finish())
 }
 
 /// What a fake was asked: its path, whether `Authorization` came, and the

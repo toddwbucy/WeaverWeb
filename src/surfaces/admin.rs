@@ -1,7 +1,6 @@
 //! conforms: web-an-admins-write-to-a-person-is-checked-in-its-transaction
 //! conforms: web-an-admin-write-runs-from-its-first-record-to-its-outcome-in-a-task-the-request-cannot-cancel
 //! conforms: web-an-admin-writes-step-four-is-bounded-from-its-place-until-its-commit-is-sent-never-sends-one-past-it-and-runs-to-its-end-once-it-has
-//! conforms: web-the-retired-screens-answer-not-found
 //!
 //! **An admin's writes to persons** (Spec 2.13; act 11, PR 5a): the page
 //! that lists every person, and enrolling, issuing a token, disabling,

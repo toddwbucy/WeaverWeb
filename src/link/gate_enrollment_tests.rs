@@ -28,7 +28,8 @@ use super::key_config::{AdoptRefused, Adopting, AnswerFile};
 use super::listener::{Act, LoopInstall, VerbError};
 use super::register::{CredentialState, Enrolling, GateNotEnrolled};
 use super::tests::{
-    Fake, Lab, Registered, SOON, lab_config, person_as, position, saved_install, show_answer,
+    Fake, Lab, Registered, SOON, lab_config, nothing_sent, person_as, position, saved_install,
+    show_answer,
 };
 use crate::store::AgentId;
 use crate::store::audit::{PersonMethod, Principal as AuditPrincipal, Target};
@@ -111,13 +112,6 @@ async fn in_time<T>(both: impl std::future::Future<Output = T>) -> T {
     tokio::time::timeout(SOON, both)
         .await
         .expect("the install and its enrollment ended in time")
-}
-
-/// Nothing arrives on the fake within a short wait.
-async fn nothing_sent(fake: &mut Fake) {
-    if let Ok(frame) = tokio::time::timeout(Duration::from_millis(300), fake.recv()).await {
-        panic!("nothing was to reach admin-con, got {frame:?}");
-    }
 }
 
 /// admin's answer to `verb` on `agent`, exiting `exit_code` with `answer`.

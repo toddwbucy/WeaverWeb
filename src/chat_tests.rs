@@ -41,7 +41,7 @@ async fn read(o: &Operated) -> String {
 }
 
 /// The agent's chat alone, the right column.
-fn chat_of(page: &str) -> &str {
+pub(crate) fn chat_of(page: &str) -> &str {
     page.split("id=\"chat\"")
         .nth(1)
         .and_then(|r| r.split("</aside>").next())

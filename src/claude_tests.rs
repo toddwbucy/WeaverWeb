@@ -297,7 +297,7 @@ impl Rig {
     }
 }
 
-fn refused(answer: &Answer) -> &str {
+pub(crate) fn refused(answer: &Answer) -> &str {
     match answer {
         Answer::Refused { word, .. } => word,
         other => panic!("not refused: {other:?}"),

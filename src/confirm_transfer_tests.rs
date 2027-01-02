@@ -24,6 +24,7 @@ use crate::setup_tests::{Rig, audited};
 use crate::workbench_build_tests::{parts, read_again, until};
 use crate::workbench_tests::open_step;
 
+use crate::admin_tests::person_named;
 use crate::link::frames::{Described, TransferFile, TransferProgress, transfer_result};
 use crate::link::listener::{Listener, TransferAskError, TransferOffer};
 use crate::link::transfers::{TransferAsk, TransferEnd};
@@ -805,15 +806,6 @@ fn with_reading(rig: &Rig) -> (axum::Router, tempfile::TempDir) {
         policy,
     );
     (rig.app.clone().merge(reading), dir)
-}
-
-/// A person's identity, by name.
-async fn person_named(s: &Store, name: &str) -> String {
-    sqlx::query_scalar("SELECT person_id FROM person WHERE name = $1")
-        .bind(name)
-        .fetch_one(&s.pool)
-        .await
-        .unwrap()
 }
 
 /// **The live `operator` grants the person holds on the setup's paired

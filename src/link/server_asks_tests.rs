@@ -281,7 +281,7 @@ async fn each_answer_to_the_servers_show_writes_its_outcome() {
 }
 
 /// **A ceiling without `show` asks nothing and records nothing** (Spec 7.2,
-/// 8): admission completes at `caught_up` with no frame and no record.
+/// 8): admission completes with no frame and no record.
 #[tokio::test]
 async fn a_ceiling_without_show_asks_and_records_nothing() {
     let Some(lab) = Lab::open().await else { return };

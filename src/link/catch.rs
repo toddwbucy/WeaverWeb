@@ -135,9 +135,17 @@ impl Config {
 #[derive(Debug)]
 pub enum Out {
     Event(TraceEvent),
+    /// The last `turn.path` of the run that stands, read from its file at the
+    /// first opening after a start: it lands nothing but a hold.
+    Path(TraceEvent),
     Send(ToClient),
     Ended,
 }
+
+/// How much of a run's end is read for its last `turn.path`. A held agent
+/// writes nothing new, so the record of a hold that stands is the run's last
+/// event, and its texts are bounded by the trace.
+const PATH_TAIL: u64 = 1024 * 1024;
 
 /// What a person is told where an instance comes back (#702).
 pub const CAME_BACK: &str = "the agent's service came back with an instance from before, as it does where its machine was set back to an earlier state: its trace is not caught, and the service holds the lines. Restart the agent's service: it then begins a new instance, which is caught";
@@ -211,6 +219,8 @@ struct State {
     /// The feed whose copy of the lines taken again stands, and the last of
     /// them ([`AGAIN`]).
     again: Option<(String, u64)>,
+    /// The last `turn.path` of the run that stood at the start was looked for.
+    path_read: bool,
 }
 
 /// Where a line is written: the feed's own file, or a run's.
@@ -1022,7 +1032,9 @@ impl Catch {
             }
         };
         if let Some(stored) = same {
-            return Ok(stored.into_iter().map(Out::Send).collect());
+            let path = self.path_at_start(id, &agent).await;
+            let stored = stored.into_iter().map(Out::Send);
+            return Ok(path.into_iter().map(Out::Path).chain(stored).collect());
         }
         self.read_fault()?;
         if self.inner.store.named_before(id, instance).await? {
@@ -1070,6 +1082,30 @@ impl Catch {
         drop(state);
         agent.wake.notify_one();
         Ok(Vec::new())
+    }
+
+    /// **The last `turn.path` of the run that stands**, once after a start
+    /// (#826): a hold is kept in memory alone, and the feed goes on from the
+    /// last line stored, so its record does not come again. A file that cannot
+    /// be read is said, and ends nothing.
+    async fn path_at_start(&self, id: &AgentId, agent: &Agent) -> Option<TraceEvent> {
+        let path = {
+            let mut state = agent.state.lock().expect("state");
+            if std::mem::replace(&mut state.path_read, true) {
+                return None;
+            }
+            let feed = state.feed.as_ref()?;
+            let run = feed.run.as_ref()?;
+            run_file(&self.inner.cfg.dir, id.as_str(), &feed.feed_id, run.run_n)
+        };
+        let read = tokio::task::spawn_blocking(move || last_path(&path)).await;
+        match read.map_err(std::io::Error::other).and_then(|read| read) {
+            Ok(event) => event,
+            Err(e) => {
+                tracing::error!("{id}: the run's file was not read for a held turn: {e}");
+                None
+            }
+        }
     }
 
     /// **A person's drop of a run's trace** (Spec 7.11), its first record
@@ -2407,6 +2443,23 @@ fn holds_a_line(path: &Path, from: u64) -> std::io::Result<bool> {
             _ => {}
         }
     }
+}
+
+/// The last `turn.path` in the last [`PATH_TAIL`] bytes of a run's file.
+fn last_path(path: &Path) -> std::io::Result<Option<TraceEvent>> {
+    use std::io::{Read, Seek};
+    let mut file = std::fs::File::open(path)?;
+    let from = file.metadata()?.len().saturating_sub(PATH_TAIL);
+    file.seek(std::io::SeekFrom::Start(from))?;
+    let mut tail = Vec::new();
+    file.take(PATH_TAIL).read_to_end(&mut tail)?;
+    // A first line that is cut is no JSON, and is passed over.
+    Ok(tail.split(|b| *b == b'\n').rev().find_map(|line| {
+        let line: serde_json::Value = serde_json::from_slice(line).ok()?;
+        let event = line.get("event")?;
+        let n = line.get("n")?.as_u64()?;
+        (text(event, "kind") == Some("turn.path")).then(|| window_event(n, event, true))
+    }))
 }
 
 /// The most set-aside files an alert names; the log names each.

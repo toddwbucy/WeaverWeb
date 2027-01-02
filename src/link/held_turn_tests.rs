@@ -1146,3 +1146,45 @@ async fn the_asking_again_stops_when_the_hold_clears_or_its_time_passes() {
         "{done:?}"
     );
 }
+
+/// **A hold that stands is known again after the server starts again** (Spec
+/// 7.10, #826), though its line is stored and does not come again; and one
+/// that ended before the start is not.
+#[tokio::test]
+async fn a_hold_that_stands_is_known_after_the_servers_restart() {
+    let Some(mut a) = super::feed_agent_tests::Agent::standing(&["show"], "active").await else {
+        return;
+    };
+    // The feed's own line and its run's are 1 and 2.
+    a.feed.event_of(RUN, 1, "load");
+    let held = turn_path(2, RUN, held_payload(from_now(300_000)));
+    a.feed.line("event", held.raw);
+    wait_hold(&a.lab, &a.id, true).await;
+    wait_stored(&a, 4).await;
+    super::admin_con_tests::restart_on_its_address(&mut a.lab, || {}).await;
+    wait_hold(&a.lab, &a.id, true).await;
+
+    let ended = turn_path(3, RUN, json!({"state": "released", "by": "person"}));
+    a.feed.line("event", ended.raw);
+    wait_hold(&a.lab, &a.id, false).await;
+    wait_stored(&a, 5).await;
+    super::admin_con_tests::restart_on_its_address(&mut a.lab, || {}).await;
+    // A line taken after the start: the opening before it was read.
+    a.feed.event_of(RUN, 4, "turn");
+    wait_stored(&a, 6).await;
+    assert!(a.lab.listener.hold(&a.id).is_none(), "the hold had ended");
+    a.con.stop().await;
+}
+
+/// Waits until the agent's feed is stored to its line `n`.
+async fn wait_stored(a: &super::feed_agent_tests::Agent, n: u64) {
+    let until = tokio::time::Instant::now() + SOON;
+    loop {
+        let feed = a.lab.store.latest_feed(&a.id).await.unwrap();
+        if feed.as_ref().is_some_and(|f| f.last_n >= n) {
+            return;
+        }
+        assert!(tokio::time::Instant::now() < until, "line {n}: {feed:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}

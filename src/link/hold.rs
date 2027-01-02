@@ -8,7 +8,8 @@
 //! record whose `state` is `held` before the hold takes effect.
 //! The server reads it from the trace the listener already reads, live or
 //! replayed, and keeps one hold per agent in memory, never in the store: the
-//! agent runs one turn at a time. A restart rebuilds it from the lines the catch takes in again.
+//! agent runs one turn at a time. After a restart the
+//! catch reads it from the stored file of the run that stands, since its line does not come again.
 //!
 //! **The hold clears** on the trace's `released` or `refused` for its run
 //! and turn, whoever answered and whatever the refusal names; on any record

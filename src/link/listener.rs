@@ -11961,8 +11961,7 @@ impl Inner {
             });
         }
         // **A held turn, read from its trace** (Spec 6.3, 7.10): a `held`
-        // record sets the agent's one hold, live or replayed, so a restart
-        // rebuilds it from the lines the catch takes in again; its `released` or `refused`, or any
+        // record sets the agent's one hold, live or replayed; its `released` or `refused`, or any
         // record of another run, clears it. Nothing of it is stored.
         let seen = crate::link::hold::read(&event, Utc::now());
         if let crate::link::hold::Seen::Malformed { why, .. } = &seen {
@@ -12069,6 +12068,17 @@ impl Inner {
                         );
                         carried.missed = true;
                         self.show_live(agent, event);
+                    }
+                }
+                // **A hold that stood when the server stopped** (Spec 7.10):
+                // an agent that the row reads `unloaded` holds no turn.
+                crate::link::catch::Out::Path(event) => {
+                    let seen = crate::link::hold::read(&event, Utc::now());
+                    if matches!(seen, crate::link::hold::Seen::Held(_))
+                        && !self.reads_unloaded(agent).await
+                        && self.holds.observe(agent, seen)
+                    {
+                        tracing::info!("{agent}: a turn held before the server's start");
                     }
                 }
                 crate::link::catch::Out::Send(frame) => send(tx, frame).await,

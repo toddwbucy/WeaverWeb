@@ -221,15 +221,20 @@ fn every_service_line_parses() {
     // **The seed's answer names the contract's example as this server
     // writes it**: the prompt's digest and length, and each entry's key,
     // digest and length in the order sent, as the door checks them.
-    let seed = super::state_seed::tests::example();
+    let prompt = "You are a careful assistant.";
+    let kept = [
+        ("approved-verbs", r#"{"verbs":["add","check"]}"#),
+        ("rules", r#""Answer in one sentence.""#),
+    ];
+    let frame = crate::state_value::seed_frame_bytes(prompt, kept);
+    let sha = |text: &str| admin_service::sha256_hex(text.as_bytes());
     match of("state seeded")[..] {
         [ControlLine::Started { .. }, ControlLine::Ran(ran)] => {
             assert_eq!((ran.verb.as_str(), ran.exit_code), ("seed", 0));
             let answer = &ran.answer;
             assert_eq!(answer["kind"], "state_seeded");
-            let (_, sha256, bytes) = seed.prompt();
-            assert_eq!(answer["sha256"], sha256);
-            assert_eq!(answer["bytes"], bytes);
+            assert_eq!(answer["sha256"], sha(prompt));
+            assert_eq!(answer["bytes"], prompt.len());
             assert!(admin_service::is_save_point(
                 answer["save_point"].as_str().unwrap()
             ));
@@ -245,11 +250,7 @@ fn every_service_line_parses() {
                     )
                 })
                 .collect();
-            let sent: Vec<(String, String, i64)> = seed
-                .entries()
-                .iter()
-                .map(|e| (e.key.clone(), e.sha256.clone(), i64::from(e.bytes)))
-                .collect();
+            let sent = kept.map(|(key, value)| (key.to_owned(), sha(value), value.len() as i64));
             assert_eq!(entries, sent);
         }
         ref other => panic!("{other:?}"),
@@ -267,7 +268,7 @@ fn every_service_line_parses() {
                 took: None,
             };
             assert_eq!(
-                crate::surfaces::prepare::seed_refusal_said(&outcome),
+                crate::surfaces::prepare::install_refused_said(&outcome),
                 crate::surfaces::prepare::ENTRIES_REFUSED
             );
         }
@@ -513,8 +514,8 @@ fn every_service_line_parses() {
         .unwrap();
     match serde_json::from_str::<Ask>(&line.line).unwrap() {
         Ask::SeedState { length, sha256, .. } => {
-            assert_eq!(length as usize, seed.size());
-            assert_eq!(sha256, seed.sha256());
+            assert_eq!(length as usize, frame.len());
+            assert_eq!(sha256, admin_service::sha256_hex(&frame));
         }
         other => panic!("{other:?}"),
     }

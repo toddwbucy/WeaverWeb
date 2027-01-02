@@ -67,7 +67,6 @@ use crate::link::register::{
 };
 use crate::link::replay_crossing::{self, Crossings, Moved, ReplayAsk};
 use crate::link::state_install::{SchemaLay, StateInstall, TablesInstall};
-use crate::link::state_seed::StateSeed;
 use crate::store::access::{shared_hold_by, verbs_granted_in};
 use crate::store::alerts::{
     AlertKind, InboxRow, Quiet, Raise, STDERR_BOUND, TakenEntry, bounded as cut,
@@ -582,12 +581,6 @@ struct LiveConnection {
     /// `loops` is held. A check asked of one that did not is refused as
     /// outside what it carries, whatever the ceiling names.
     checks: bool,
-    /// **Whether this connection takes the state's seed** (Spec 7.5, 8): its
-    /// hello stated [`capability::SEED`], which admin-con states only where
-    /// its service opened at the operator contract's version 6, as `loops`
-    /// is held. A seed asked of one that did not is refused as outside what
-    /// it carries, whatever the ceiling names.
-    seeds: bool,
     /// **Whether this connection takes the move's two frames** (Spec 7.9,
     /// 8): its hello stated [`capability::MOVE`], which admin-con states
     /// only where its service opened at the operator contract's version 8,
@@ -682,12 +675,10 @@ impl LiveConnection {
         use crate::link::admin_service as service;
         // Version 0 names the eight alone.
         let mut lines = service::lines(0);
-        let groups: [(bool, &[&str]); 10] = [
+        let groups: [(bool, &[&str]); 9] = [
             (self.loops, &service::LOOP_LINES),
             (self.gates, &service::GATE_LINES),
             (self.prompts, &service::PROMPT_LINES),
-            // `seed` also seeds the state, under its own capability.
-            (self.seeds && !self.prompts, &["seed"]),
             (self.checks, &service::CHECK_LINES),
             (self.moves, &service::MOVE_LINES),
             (self.named, &service::NAMED_LINES),
@@ -735,8 +726,7 @@ struct Asked {
     /// ask.
     expects: Expect,
     /// **Whose save point its `ok` outcome keeps** (Spec 7.9, 7.12): the
-    /// tables' install, the state's install and its seed; written with the
-    /// outcome by the connection that took the answer, never by the waiter.
+    /// tables' install, the state's install; written with the outcome by the connection that took the answer, never by the waiter.
     keeps: Option<audit::SavePointOf>,
 }
 
@@ -1176,9 +1166,6 @@ pub enum Act {
     /// **The save point the next load restores, named** (Spec 7.5), by
     /// `restore`.
     RestoreNamed(SaveName),
-    /// **The agent's state, seeded** (Spec 6.4, 7.5): the system prompt and
-    /// every live entry's head in one `seed_state`, by `seed`.
-    SeedState(StateSeed),
     /// **The agent's schema, laid** (Spec 6.4, 7.9): the staged version's
     /// file, its queries proved, in one `lay_schema`, by `lay-schema`.
     LaySchema(SchemaLay),
@@ -1305,12 +1292,10 @@ impl LoopName {
 }
 
 /// **The capability an act needs of its connection beyond its line** (Spec
-/// 7.5, 7.9, 8): version 4's asks need `prompt`, the state's seed `seed`,
-/// the move's two `move`, a held turn's answer `hold`.
+/// 7.5, 7.9, 8): version 4's asks need `prompt`, the move's two `move`, a held turn's answer `hold`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Needs {
     Prompt,
-    Seed,
     Move,
     Hold,
     /// A loop by name, a cap, the list or a removal (Spec 7.12).
@@ -1592,7 +1577,6 @@ impl Act {
             | Act::ReadPrompt
             | Act::SavePoints
             | Act::RestoreNamed(_)
-            | Act::SeedState(_)
             | Act::LaySchema(_)
             | Act::InstallState(_)
             | Act::HeldTurn(..)
@@ -1613,7 +1597,6 @@ impl Act {
         match self {
             Act::InstallTables(_) => Some(audit::SavePointOf::Tables),
             Act::InstallState(_) => Some(audit::SavePointOf::StateInstall),
-            Act::SeedState(_) => Some(audit::SavePointOf::StateSeed),
             _ => None,
         }
     }
@@ -1654,17 +1637,6 @@ impl Act {
             }
             Act::SavePoints => Expect::SavePoints,
             Act::RestoreNamed(name) => Expect::RestoredNamed(name.as_str().to_owned()),
-            Act::SeedState(seed) => {
-                let (_, sha256, bytes) = seed.prompt();
-                Expect::StateSeeded {
-                    prompt: (sha256.to_owned(), bytes),
-                    entries: seed
-                        .entries()
-                        .iter()
-                        .map(|e| (e.key.clone(), e.sha256.clone(), e.bytes))
-                        .collect(),
-                }
-            }
             Act::LaySchema(lay) => Expect::Laid {
                 sha256: lay.sha256.clone(),
                 bytes: lay.bytes.len(),
@@ -1708,15 +1680,12 @@ impl Act {
 
     /// **The capability the act needs** (Spec 7.5, 8): version 4's acts are
     /// asked only of a connection that stated `prompt`, a named restore
-    /// among them though its line is `restore`'s; the state's seed only of
-    /// one that stated `seed`, though its line is `seed`, as an install's
-    /// is.
+    /// among them though its line is `restore`'s.
     fn needs(&self) -> Option<Needs> {
         match self {
             Act::InstallPrompt(_) | Act::ReadPrompt | Act::SavePoints | Act::RestoreNamed(_) => {
                 Some(Needs::Prompt)
             }
-            Act::SeedState(_) => Some(Needs::Seed),
             Act::LaySchema(_) | Act::InstallState(_) => Some(Needs::Move),
             Act::HeldTurn(..) | Act::InstallTables(_) => Some(Needs::Hold),
             Act::InstallLoop(install) if install.is_named() => Some(Needs::Named),
@@ -1759,13 +1728,6 @@ impl Act {
             Act::RestoreNamed(name) => Some(Beside::Restore {
                 save_point: name.as_str().to_owned(),
             }),
-            Act::SeedState(seed) => {
-                let (version, sha256, bytes) = seed.prompt();
-                Some(Beside::State {
-                    prompt: (version, sha256.to_owned(), bytes),
-                    entries: seed.entries().to_vec(),
-                })
-            }
             Act::LaySchema(lay) => Some(Beside::Lay {
                 version_id: lay.version_id.clone(),
                 version: lay.version,
@@ -1802,7 +1764,6 @@ impl Act {
             Act::ReadPrompt => "read-prompt",
             Act::SavePoints => "list-save-points",
             Act::RestoreNamed(_) => "restore",
-            Act::SeedState(_) => "seed",
             Act::LaySchema(_) => "lay-schema",
             Act::InstallState(_) => "install-state",
             Act::HeldTurn(held, _) => held.line(),
@@ -1950,14 +1911,6 @@ impl Act {
                     person_id: person_id.to_owned(),
                 },
             },
-            Act::SeedState(StateSeed { sha256, bytes, .. }) => ToClient::SeedState {
-                id,
-                principal: Principal::Person {
-                    person_id: person_id.to_owned(),
-                },
-                sha256,
-                bytes: WireBytes::of(&bytes),
-            },
             Act::LaySchema(SchemaLay {
                 version_id,
                 version,
@@ -2041,10 +1994,6 @@ enum Beside {
     },
     Restore {
         save_point: String,
-    },
-    State {
-        prompt: (i64, String, i32),
-        entries: Vec<crate::store::state::SeedEntry>,
     },
     Lay {
         version_id: String,
@@ -3834,17 +3783,6 @@ impl Listener {
         live.get(&(agent.clone(), Plane::Admin))
             .filter(|c| c.ready)
             .map(|c| c.checks)
-    }
-
-    /// **Whether the agent's admin connection takes the state's seed** (Spec
-    /// 7.5, 8): its hello stated [`capability::SEED`]. `None` where no
-    /// admitted admin connection stands; the Prepare state page reads
-    /// `false` as the service at an older version.
-    pub fn takes_seeds(&self, agent: &AgentId) -> Option<bool> {
-        let live = self.inner.live.lock().unwrap();
-        live.get(&(agent.clone(), Plane::Admin))
-            .filter(|c| c.ready)
-            .map(|c| c.seeds)
     }
 
     /// **Whether the agent's admin connection takes the move's two frames**
@@ -6006,19 +5944,6 @@ impl Inner {
                     )
                     .await
                 }
-                Beside::State { prompt, entries } => {
-                    deadline::before(
-                        self.store.state_seed_record(
-                            first,
-                            agent,
-                            person,
-                            (prompt.0, &prompt.1, prompt.2),
-                            entries,
-                        ),
-                        deadline,
-                    )
-                    .await
-                }
                 Beside::Lay {
                     version_id,
                     version,
@@ -6396,29 +6321,6 @@ impl Inner {
                     ceiling: ceiling.into_iter().collect(),
                 },
                 "admin-con did not state the check capability".into(),
-            ));
-        }
-        // **The state's seed only of a connection that stated `seed`** (Spec
-        // 7.5, 8), on the same ground: a service below version 6 carries
-        // `seed` for the prompt alone.
-        if needs == Some(Needs::Seed) && !conn.seeds {
-            return Err((
-                VerbError::OutsideCeiling {
-                    verb: verb.to_owned(),
-                    ceiling: ceiling.into_iter().collect(),
-                },
-                "admin-con did not state the seed capability".into(),
-            ));
-        }
-        // **And never of one that stated `move`** (Spec 6.4): it takes
-        // Install state in the seed's place.
-        if needs == Some(Needs::Seed) && conn.moves {
-            return Err((
-                VerbError::OutsideCeiling {
-                    verb: verb.to_owned(),
-                    ceiling: ceiling.into_iter().collect(),
-                },
-                "admin-con takes Install state in the seed's place".into(),
             ));
         }
         // **The move's two only of a connection that stated `move`** (Spec
@@ -9987,12 +9889,6 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         && capabilities
             .as_deref()
             .is_some_and(|c| c.iter().any(|name| name == capability::CHECK));
-    // **The state's seed goes only to an admin-con that states `seed`**
-    // (Spec 7.5, 8).
-    let seeds = plane == Plane::Admin
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::SEED));
     // **The move goes only to an admin-con that states `move`** (Spec 7.9,
     // 8).
     let moves = plane == Plane::Admin
@@ -10099,7 +9995,6 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         gates,
                         prompts,
                         checks,
-                        seeds,
                         moves,
                         holds,
                         conversations,
@@ -10200,7 +10095,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
     if plane == Plane::Admin
         && let Some(declared) = &ceiling
     {
-        if declared.is_empty() && (loops || gates || prompts || checks || seeds || moves) {
+        if declared.is_empty() && (loops || gates || prompts || checks || moves) {
             inner.spawn_tied(read_grants_again_later(
                 inner.clone(),
                 agent.agent_id.clone(),

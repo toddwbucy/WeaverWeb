@@ -72,7 +72,7 @@ pub const LAY_ONCE: &str = "Lay schema hands the staged version's file to the ag
 /// **The two buttons' reasons, the first condition that fails**, each
 /// short enough to stand beside its button.
 pub mod why {
-    pub use crate::surfaces::prepare::seed_why::{HELD, MISFIT, NO_PROMPT, NO_VALUE};
+    pub use crate::surfaces::prepare::heads_why::{HELD, MISFIT, NO_PROMPT, NO_VALUE};
     pub use crate::surfaces::prompt_box::why::{
         IN_TRANSITION, NOT_CONNECTED, NOT_READ, NOT_UNLOADED,
     };
@@ -213,7 +213,7 @@ pub(crate) async fn install_prepared(
         Ok(g) => g,
         Err(why) => return Ok(Err(why)),
     };
-    let (prompt, heads) = match crate::surfaces::prepare::seed_heads(store, id).await? {
+    let (prompt, heads) = match crate::surfaces::prepare::heads(store, id).await? {
         Ok(read) => read,
         Err(why) => return Ok(Err((why, None))),
     };
@@ -799,7 +799,7 @@ pub(crate) async fn install_asked(
         },
         |outcome| {
             let said = crate::surfaces::tables_refused::install_refusal_said(outcome, &keys);
-            if said == crate::surfaces::prepare::seed_refusal_said(outcome) {
+            if said == crate::surfaces::prepare::install_refused_said(outcome) {
                 let _ = wrote.set(crate::last_words::beside("The appliance", outcome));
             }
             said

@@ -818,7 +818,7 @@ async fn an_appliance_older_than_the_server_takes_is_refused_until_it_is_updated
     let _gate = lab.admit(&karl, Plane::Gate).await;
     assert!(!lab.listener.too_old(&karl.id));
     let mut older = lab.connect(&karl.admin).await;
-    let hello = json!({"kind": "hello", "agent": karl.name, "plane": "admin",
+    let hello = json!({"svc": "hello", "agent": karl.name, "plane": "admin",
         "ceiling": ["show"], "door": true, "capabilities": ["close_show", "loop"],
         "tail": {"generation": "g1", "offset": 100, "digest": "d100"}});
     older.send_line(&hello.to_string()).await;

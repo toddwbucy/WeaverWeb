@@ -1,11 +1,10 @@
 # Design: identity and access on WeaverWeb (act 11)
 
 Version: v0.1, 2026-10-07. The design Spec section 2.13 requires before any code of the
-IAM act, written to the brief `brief-2026-10-07-act-11-iam-pr1-the-design.md` beside this
-note. The Spec states each rule this note decides and cites this note for the reasons, the
+IAM act, written to the brief of that date. The Spec states each rule this note decides and cites this note for the reasons, the
 measurements and the threat model, which it does not repeat. Nothing here is code; every
 mechanism named is for the pull request the plan in section 12 assigns it to.
-Amended 2026-11-10 for the sign-in token, to `brief-2026-11-10-optional-passkey.md`:
+Amended 2026-11-10 for the sign-in token, to the brief of that date:
 section 1's first ruling is relaxed, and sections 3, 5, 6, 7 and 10 carry what that moves.
 
 ## 1. What the operator ruled, 2026-10-07

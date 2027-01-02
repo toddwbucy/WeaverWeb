@@ -11,9 +11,10 @@ failed run under the diagnostic binding to locate a fork to a position. This one
 a run that succeeded and reruns it many times under moved conditions to find out what
 the success depended on. Same entry point, a trace, and opposite question.
 
-Two mockups accompany this sketch in `mockup-ablation-matrix.html`. They are pictures
-of the shape and not a design commitment, and the code session should read them the way
-it reads this prose: as what was considered.
+Two mockups accompanied this sketch. They stand in the repository's history, where
+`docs/project/mockup-ablation-matrix.html` is until 2027-01-02. They are pictures of the
+shape and not a design commitment, and the code session should read them the way it reads
+this prose: as what was considered.
 
 ## 1. Purpose
 

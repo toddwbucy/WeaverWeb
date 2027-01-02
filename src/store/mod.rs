@@ -5,12 +5,6 @@
 //! The fifth landed with The Record and the sixth with the plan's schema, which
 //! is where section 4 said that one was owed. The Experiments list's read
 //! is the one still owed, at the act that builds it.
-//!
-//! This module is the first in the crate written to the standing Spec
-//! rather than to the charter it replaced, which is why it is the first
-//! whose files carry conformance headers. The register at
-//! `docs/project/inventory-weaver-web-code.md` records the rest of the crate
-//! as written to the retired text.
 
 pub mod access;
 pub mod admin;

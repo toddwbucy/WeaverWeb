@@ -54,24 +54,39 @@ src/
   bin/          weaver-web, the server, weaver-claude and weaver-wire-test
                 (section 8.4), and weaver-web-stage (section 8.1)
   alerting.rs   the alerts' worker and the operations log of section 2.14
-  box_report.rs what the box reports to the declaration (section 6.2)
-  config.rs     each process's configuration
+  analysis.rs   the analysis program, started as its own process (section 7.14)
+  benchmarks.rs the games of a benchmark (section 6.9)
+  box_report.rs what the box reports to the setup pages (section 6.2)
+  config.rs     the server's configuration (section 8)
+  conversations.rs an agent's conversations, as the Analysis tab lists them (section 6.7)
   cycle.rs      the data cycle's reading of the trace (section 6.5)
   deadline.rs   no bounded store write is polled past its deadline (section 7.2)
   fault.rs      the one answer to a fault, shared by every surface
   gguf.rs       the console's own reader of GGUF metadata (section 6.2)
   host.rs       the host's identity commands of section 2.13
-  journal.rs    each log line's level as the journal's priority
+  last_words.rs what a part of the agent wrote last before it ended (section 6.6)
+  lib.rs        the module list, and `weaver-link`'s journal, state_value and traceview re-exported
   listen.rs     the browser's listener of section 2.13
   loop_library.rs the loops offered in a list, the agent repository's files (section 7.4)
+  marks.rs      the marks of each agent's conversation (section 7.14)
+  pack.rs       the pack file of section 7.13
+  pack_ahead.rs the beginning of a pack, its seal marked ahead (section 7.13)
+  pack_job.rs   the server's own work at the packs (section 7.13)
+  packing.rs    how a pack is made (section 7.13)
   passkeys.rs   the passkey ceremonies' server half of section 2.13
   past_talk.rs  an agent's latest turns, read from the kept trace (section 6.6)
+  replay_ask.rs the replays this server asks and its agents name (section 7.16)
+  replay_stream.rs what a replay is fed (section 7.15)
+  retention.rs  which runs an agent's next pack holds (section 7.13)
+  row_change.rs a row the agent's loop added, changed or removed (section 6.6)
+  run_bytes.rs  one run's bytes, loose or packed (section 7.13)
   stage.rs      the install's staging tool (section 8.1)
-  state_value.rs a state entry's value, checked by the write grammar (section 6.4)
   survey.rs     the survey report's reader (section 8.3)
   template_library.rs the templates Weaver Web offers (section 6.6)
-  traceview.rs  the live window of the trace
+  trace_facts.rs what a line of the trace says (section 7.13)
+  trace_reader.rs the reader of old traces (section 7.13)
   *_tests.rs    the tests beside the modules they exercise
+  page_words.rs, test_*.rs  what the tests share
 ```
 
 **The box-bound reaches are linked by the two connector binaries and never
@@ -129,10 +144,6 @@ does not take that link.** It states that the axiom permits it, so a later
 act that wants it argues about whether the work belongs there rather than
 about whether the boundary allows it, and such an act owes a `link`-tagged
 seam and the contract half that governs it.
-
-**The earlier sentence said "the agent workspace" and its own reason said
-the agent.** A cargo workspace is a build fact and the interior is a
-process fact, and the scope this property protects is the second.
 
 ## 2. The store
 
@@ -991,14 +1002,6 @@ Each row carries:
   passkey**, and the store refuses a row whose method and passkey disagree:
   a passkey's method with no passkey, or a token's with one
 - when it opened, when it was last used, and when it closed where it has
-
-**The digest rule was stated before there was a token to migrate.** The
-prior schema stored the bearer in the clear and the fix would have wanted a
-migration and an invalidation path for everything already issued, per
-issue #336. That table retired with the conversation half at PR #499, so this
-document stated the shape while it was free, on the same reasoning section
-3.2's author member was landed under: the cheap moment is before the first
-row exists.
 
 ```graph
 node: web-bearer-is-stored-as-a-digest
@@ -2574,9 +2577,7 @@ it decides are stated here and in section 2.8, and the reasons are there.
   As built on 2026-11-13 it also carries the way on, at the foot of its
   main column: for every reader, a link to The Record that says it is the
   whole record, not filtered by the agent, since a landed run names no
-  register row yet. **No way back to a declaration stands since
-  2026-11-28**, when the declaration screen retired (section 6.1): an
-  agent's declaration is its setup, which the Agents list opens.
+  register row yet.
 
   No mark of its stage rail is a link: a stage is no screen, and a screen
   has one name, the register's being Register (the operator's word of
@@ -3363,16 +3364,17 @@ written or at the teardown:
   is not inferred from the unload;
 - `save_point_unsure`: a load started from a save point that the list of section 7.13 does not
   hold, or holds otherwise, or that a pack is sealed to and the agent cannot load. Raised once
-  ever for one agent and digest. It blocks nothing and has no options;
+  ever for one agent and digest. It blocks nothing and has no options. Not built;
 - `pack_missing`: a sealed pack of section 7.13 is not at its place, or its bytes are not the
   sealed ones. No options: a person puts the file back from a backup. A pack whose loose files still
   stand never raises it, since those runs are loose again, and neither does one that a person
   deletes. A loose file that is not the one packed is `data_at_risk`, as any odd file of the trace
   store is;
 
-**The last two come with section 7.13's own acts**: `pack_missing` with migration `0096`, raised at
-each start that finds the pack missing (a start compares the length, and the job of section 7.13 the
-whole digest), and `save_point_unsure` with the act that compares a load.
+**The last two come with section 7.13's own acts**: `pack_missing` came with migration `0096`,
+raised at each start that finds the pack missing (a start compares the length, and the job of
+section 7.13 the whole digest). `save_point_unsure` is not built: it comes with the act that
+compares a load.
 
 ```graph
 node: web-the-not-asked-alert-says-which-bound-passed
@@ -4044,7 +4046,7 @@ follows describes Claude Code as it stands until act 6 lands.
 
 **Claude Code drafts a wire and its test beside the console, and a second service runs
 that test**, on the operator's answers of 2026-11-30 to the Executor's plan of
-2026-11-29 (`docs/project/brief-2026-11-30-claude-code-on-the-console.md`). That test is
+2026-11-29 (the brief of 2026-11-30). That test is
 the **pre-push check**, a quick check of function before code reaches an agent and never
 a test of one (section 6.3). The panes page is their first reader and is not this
 section's: from the checkpoint of 2026-12-15 it carries Claude Code's strip, through the
@@ -4094,7 +4096,7 @@ line was not written whole as not sent. Every bound is a constant with its entry
 
 A run asks Claude Code once, `claude -p`, in the drafts folder or the agent's folder in
 it, in one of **two modes** (the operator's decisions of 2026-12-05,
-`docs/project/brief-2026-12-05-claude-code-development-mode.md`). **App**, the
+the brief of 2026-12-05). **App**, the
 application an operator gets and the mode a fresh install runs, limits its tools to
 reading, searching and writing files there: no shell, no web search, no web fetch, no
 memory. Claude writes code and tests and runs neither; `weaver-wire-test` runs them.
@@ -5054,8 +5056,8 @@ Code's." And: "I don't think Claude Code even needs to touch the internals of th
 Everything he needs to touch should be in Weaver Web." The same ruling approved the door's
 change, in the operator's words: "the hooks door's install_loop ask becomes stage for approval
 (the agent page shows the staged loop with an Install button), remove_loop likewise". This
-passage is that ruling's Spec (`docs/project/brief-2026-12-24-the-person-installs.md`), and the
-staging's code act built it (`docs/project/brief-2026-12-24-the-staging.md`): migration `0086`,
+passage is that ruling's Spec (the brief of 2026-12-24), and the
+staging's code act built it (the brief of 2026-12-24): migration `0086`,
 `src/store/loop_request.rs`, the stagings in `src/hooks/loops.rs`, and the Loop lane's column
 `open=staged` with the request-tied forms and Dismiss in `src/surfaces/cycle_loops.rs`.
 
@@ -5732,9 +5734,9 @@ reproduces, and one computed in a view is one nobody can.
 
 ### 3.2 The authoring path
 
-**A surface that authors writes the rows it authors and nothing else.** Compose writes a
-declaration. Models writes an artifact row on import. Stage writes a staged experiment,
-and since the plan of section 2.9 it writes that row with its entries and the refs of
+**A surface that authors writes the rows it authors and nothing else.** Compose, Models and
+Stage are not built. Compose is to write a declaration, Models an artifact row on import, and
+Stage a staged experiment with, since the plan of section 2.9, its entries and the refs of
 section 2.10, all four being what one surface composes and registers. **The register
 verb of section 8 writes the authored members of section 2.12's registered agent and
 nothing else**, as of 2026-10-01, the observed members being the link's as section 3's
@@ -5747,8 +5749,7 @@ a holder of the server-wide admin grant; the bootstrap admin by the host princip
 a person's own authentication material by that person alone, as section 2.13 states.
 Each write is audited by the audit writer. **Each writes only tables of the authored half**, and **none
 of them may write a position or a run**, which is the whole of what keeps a recorded
-fact a recorded fact and is what the pin below holds. The sentence read that each
-writes one table until 2026-09-09, which was true while Stage authored one.
+fact a recorded fact and is what the pin below holds.
 
 ```graph
 node: web-no-surface-writes-the-recorded-half
@@ -6291,22 +6292,23 @@ classes the stylesheet draws or a named hook, so a page left in a grammar the
 stylesheet no longer draws is found.
 
 **A surface that renders what is kept reads the store and nothing else** - Open a trace,
-The Record, Experiments, the matrix, and the returned half of Stage. **Section 4's six reads
+The Record, Experiments, the matrix, and the returned half of Stage. Of these only The Record
+has a page. **Section 4's six reads
 serve Open a trace, The Record, the matrix and the returned half of Stage, and not
 Experiments.** That surface is a list and read four takes an experiment's identity, so
 it has no query, and its read is owed at the act that builds it.
 
-**Three surfaces author, and one of them writes more than one table.** Compose writes a
-declaration and Models writes an artifact row on import, each one table. Stage writes
-the staged experiment, the plan with its entries, and the refs, per section 3.2, because
-a plan and the experiments it registers are one composition. Each writes through section
-3.2 and into the tables section 2 gives it. **Models is the only one of the three that
-is not on the path**, which is why the group of section 3.6 is named for how it is
+**Three surfaces are to author, and one of them writes more than one table. None of the three
+is built.** Compose is to write a declaration and Models an artifact row on import, each one
+table. Stage is to write the staged experiment, the plan with its entries, and the refs, per
+section 3.2, because a plan and the experiments it registers are one composition. Each is to
+write through section 3.2 and into the tables section 2 gives it. **Models is the only one of the
+three that is not on the path**, which is why the group of section 3.6 is named for how it is
 reached rather than for what it does.
 
 **A surface that authors or exchanges also holds an exchange outside this
 crate**, a call out and an answer back rather than a write left for someone
-else to drain. Compose keeps versioned declarations and shows the file
+else to drain. Compose is to keep versioned declarations and show the file
 each will become (section 6.1); the operator installs that file, and
 reading `validate`'s judgment of what is installed is section 7.2's.
 Live carries a
@@ -6320,7 +6322,7 @@ never as a process the server runs, and carrying no record either. Section 7's t
 stream, which no surface reaches and section 3.1's ingest does, and the
 charter records no seam for it either: the reach is into this crate rather
 than one of its own, so the record is the emitter's and sits in
-`weaver-analysis-PRD` section 1, as of 2026-09-16. **Stage submits a registered
+`weaver-analysis-PRD` section 1, as of 2026-09-16. **Stage is to submit a registered
 experiment to the queue, and section 7 names no queue exchange**, the
 queue being the harness's per the charter's section 3.5 and this crate's
 part in it a write the runner drains rather than an exchange it holds
@@ -6468,11 +6470,6 @@ Python as text and lists its objects. **An agent is binaries by hash plus wires 
 pages render
 that card. **The trace is the record and not a component**, so no page declares a
 component for it.
-
-**The trace's destination is a field set when the agent is created**, on the operator's
-ruling of 2026-11-15, which amends the rulings of 2026-11-11 for the destination alone
-(`weaver-web-PRD` section 10.6). The field is not built, and no ruling places it among
-the declaration's steps (section 10).
 
 **The document**, the body section 2.4 stores, in this grammar and no
 other: a JSON object whose every member is listed here, an unknown member
@@ -6938,7 +6935,7 @@ agent, and finalizes the pairing."; and the network's premise, a trusted network
 same place you would deploy a hypervisor". The script runs at the appliance's console
 since the Planner's brief of 2026-11-28, the appliance shipping with SSH off (section
 8.2). **The Pair step keeps what the brief of
-2026-11-25** (`docs/project/brief-2026-11-25-the-first-tab-and-the-first-page.md`) **settled for
+2026-11-25** (the brief of 2026-11-25) **settled for
 that first page**,
 whose nine points the Planner accepted: no setup stands before a code matches, no replacement is
 offered there (acting on the operator's lean of 2026-11-24, not on a
@@ -7834,7 +7831,7 @@ Weaver Web carries that one contract, and a test holds each landing to its words
 in through admin-con and never the gate, by version 4's `install_prompt` (section 7.5), and
 the harness seats it at the front of the context at every load. **Writing the prompt is this
 server's alone** (the operator's word of 2026-12-08,
-`brief-2026-12-08-the-system-prompt-drafts.md`): the box takes text on every agent,
+the brief of 2026-12-08): the box takes text on every agent,
 whatever its admin service speaks, and keeps it here, versioned per agent; only putting it on
 the agent waits for version 4. **The Prepare state page loads the box from its own
 address** (section 6.4), `GET /agents/{agent}/prepare/prompt`, through htmx, the fragment
@@ -9030,7 +9027,7 @@ box, the entries and a staged table's rows too; since R1 (2026-12-24) this page 
 tab hold them alone, until section 6.5's act (c) homes them on the data cycle.
 
 **An agent's path is pairing, then Prepare state, then the loop** (the operator's ruling of
-2026-12-10; `docs/project/brief-2026-12-10-the-prepare-state.md`). Prepare state fills the
+2026-12-10; the brief of 2026-12-10). Prepare state fills the
 agent's state store as it stands now, through a widened seed: the person declares the
 entries the agent's loop reads, fills each with a value, and seeds the system prompt and
 every entry in one act while the agent is unloaded. The loop then reads an entry with its
@@ -9171,7 +9168,7 @@ under the request bound, so a retired entry's file goes at the first; the first 
 sentence or a log line. Claude Code never seeds.
 
 **Claude Code on the page** (the Prepare console, 2026-12-11;
-`docs/project/brief-2026-12-11-the-prepare-console.md`): where the `claude_code` switch is
+the brief of 2026-12-11): where the `claude_code` switch is
 on, the Claude Code panel (`claude_panel.html`, section 6.3)
 stands after the three panes, the agent's one conversation drawn from the store on each
 page, its label "edits the loop and the state" and its rule under the title, "Prepares this
@@ -9762,13 +9759,13 @@ address and the window below stand on the operator's word of 2026-12-17.
 - **Trace**: the turn's events in the order they landed, each a card with its sequence,
   its time from the turn's start (`wall_ms` less `turn.started`'s), its kind, one line of
   what it holds, and its mark.
-- **Filter**: the place the filter's rules will show. Until WeaverAgent's filter lands, it
+- **Filter**: the place the filter's rules will show. Until they are drawn here (act f), it
   draws what the agent holds today (below).
 - **State**: each table of the laid schema, with its row count and where the rows came
   from: "laid at install" for rows Install state sent (section 7.9's record of rows sent),
   and "filled by a rule from the trace, never at install" for a table a rule names, uncounted.
   "From the trace", the rows the window's `state.append` records say landed this run,
-  arrives with the filter, as the caught mark does (below). Weaver Web holds no copy of the
+  is act f's, as the caught mark is (below). Weaver Web holds no copy of the
   agent's state: a count is what its records say, and the card says so. Under the tables,
   **the entries card**: each entry the turn's `state.write` records say the loop wrote
   through the tee, its key and its value as the record holds it, the later write of a key
@@ -9840,11 +9837,11 @@ running a rule: WeaverAgent's trace Spec (`weaver-trace-Spec` section 3, at the 
 `state.append` record, naming `table`, `append` (the named append), `values`, `origin`
 and `derived_from`, the records its values came from. Its row's key is not on it, since
 the store assigns the key; the mark shows the values. The harness writes `state.append`
-before the member runs the append, so a reader tells a landed one by its match: an
-`acted` match naming it by `causal_parent` marks the event "caught"; an `append_refused`
-or `append_unanswered` match marks it "caught, and the append was refused", with the
-match's `cause`; a `state.append` with neither yet is "caught, the append not yet
-answered". **A `state.append` a loop asked for is another matter** (WeaverAgent's
+before the member runs the append, so a reader can tell a landed one by its match. The mark,
+once built (act f), is to read so: an `acted` match naming it by `causal_parent` marks the
+event "caught"; an `append_refused` or `append_unanswered` match marks it "caught, and the
+append was refused", with the match's `cause`; a `state.append` with neither yet is "caught,
+the append not yet answered". **A `state.append` a loop asked for is another matter** (WeaverAgent's
 `weaver-harness-loop-contract` section 2.2, read at `60c253e3`): the loop's `change_state` writes
 it, or a `state.change` or `state.remove`, before the write runs, and the `loop.ask` after it says
 whether it landed. It is a card of its own, under the mark of the table above. **No behaviour row
@@ -9882,9 +9879,9 @@ The envelope's `run`, `turn`, `sequence`, `kind`, `subsystem`, `causal_parent` a
 the loop's read, and is marked as any other event, by what state keeps of it.
 
 **The filter as the agent holds it today.** The operator's filter is a rule that runs on
-every event as it lands, and WeaverAgent writes its Spec next (the operator's ruling of
-2026-12-17). WeaverAgent's documents hold three
-things near it, at the same act head:
+every event as it lands (the operator's ruling of 2026-12-17). It is in WeaverAgent since
+2026-12-25, and this page does not draw its rules yet (act f). Read at the same act head,
+before the filter landed, WeaverAgent's documents hold three things near it:
 
 - **The tee's election** (`weaver-types-Spec` section 2.1, "The tee's filter is part of the
   schema"; `weaver-trace-Spec` section 11). It runs on every line and copies the envelope
@@ -9898,12 +9895,11 @@ things near it, at the same act head:
   events by their envelope and copy text into state; how they meet the behaviour tables is
   not settled there.
 
-Until WeaverAgent's filter lands, the page is built on what exists (the same ruling): the
+The page is built on what exists (the same ruling): the
 Filter lane draws each named append of the laid schema, with the behaviour rows whose
 action names it, and the election as one card, "copied into the agent's event rows, every
-event", under the lane's sentence "The filter's rules will show here." When the filter
-lands in WeaverAgent's merged text, the lane draws its rules and this paragraph is
-replaced.
+event", under the lane's sentence "The filter's rules will show here." Act (f) is to draw
+the rules there.
 
 **The loop's own entries** (the operator's pick of 2026-12-17: the loop keeps its keyed
 write ask, and the page shows it landing). WeaverAgent's loop writes keyed entries: its
@@ -10387,10 +10383,12 @@ Claude Code turn's link then kept opening the board, which drew the diagram
 the turn proposed, until R2. R2 removes the board, R3 the database, each once what it holds
 has its home.
 The Board went on 2026-12-30, by the operator's word (section 6.3).
-Act (f) builds the caught mark, the State lane's counts from the trace and
-the Filter lane's rules, which WeaverAgent's merged filter now allows. Their
-assertions, each enforced with its `conforms:` header and its section 9 row measured by
-the act beside it: `web-the-cycle-draws-four-lanes-and-a-band-that-only-reads`, b;
+Act (f), not built, is to build the caught mark, the State lane's counts from the trace and
+the Filter lane's rules, which WeaverAgent's merged filter now allows. The assertions of the
+data cycle, each with its act, follow. No `conforms:` header or test names five of them, which
+are not enforced: the caught mark's, the left column's editing, the rows', the prompt's and
+declared entries', and the install state's.
+`web-the-cycle-draws-four-lanes-and-a-band-that-only-reads`, b;
 `web-a-turn-is-drawn-live-through-one-trace-reader`, b;
 `web-a-caught-mark-is-the-agents-state-append`, f;
 `web-a-read-mark-is-a-query-ask`, b;
@@ -10545,7 +10543,7 @@ to: web-the-chat-places-a-turn-and-records-no-text
 **The Workbench is one page where parts are put together for a job**, on the operator's
 approval of 2026-12-28 of the plan of that day, after the first full walk: "That whole
 workflow should have been on the same page, it feels like, and it should have been moving
-left to right." The brief is `docs/project/brief-2026-12-28-the-workbench.md`. Its jobs are
+left to right." Its brief is of 2026-12-28. Its jobs are
 **Make an agent** and **Talk**; Look at a turn follows in an act of its own. It was built as new
 screens over the handlers the older pages used: no frame, no verb and no connector's rule was
 new with it, and every check a handler makes it makes for the Workbench too. Since the operator's
@@ -11987,7 +11985,7 @@ names a file as a conforming sink and the record behind it as the
 operator's own. **A file is one destination an operator may choose, and
 `/dev/null` is another**, on the operator's ruling of 2026-11-15: the
 destination is a field set when the agent is created, not built (section
-6.1), what
+8.3), what
 stands behind it is the operator's, and where it is not a file on the
 agent's machine the trace door has nothing to serve, so the console holds
 no trace for that agent (`weaver-web-PRD` section 10.6). Section 8.3 says
@@ -12539,7 +12537,7 @@ composite.
 ruling of 2026-10-02 on `toddwbucy/WeaverAgent#59`: declarations are the
 operator's to place, `validate` takes only an agent's name and judges the
 declaration installed for it, and no verb judges a supplied declaration. So
-the Compose surface keeps drafts and produces a declaration file for the
+the Compose surface, not built, is to keep drafts and produce a declaration file for the
 operator to install, judging nothing itself, and **a `validate` answer is a
 reading of the installed declaration and never of a draft**, meaningful for
 a row of section 2.4 only where the operator installed that row's
@@ -12842,7 +12840,7 @@ section 8.12, **at WeaverAgent's `main`, the merge of its act 5 stack (pull requ
 commit `b3ab595b7e1c445d325235ee1e786933ae2cf873`**. This section was built against that stack's tree `9b94a603`
 before the merge, on the Planner's ruling of 2026-12-05. At the merge the contract and the
 service's transcript are each the same file as at that tree. The prompt box carries version 4 in three children
-(`docs/project/brief-2026-12-05-the-prompt-box.md`): admin-con's half (child 1), the
+(the brief of 2026-12-05): admin-con's half (child 1), the
 server's (child 2), and the box's page's (child 3).
 
 **The prompt's bound is 32,768 bytes as the agent carries it**, on the Planner's rulings of
@@ -13049,7 +13047,7 @@ to: web-a-persons-prompt-asks-go-through-the-held-ask
 **admin-con asks the model's check of section 8.13 of `weaver-admin-operator-contract`,
 version 5**, as WeaverAgent pull request 750 merged it on 2026-12-10 (WeaverAgent main
 `29021b0f`), on the Planner's brief of 2026-12-10
-(`docs/project/brief-2026-12-10-the-precision-declared-and-confirmed.md`). This section
+(the brief of 2026-12-10). This section
 is admin-con's half (child 1). The
 declaration's members, the pull's duty and the check at pairing are the stack's later
 children.
@@ -14986,8 +14984,10 @@ its branch without it, and the manifest says so.
 - **A diagnostic load** takes no save point, writes no changes file and reads none. It goes into
   the pack of the runs around it, and the manifest says that nothing of it lives on.
 
-**Warnings at a load.** When a `load` line is stored, Weaver Web compares it with the list and
-never blocks. It raises `save_point_unsure` (section 2.14) where:
+**Warnings at a load, not built.** No `load` is compared with the list and no
+`save_point_unsure` is raised. The act that builds it is to do this. When a `load` line is stored,
+Weaver Web compares it with the list and never blocks. It raises `save_point_unsure`
+(section 2.14) where:
 
 1. the list holds no save point of that digest that Weaver Web saw made;
 2. the run and turn it names for that digest are not the list's; or
@@ -16212,7 +16212,7 @@ held keeps no other agent's disconnect waiting (#163).
 and nothing that applies them.** Until 2026-11-11 the server and both
 connectors had only run as units typed by hand at a shell, so their
 properties were written down nowhere here and nothing survived a restart of
-the machine; the act of that date (`docs/project/brief-2026-11-11-the-install.md`)
+the machine; the act of that date (the brief of 2026-11-11)
 writes them down. Three rules from the hard boundaries shape it. **No
 location, account or database is written into the repository**: each is
 a named parameter with no default, read from a file the operator keeps
@@ -17249,8 +17249,7 @@ empty list of SSH keys and, once Confirm stands, the members the agent is laid f
 report` carries the survey's report. Both are built, `link::box_commands` on the box
 and the listener's setup admission over `store::setup_ask`. As built, the link carries frames
 of one line bounded at 4 MiB (`link::frames::LINE_BOUND`), and no frame names a pull of
-the model. Which connection carries the pull, its frame and its bounds are section 10's,
-an interface the image or WeaverAgent has to meet (`weaver-web-PRD` section 8).
+the model: a pull crosses on the setup connection as raw bytes (section 8.3).
 
 **A second live holder.** The operator ruled on 2026-11-14 that the console refuses a
 second live holder of a certificate it issued, and the charter carries it
@@ -18677,7 +18676,7 @@ ran.
 | a cache open holds a permit of its own until it returns, and an ask with none free is refused `busy` (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_stalled_disk_cannot_pile_opens_past_the_bound`: four opens kept in their threads past a 300 ms deadline are refused and still hold their permits, and a fifth ask is refused `busy` with no fifth open counted; let the permit go with the refusal, and the fifth is served (measured 2026-11-29; the opens kept, not slept, since 2026-11-30) |
 | the `serving` line is written by the setup's deadline or not at all (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `the_serving_line_is_written_by_the_setup_deadline_or_not_at_all`: the line's write kept, the ask seen reaching it, and let go 700 ms after, past the 500 ms deadline that began before it, the box hears no `serving`; bound the line by the silence bound, and the late line is served (measured 2026-11-29; the write kept since 2026-11-30) |
 | a credential's close ends a pull's ask while its approval or open waits, `not_live`, and one read before the hand-over keeps a closed credential from its `serving` line (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_credentials_close_ends_a_pulls_ask_while_it_waits`: with the approval stalled, then the open kept, under a one-minute deadline past the test's ceiling, the close, sent once each is seen reached, answers each ask `not_live`; wait for either whatever the close, and the ask waits past the ceiling (measured 2026-11-29; the arrivals counted since 2026-11-30) |
-| the sweep's retry worker, ended by a panic with rows waiting, starts another, and the reconnect sweep runs on a task of its own, one at a time, so a notification during it closes at once (section 8.3) | perturbations in `src/setup_pull_tests.rs`: `a_panicked_retry_worker_hands_its_rows_to_a_new_one`, the worker panicking at its first pass and no later sweep, the permit is freed, under a transfer bound past the test's ceiling; let the guard lower the flag alone, or leave it unarmed, and it is held past the ceiling (this replaces the second review's `a_retry_worker_that_panics_lets_a_later_sweep_retry`). `a_revoke_notified_during_a_reconnect_sweep_closes_at_once`, the sweep's reads kept, a revoke raised while it is seen reading frees the permit, and two more losses, each counted once the channel's loop has asked its sweep, make two passes in all, never two at once; await the sweep in the channel's loop, and the second loss is never taken (each measured 2026-11-30) |
+| the sweep's retry worker, ended by a panic with rows waiting, starts another, and the reconnect sweep runs on a task of its own, one at a time, so a notification during it closes at once (section 8.3) | perturbations in `src/setup_pull_tests.rs`: `a_panicked_retry_worker_hands_its_rows_to_a_new_one`, the worker panicking at its first pass and no later sweep, the permit is freed, under a transfer bound past the test's ceiling; let the guard lower the flag alone, or leave it unarmed, and it is held past the ceiling. `a_revoke_notified_during_a_reconnect_sweep_closes_at_once`, the sweep's reads kept, a revoke raised while it is seen reading frees the permit, and two more losses, each counted once the channel's loop has asked its sweep, make two passes in all, never two at once; await the sweep in the channel's loop, and the second loss is never taken (each measured 2026-11-30) |
 | the `serving` line's deadline is read before its write is polled, and each cache read is bounded by the silence bound under a read permit it holds until it returns (section 8.3) | perturbations in `src/link/listener.rs`'s `transfer_tests`: `a_serving_line_past_its_deadline_is_never_written`, a sink that takes every byte at once, a past deadline writes nothing and ends `Late`, a deadline ahead writes everything; bound the line by tokio's `timeout_at`, and the late line is written. `one_deadline_covers_the_permits_wait_and_the_read`, under a two-second bound the permit let go at a floor of 1.2 s after the transfer is seen waiting and the kept read at a floor of 1.2 s after it is seen reading, the transfer ends `ReadStalled` at the one deadline (`ReadsHeld` where it ended before the read was seen, the permit's floor run past the bound); give the wait and the read a bound each, and it streams whole. `one_deadline_covers_a_chunks_read_and_its_write`, under a two-second bound the kept read let go at a floor of 1.2 s after it is seen and the box reading nothing for a floor of 1.2 s more, the transfer ends at the one deadline; give the write a bound of its own, and it streams whole (each measured 2026-11-30). `a_stalled_cache_read_ends_its_transfer_at_the_bound`, a read kept in its thread under a 200 ms bound ends the transfer with its transfer permit free and its read permit held, a second transfer ends `ReadsHeld` at its bound, a third seen waiting for the permit gets it when the read is let go and streams whole, and a three-chunk file streams whole; read without the bound, and the transfer waits on the kept read past the ceiling (each measured 2026-11-30) |
 | a partial is looked at again before it resumes, and fetched from offset zero where it is gone with its folder (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_partial_gone_with_its_folder_starts_again_from_zero`: a blob present and a partial of half another in one folder, the folder removed before step 4, both fetched whole, `done`; resume without looking again, and the partial's fetch fails (measured 2026-11-30) |
 | a blob found present is looked at again before its links are written, and fetched where it is gone (section 8.3) | perturbation in `src/setup_pull_tests.rs`, `a_present_blob_gone_before_its_link_is_pulled_again`: the first blob removed after step 2 found it, the pull fetches it, its path reads the part's bytes, `pulled`, and with the whole blobs folder removed both are fetched, `done`; link without looking again, and the path dangles, counted `present`; look again without making the folder, and the pull ends `fault` (measured 2026-11-30) |
@@ -18767,7 +18766,7 @@ ran.
 | an agent's prepared state is kept in Weaver Web: an entry declared, revised and retired as versions, its key the same in each, at most one live per key and at most 32 live, under the agent's state lock; a person's draft landing over the head it was made over, kept in the board's spelling with its digest and length, a save over a moved head answering the head now, an unchanged value and one not of the entry's shape refused, a retired entry taking none; Claude Code's write landing over the head it read, the turn's own with no first record, and held otherwise, a held change confirmed over the head standing or discarded, never acted on twice; every write re-checking the grant carrying `seed` inside its transaction, audited with a first record and an outcome, no value in any record; a seed's record holding versions, digests and lengths alone; every table append-only by trigger and holding its own rules (section 6.4) | in `src/store/state_tests.rs`, `an_entry_is_declared_revised_and_retired_as_versions`: drop the key's check, and the second `verbs` is declared; drop the version's check, and the revision over version 1 is answered unchanged, not stale; read the list by newest version's time, and the revised entry moves to the end; `at_most_32_entries_are_live`: count every version rather than the live entries, and the first retire-then-declare is refused; `a_draft_lands_over_its_head_and_a_moved_head_answers_it`: drop the head's check, and the save over version 1 lands as version 3; drop the shape's check, and the number lands on the text entry; `each_write_rechecks_the_grant_carrying_seed`: check any grant rather than one carrying `seed`, and the observer's declaring lands; `claude_codes_write_lands_over_its_head_and_is_held_otherwise`: land a write whatever head it was made over, and the second write is version 2, not held; drop the confirm's head check, and the confirm over version 0 lands; `a_seeds_record_holds_digests_alone_and_the_tables_are_append_only`: drop the drafts' row trigger, and their update is taken; `the_tables_hold_their_own_rules`: drop the person's-record check, and the draft with no first record is taken (each measured 2026-12-10) |
 | a state value is the loop contract's write grammar in the board's own spelling: null never whole, no fraction, exponent or -0, integers from -2^63 to 2^64 - 1, nesting at most 64, at most 61,440 bytes spelled; object members in the order written, a key named twice refused, a lone surrogate refused; the spelling byte for byte the board fixture's `encode` (section 6.4) | in `crates/weaver-link/src/state_value.rs`, `a_value_is_spelled_as_the_board_writes_it`: spell the value again through `serde_json::Value`, whose map sorts its keys, and the first value is spelled with `a` before `b`; `the_spelling_is_the_boards_encode`: spell `/` as `\/`, and the first value's spelling differs from the board's; `a_value_the_grammar_refuses_is_refused`: let -0 through, and it is spelled (each measured 2026-12-10) |
 | a schema template is kept in Weaver Web as numbered versions (section 6.4): Template 1 made byte for byte by `0072`; a version saved over the newest the page read, a moved newest answering the newest now and the newest's own bytes answering unchanged; a refused file answering the line that fails; a table's form saved written again so that it parses as the form's structure; one version staged for an agent, over the staging the page read; a row of a table kept under its key as versions, judged by the staged version's table, at most one live under a key; each write's first record before it, after its grant and every reference are checked | perturbations, each measured 2026-12-14: in `src/store/schema_tests.rs`, `a_template_is_saved_as_numbered_versions`: drop the read check, and the save over a moved newest lands; `a_row_is_kept_under_the_staged_version`: drop the key check, and a second live row lands under a held key; in `src/prepare_schema_tests.rs`, `the_import_form_stands_on_the_staged_version_alone`: offer the form on any version shown, and it stands on a version not staged; measured 2026-12-30: in `src/prepare_schema_tests.rs`, `the_page_links_the_column_and_edits_no_schema`: take a post at the old File save again, and it no longer answers 404; `the_staged_pill_follows_a_staging`: show Template 1's newest whatever is staged, and the page links another version; `no_grant_is_unknown_and_an_observer_is_offered_no_write`: take every reader as carrying `seed`, and the observer is told nothing; in `src/cycle_schema_tests.rs`, `the_whole_file_is_saved_in_place_and_a_refusal_names_its_line`: say the refusal without its line, and the 422 lacks it; `a_table_is_saved_in_place_as_the_next_version`: drop the Add column row, and the saved version lacks the column; `every_save_is_refused_by_the_grant_and_over_a_moved_newest`: redraw a refused form with the newest now rather than the read posted, and it carries `2`; `a_version_is_staged_from_the_column`: send no `read`, and the staging over the version read is refused as stale; `a_version_is_staged_only_where_every_row_fits`: stage without judging the rows, and a version adding a required column is staged over rows without it; `schema_file::tests::a_table_named_file_is_refused`: rename `file` on the reserved list, and the file parses; `a_template_is_saved_as_numbered_versions`: check line breaks alone, and a NUL in a name answers a fault after the first record; `a_row_is_kept_under_the_staged_version`: read a row's versions without its agent, and another agent's lookup finds them; `schema_file::lines`'s `a_quoted_key_holding_a_dot_is_found`: follow the path one part at a time, and the key is named at the wrong line; in `src/prepare_rows_tests.rs`, `rows_are_listed_on_the_staged_version_alone`: draw the rows pane on every version loaded, and the page of a version not staged carries the rows' count, and offer the row form whatever the grant, and the observer's page carries it; `a_save_over_a_moved_head_answers_409_twice`: redraw the form with the head's version rather than the read posted, and the redrawn form no longer keeps the read; `no_grant_answers_404_and_an_observer_is_refused`: check the grant after the references, and a person with no grant meets 404 with no record; `a_refused_field_answers_422_naming_its_column`: write the first record before the field is judged, and a record is left; `a_table_is_cleared_over_the_rows_read`: skip the rows-read check, and a clear over a stale read removes a row written since, draw the confirm whatever the grant, and the observer's page carries it, draw it after a refused clear, and its redraw carries a fresh read, and check the rows read before an emptied table, and the empty table is said as rows to read again; `an_edit_into_a_key_held_answers_409`: check a key taken for new rows alone, and the edit lands a second live row under the key; `a_clear_stays_in_its_table_and_its_agent`: drop the table from the clear's read with the rows-read check, and the clear writes a version of the other table's row, and drop the staging check from the clear, and a clear under a version no longer staged lands; `store::schema_tests`'s `a_row_is_kept_under_the_staged_version`: drop the staging check from the removal, and a removal under a version no longer staged lands; `a_key_taken_and_a_staging_moved_answer_409`: draw the pane as on the staged version whatever is staged, and the redraw of a version no longer staged lists the rows; `surfaces::prepare_rows`'s `a_cell_is_cut_at_its_characters`: cut at 120 bytes, and 61 two-byte characters are cut; `surfaces::tests::the_pickers_decode_strictly`: keep the selection on a refused file, and it fails; `surfaces::tests::the_pickers_decode_strictly`: read the entries' file with `file.text()`, and it fails; `a_row_is_saved_again_from_its_form_as_drawn`: draw every `json` field indented, and the untouched form's post answers 413; `surfaces::prepare_rows`'s `every_line_break_is_taken_to_lf`: take CR LF alone to LF, and a lone CR stands in the field; the round trip `parse(write(f)) == f` is a unit test in `crates/weaver-link/src/schema_file/write.rs` |
-| a schema file is the agent's grammar as read (section 6.4): the copy of weaver-types-Spec section 2.1 at WeaverAgent `d8b59a99` is held beside the module and its reserved names, bounds, template 1, nine fixed shapes and that of `queries` are compared with it; a key is one required column or two, named once; a named append binds text columns of a declared table not among the nine, once each, `origin` to `origin`, every other required column but its one integer key, the key refused at a binding as not text, at most 32, its name apart from every query's; `translate-returns` is a boolean; `turn` is reserved; the nine keep their shape and the eight vocabulary tables come together; the election's rendering is at most 8,192 bytes; a file faulty in two places is refused where the agent's parse meets the first; template 1's version 2 takes the template's next number; a stored version is read by the rules of its day, a new save and a lay by today's; a two-column key's row is held under the list of its two values; Add routes and Add the vocabulary tables save the next version in the fixed shape; a table's search index and a trace filter rule are judged as the agent judges them, WeaverAgent's own fixtures held byte for byte, and written back whole by every form's save; a table's `access` is one of four words, read only where unstated and adding where the file lays an append or a rule for it, and an append, a rule and a prepared write each stay inside it; a prepared write takes what its action needs | perturbations, each measured 2026-12-16: in `crates/weaver-link/src/schema_file/tests.rs`, `a_table_named_turn_is_refused`: take `turn` off the reserved list, and the file parses; `a_key_is_one_column_or_two`: take a list of three as two, or drop the named-once check, and the file parses; `each_refusal_of_an_append_names_its_member`: drop, one at a time, the check of a table among the nine, of a text column (the case binding the key is the one that parses, measured again after B1), of a column bound twice, of `origin` bound to `origin`, of every required column bound, of the one integer key, or of a name a query holds, and that case's file parses or is refused elsewhere; `the_appends_are_bounded`: drop the bound, and 33 appends parse; `a_fixed_table_keeps_its_shape`: judge no table's shape, and a changed column parses; `the_eight_come_together_and_routes_alone`: drop the together check, and seven of the eight parse; `the_nine_shapes_are_the_agents_as_read`: type `routes.caller` as text, and the shapes differ from the copy's; `the_elections_rendering_is_bounded`: drop the bound, and the long election parses; `a_query_may_translate_its_returns`: take `translate-returns` off a query's members, and it is refused; `a_saved_version_is_read_by_the_rules_of_its_day`: read a stored version by today's rules, and the version holding `turn` is refused; drop the together rule, and `vocabulary` alone is not refused (measured again 2026-12-16 after the case was split from the shape's); `a_file_faulty_twice_is_refused_where_the_agent_refuses_it`, each measured 2026-12-16 after the Planner's review: judge a table's name taken after the whole table, and the case names `table.1.column.0.type`; a query's, and it names `query.1.sql`; an append's, and it names `append.0.table`; read the bindings before the append's table, and it names `append.0.binding`; judge a binding's column before the key, and it names `append.0.binding.0.column`; judge a binding's input before its column, and it names `append.0.binding.0.input`; in `src/migration_0077_tests.rs`, `migration_0077_takes_the_next_number`: number the version 2 again, and the migration fails on `schema_version_one_row_per_version`; and in `src/prepare_schema_tests.rs` `a_version_saved_before_todays_rules_loads` fails; `crates/weaver-link/src/schema_file/row.rs`'s `a_two_column_key_is_spelled_as_a_list`: spell the key from its first column, and the spelling differs, and in `src/prepare_rows_tests.rs` `rows_of_a_two_column_key_are_held_under_both`'s second row answers 409; in `src/cycle_schema_tests.rs`, `the_fixed_tables_are_added_from_the_column`: offer an Add whatever is declared, and the disabled one is not found (measured 2026-12-30); `a_table_save_of_a_two_column_key_lands`: read no second key from the form, and the saved key is one column; `src/prepare_move_tests.rs`, `lay_schema_sends_the_staged_file_once_its_queries_prove`: drop the lay's `routes` check, and Lay schema is not disabled for template 1's version 1, which declares no `routes`; measured 2026-12-27, in `crates/weaver-link/src/schema_file/filter_tests.rs`, `the_fixtures_parse_and_write_back_whole`: leave the search index, or the rules, out of `write::write`, and the fixture holding one writes back without it, as do the forms' saves of `a_forms_save_keeps_the_search_index_and_the_rules` (`src/cycle_schema_tests.rs`), which also fails where `schema_edit::with_table` keeps no index; `each_refusal_of_a_search_index_names_its_member`: drop `search::judge_shadows`, and a table named as an index's shadow parses; `each_refusal_of_a_rule_names_its_member`: carry a payload path of `turn.path`, or drop the check that no append names the table, and that case's file parses; `the_election_with_the_rules_paths_is_bounded`: judge the rendering without what the rules read, and the long rules parse; measured 2026-12-29, in `crates/weaver-link/src/schema_file/access_tests.rs`, `a_table_states_its_access_or_is_read_only`: read an unmarked table as `read` whatever the file lays for it, and the append's file is refused; `what_lands_in_a_table_stays_inside_its_access`: drop the append's check, the write's or the rule's, and that case's file parses; `a_write_takes_what_its_action_needs`: drop the check of a column's type, of one taken twice, of one the agent fills or of the action's needs, and that case's file parses; `write_names_are_unique_and_the_writes_are_bounded`: leave the writes out of the names a rule is judged against, and the rule named as a write parses; `a_rules_table_and_a_fixed_one_take_no_write`: drop either check, and that case's file parses; `the_marks_and_the_writes_are_written_back`: leave the `access` or the writes out of `write::write`, and the file read again differs; `src/cycle_schema_tests.rs`, `the_editor_says_each_tables_access`: keep no `access` in `schema_edit::with_table`, and the saved file loses it |
+| a schema file is the agent's grammar as read (section 6.4): the copy of weaver-types-Spec section 2.1 at WeaverAgent `d8b59a99` is held beside the module and its reserved names, bounds, template 1, nine fixed shapes and that of `queries` are compared with it; a key is one required column or two, named once; a named append binds text columns of a declared table not among the nine, once each, `origin` to `origin`, every other required column but its one integer key, the key refused at a binding as not text, at most 32, its name apart from every query's; `translate-returns` is a boolean; `turn` is reserved; the nine keep their shape and the eight vocabulary tables come together; the election's rendering is at most 8,192 bytes; a file faulty in two places is refused where the agent's parse meets the first; template 1's version 2 takes the template's next number; a stored version is read by the rules of its day, a new save and a lay by today's; a two-column key's row is held under the list of its two values; Add routes and Add the vocabulary tables save the next version in the fixed shape; a table's search index and a trace filter rule are judged as the agent judges them, WeaverAgent's own fixtures held byte for byte, and written back whole by every form's save; a table's `access` is one of four words, read only where unstated and adding where the file lays an append or a rule for it, and an append, a rule and a prepared write each stay inside it; a prepared write takes what its action needs | perturbations, each measured 2026-12-16: in `crates/weaver-link/src/schema_file/tests.rs`, `a_table_named_turn_is_refused`: take `turn` off the reserved list, and the file parses; `a_key_is_one_column_or_two`: take a list of three as two, or drop the named-once check, and the file parses; `each_refusal_of_an_append_names_its_member`: drop, one at a time, the check of a table among the nine, of a text column (the case binding the key is the one that parses, measured again after B1), of a column bound twice, of `origin` bound to `origin`, of every required column bound, of the one integer key, or of a name a query holds, and that case's file parses or is refused elsewhere; `the_appends_are_bounded`: drop the bound, and 33 appends parse; `a_fixed_table_keeps_its_shape`: judge no table's shape, and a changed column parses; `the_eight_come_together_and_routes_alone`: drop the together check, and seven of the eight parse; `the_fixed_shapes_are_the_agents_as_read`: type `routes.caller` as text, and the shapes differ from the copy's; `the_elections_rendering_is_bounded`: drop the bound, and the long election parses; `a_query_may_translate_its_returns`: take `translate-returns` off a query's members, and it is refused; `a_saved_version_is_read_by_the_rules_of_its_day`: read a stored version by today's rules, and the version holding `turn` is refused; drop the together rule, and `vocabulary` alone is not refused (measured again 2026-12-16 after the case was split from the shape's); `a_file_faulty_twice_is_refused_where_the_agent_refuses_it`, each measured 2026-12-16 after the Planner's review: judge a table's name taken after the whole table, and the case names `table.1.column.0.type`; a query's, and it names `query.1.sql`; an append's, and it names `append.0.table`; read the bindings before the append's table, and it names `append.0.binding`; judge a binding's column before the key, and it names `append.0.binding.0.column`; judge a binding's input before its column, and it names `append.0.binding.0.input`; in `src/migration_0077_tests.rs`, `migration_0077_takes_the_next_number`: number the version 2 again, and the migration fails on `schema_version_one_row_per_version`; and in `src/prepare_schema_tests.rs` `a_version_saved_before_todays_rules_loads` fails; `crates/weaver-link/src/schema_file/row.rs`'s `a_two_column_key_is_spelled_as_a_list`: spell the key from its first column, and the spelling differs, and in `src/prepare_rows_tests.rs` `rows_of_a_two_column_key_are_held_under_both`'s second row answers 409; in `src/cycle_schema_tests.rs`, `the_fixed_tables_are_added_from_the_column`: offer an Add whatever is declared, and the disabled one is not found (measured 2026-12-30); `a_table_save_of_a_two_column_key_lands`: read no second key from the form, and the saved key is one column; `src/prepare_move_tests.rs`, `lay_schema_sends_the_staged_file_once_its_queries_prove`: drop the lay's `routes` check, and Lay schema is not disabled for template 1's version 1, which declares no `routes`; measured 2026-12-27, in `crates/weaver-link/src/schema_file/filter_tests.rs`, `the_fixtures_parse_and_write_back_whole`: leave the search index, or the rules, out of `write::write`, and the fixture holding one writes back without it, as do the forms' saves of `a_forms_save_keeps_the_search_index_and_the_rules` (`src/cycle_schema_tests.rs`), which also fails where `schema_edit::with_table` keeps no index; `each_refusal_of_a_search_index_names_its_member`: drop `search::judge_shadows`, and a table named as an index's shadow parses; `each_refusal_of_a_rule_names_its_member`: carry a payload path of `turn.path`, or drop the check that no append names the table, and that case's file parses; `the_election_with_the_rules_paths_is_bounded`: judge the rendering without what the rules read, and the long rules parse; measured 2026-12-29, in `crates/weaver-link/src/schema_file/access_tests.rs`, `a_table_states_its_access_or_is_read_only`: read an unmarked table as `read` whatever the file lays for it, and the append's file is refused; `what_lands_in_a_table_stays_inside_its_access`: drop the append's check, the write's or the rule's, and that case's file parses; `a_write_takes_what_its_action_needs`: drop the check of a column's type, of one taken twice, of one the agent fills or of the action's needs, and that case's file parses; `write_names_are_unique_and_the_writes_are_bounded`: leave the writes out of the names a rule is judged against, and the rule named as a write parses; `a_rules_table_and_a_fixed_one_take_no_write`: drop either check, and that case's file parses; `the_marks_and_the_writes_are_written_back`: leave the `access` or the writes out of `write::write`, and the file read again differs; `src/cycle_schema_tests.rs`, `the_editor_says_each_tables_access`: keep no `access` in `schema_edit::with_table`, and the saved file loses it |
 | the nine tables' rows are judged by their checks, and approved by Approve alone (sections 6.4 and 7.9): a route's position, caller kind, caller range and loop name, a behaviour row's `chains_to` pairs and a rule's `conditions` refused naming the column at a save and an import, an approval in its form; an approval written only by Approve, by an `operator` holder, its form never drawn beside a refused save's fields as typed, a form naming a way back refused 400, as the row's next version with the source `approve`, the role read again in the write, a typed or imported approval refused and an edit saving the row not approved, a CSV header free to leave the approval out; the rows pane warning of what the checks find; Install state refusing a refused value, a row not approved, an empty `routes` and a chained pair no `state_output` row holds; each row sent kept by its place | perturbations, each measured 2026-12-17: `crates/weaver-link/src/schema_file/fixed_rows/tests.rs`, `a_routes_values_are_judged_by_their_column`: admit any `caller` not negative, and 4294967296 passes; judge `loop` for emptiness alone, and `Main` passes; `chains_to_is_a_list_of_pairs`: drop the two-member bound, and a pair carrying `side` passes; `a_rules_conditions_are_two_or_three_on_distinct_sides`: drop the distinct-side check, and two conditions on `gate_input` pass; `an_approval_is_judged_and_never_typed`: drop the typed-approval refusal, and a typed `approved_by` saves; `src/link/state_install/tests.rs`, `install_judges_the_fixed_tables_rows`: drop `approval_stands`'s person check, or its source check, and a route approved by another person, or typed, is sent; drop the empty `routes` refusal, the unchained refusal or the approval refusal, and each such install is sent; `src/prepare_routes_tests.rs`, `approve_needs_the_operator_role`: drop the route's role check, and the refusal is not the role's; drop it and the store's check too, and the approval lands; `a_route_is_approved_by_approve_alone_and_an_edit_clears_it`: keep `0078`'s source check at `typed` and `import`, and the approval is not written; drop `judge_saved` from the row form, and a caller past 4294967295 saves; leave the pane's warnings out, and the warning of the row not approved is not drawn; `src/prepare_move_tests.rs`, `install_state_sends_the_laid_tables_rows_and_keeps_the_save_point`: write no `state_install_row`, and the rows sent are not kept; `src/schema_file/csv.rs`, `an_import_of_routes_is_judged_and_carries_no_approval`: hold the approval's columns required at a save, and the plain route import is refused; drop the header's exemption, and a header without the approval is refused; drop `judge_saved` from the import, and a caller past 4294967295 is imported; `src/prepare_routes_tests.rs`, `approve_is_offered_on_the_values_shown_and_answers_where_pressed`: drop the redraw's condition from the form's, and a stale save's redraw draws Approve; the Details column's `back=loop` and its two perturbations left with the ring at R1 of section 6.5's act (e) (2026-12-24) |
 | the nine tables' rows are judged by every check B1b makes on one row alone (section 6.4): a behaviour row's `receives`, its `window` by what it receives, a `file` receiver, `chains_to` by its kind; a rule's `receives`; for both the side effects, the kind, `saves` with `state-append` and the action fitting its kind; a tool's digest in form and over its `script`, its placement, timeout, and an internal tool's reach and returns; a vocabulary row's part and a noun kind's forms; a setting's name and value; a condition of exactly three members, an approval's time spelled back as read and no leap second; the Approve form drawn for an `operator` holder alone; the rows an install sends written in one statement | perturbations, each measured 2026-12-17: `crates/weaver-link/src/schema_file/fixed_rows/tests.rs`, `a_tools_values_are_judged`: admit a `timeout_ms` of 0, drop the digest's comparison with `script`, judge the digest's form for emptiness alone, admit any placement, drop an internal tool's reach check, or its returns check, and each such tool passes; `a_behaviour_rows_values_are_judged`: admit any `receives`, drop the window's tie to `sentences`, read a negative window as unsigned, drop the file receiver's check, the `chains_to` kind check, the kind's list, `saves` without `state-append`, the action's fit or the side effects' distinctness, and each such row passes; `a_rules_values_are_judged`: admit any rule's `receives`, and `noun` passes; `a_vocabulary_row_and_a_setting_are_judged`: admit any part, a noun kind without `forms`, forms not text, any setting's name or a value of 0, and each passes; `a_rules_conditions_are_two_or_three_on_distinct_sides`: admit a condition of more than three members, and a fourth member passes; `an_approval_is_judged_and_never_typed`: drop the spelling back, and `+026-12-17T01:02:03Z` passes, or the leap second's check, and `23:59:60` passes; `src/prepare_move_tests.rs`, `an_install_keeps_its_rows_sent_in_a_bounded_count_of_statements`: write each row sent in a statement of its own, and the install of 1001 rows passes the bound of 40; `src/prepare_routes_tests.rs`, `approve_needs_the_operator_role`: drop the role from the form's condition, and a `seed` holder without `operator` is shown the Approve form |
 | the agent's laying refusals are said and two of its checks run first (sections 6.4 and 7.9): `tables_refused` naming `check` said with its check of the contract's 30, its column where present and its row by its key from the install sent, counted from 0; a lay refused naming `routes`, or `grammar` at `query.<n>` with the query's name and the page's note of the forms; a row of an appended table holds `origin` `operator`, prefilled, refused otherwise at a save and an import, and at Install state before anything is sent; `routes` holds at most 16 `group` rows, refused at a save, an import and Install state, `uid` rows and another table's `caller_kind` uncounted; rows stored before either rule warned of on the pane; the fake refusing a lay without `routes` at version 9 alone and mirroring the two checks at every version; gate-con's line bound 48,894 octets; a table a rule names left out of Install state, empty or not, and an install refused naming `entries` said with the agent's sentence | perturbations, each measured 2026-12-17: `src/link/client_tests.rs`, `the_gate_request_line_bound_is_48894_octets`: set the bound back to 49,041, and the line one octet past 48,894 is built; `src/prepare_move_tests.rs`, `the_agents_laying_refusals_are_said_and_two_of_its_checks_run_first`: drop the origin check from `StateInstall`, and the note of origin `turn` leaves Install state offered; let the group bound pass one more there, and the page does not name the 17th group route; read the refused row's key one place on in `install_said`, and the sentence names another key; drop the column's note of the query forms, and the column lacks it; `src/cycle_schema_tests.rs`, `the_schema_column_draws_the_library_and_the_parts_and_asks_nothing`: draw the note whatever the file declares, and template 1's column, which declares no append, carries it (both measured 2026-12-30); `src/surfaces/tables_refused.rs`, `a_check_is_said_with_its_row_and_column`: say every check alike, and the spelling check's sentence lacks its words; `a_lay_refusal_names_routes_or_the_query`: read the query's place from 1, and the query `notes`, at `query.1`, is not named; `crates/weaver-link/src/schema_file/fixed_rows/tests.rs`, `an_appended_rows_origin_is_operator`: compare the origin without case, and `Operator` passes; `src/surfaces/prepare_rows.rs`, `appended_only_where_the_version_parses_and_names_it`: read a file that does not parse as appended, and it reads true; `src/surfaces/tables_refused.rs`, `an_unknown_check_keeps_its_name`: look the row up in the first table's keys where none is named, and a key is named; drop the cut, and the 80-character name stands whole; `a_lay_refusal_names_routes_or_the_query`: say any `grammar` refusal as a query's, and `append.0.table` is said; `the_seventeenth_group_route_is_named`: let the bound pass one more, and no 17th is named; `src/prepare_routes_tests.rs`, `an_appended_tables_row_holds_origin_operator`: drop the origin check from `judge_saved`, and the row of origin `turn` saves; prefill no origin, and the new row's field is empty; warn of no stored origin, and the pane lacks the count; `sixteen_group_routes_and_no_more_at_a_save_and_an_import`: refuse a save only past 16 others, and the 17th saves; count no stored group rows at an import, and the file's 17th is taken; `src/link/service_invoker_tests.rs`, `the_fake_mirrors_the_layings_refusals_at_every_version`: require `routes` at every version, and the version 8 lay is refused; judge no origin, and the note of origin `turn` installs; judge no group bound, and the 17th group route installs; `src/link/state_install/tests.rs`, `group_rows_are_counted_in_routes_alone` (measured on CodeRabbit's review of #462): count every appended table's `group` rows at Install state, and the 17th row of a table an append names is refused; measured 2026-12-27, `src/link/state_install/tests.rs`, `a_table_a_rule_fills_is_left_out`, and `src/link/service_invoker_tests.rs`, `an_install_leaves_out_a_rules_table_and_an_entry_of_it_refuses`: send every table of the version laid, and the rule's table is among those sent and the fake refuses the install; `src/surfaces/tables_refused.rs`, `an_entry_refused_is_said_with_admins_sentence`: say the refusal as a seed's, and the sentence is gone; `src/prepare_schema_tests.rs`, `a_search_index_and_a_rule_are_said`: drop the rows pane's note, and the rule's table says nothing; `src/prepare_move_tests.rs`, `a_rules_table_is_left_out_of_the_install_and_said`: send every table, and a stored row under the rule's table refuses the install; leave the rule out of the State lane's reading, and the lane says no rows were sent; measured 2026-12-29, `src/surfaces/tables_refused.rs`, `a_lay_refusal_names_routes_or_the_query`, and `src/prepare_move_tests.rs`, `the_agents_laying_refusals_are_said_and_two_of_its_checks_run_first`: read no place as an older agent's, and a refusal at `write` is said as admin's own words; leave the connector's own refusal as it came, and the page says a malformed frame; `src/link/state_install/tests.rs`, `a_written_tables_rows_are_the_operators`: hold the appends' tables alone to `origin` `operator`, and the row is sent |
@@ -18784,7 +18783,7 @@ ran.
 | each of the System prompt box's writes answers in the box where htmx posted it, at 200 with its outcome above it, a refusal by its words alone drawn as the box with the words above and a refused Save's text kept as typed, a plain post keeping its own status | perturbation in `src/prompt_box_tests.rs`, `each_write_answers_in_the_box_where_htmx_posted_it`: answer htmx at the write's own status, and the unchanged save comes back 422, which the page's htmx does not swap; answer a bare refusal by its words alone, and the observer's typed text is lost; drop Save's `hx-post`, and its form is not the box's (each measured 2026-12-10) |
 | Seed on the Prepare state page sends the system prompt's latest saved version and every live entry's head, in the order first declared, as section 8.14's frame through admin-con's `seed_state` at version 6, a verb ask by `seed` with no new grant line: offered only where the grant carrying `seed`, a connected admin-con stating `seed`, the ceiling, a load state read and unloaded and no transition hold, each refusal its first failing condition in one short line; refused before any record or frame with no prompt saved, an entry valueless or not of its shape (422), a change held for a confirm (409), or the frame past 262,144 bytes, said beside the disabled button (422); refused stale (409) where the prompt's version or the frame's digest is not the page's; the frame checked again by admin-con's intake and its invoker before a byte reaches the service, and never sent to a service below version 6 or by a connection that did not state `seed`, nor to one that stated `move`, which takes Install state in its place; the record keeps the prompt's version, digest and length and each entry's versions, key, digest and length in order, and the answer's save point, never a value; admin's `state_seeded` is checked at the door against what was sent, entries in order, and admin's refusal naming `entries` is said in Weaver Web's sentence (sections 6.4, 7.2, 7.7) | perturbations, each measured 2026-12-11: in `crates/weaver-link/src/state_value.rs`, `a_seeds_frame_is_written_and_read_as_the_contract_writes_it`: write a space after a value's colon, and the frame is not the contract's 162 bytes; in `src/link/state_seed.rs`, `a_seed_is_the_contracts_frame_and_names_each_entry`: keep each entry's digest over the frame, and the entries' digests are not the transcript's; `a_seed_that_cannot_be_sent_is_refused_when_it_is_made`: drop the frame's bound in `StateSeed::new`, and the five values are read back refused rather than past the bound; in `crates/weaver-connectors/src/link/service_seed_tests.rs`, against the fake service: `version_6_names_version_5s_sixteen_lines`: open at 5, and the version pin fails; `the_seed_is_carried_as_sent_and_answered_as_admin_wrote_it`: send the seed as an `install_prompt`, and the service answers `prompt_seeded` over the whole frame; `a_seed_is_checked_before_a_byte_is_sent`: drop the frame's check in `seed_state`, and the null value reaches the service; `a_version_5_service_is_sent_no_seed`: drop `Sent::needs`'s arm for the seed, and its line reaches the version 5 service, which refuses it `ask_malformed`; in `src/link/admin_con_tests.rs`, `admin_con_carries_the_states_seed_at_version_6`: drop the frame's rule at admin-con's intake, and the null value reaches the invoker, refused by its own check rather than as a malformed frame; in `src/prepare_seed_tests.rs`: `seeds_offer_is_its_first_failing_condition`: offer Seed on a connection that did not state `seed`, and the version 5 row is offered; `seed_sends_the_prompt_and_every_head_and_keeps_the_save_point`: drop the digest's comparison, and the stale post is asked of admin-con; give the connection's `record_outcome` no save point (measured 2026-12-18), and the answer's row is missing; compare the answer's entries as a set at the door, and the swapped answer is taken; `a_seed_past_the_frames_bound_is_refused_before_it_is_sent`: drop the frame's bound in `StateSeed::new`, and the page says the frame is refused rather than past the bound; `a_seed_goes_only_to_a_connection_that_stated_seed`: drop the `seed` capability's check in `connection_check`, and the seed is asked of the version 5 connection; in `src/prepare_tests.rs`, `seed_is_refused_while_a_change_is_held`: drop the held change's check in `prepared`, and the post is refused as stale instead |
 | a run's time is carried at version 7 and shown beside the exit status (section 7.8): admin-con opens at 7, a `ran`'s `started_ms` and `elapsed_ms` reach the server as the outcome's `took`, beside the answer and never in it, a `fault`'s are said in its message, a service of version 6 names neither and nothing is said, an outcome naming no `took` reads as before both ways, and the pane and the answer page say "took 1.84 s, started ..." through the one fragment | perturbations, each measured 2026-12-12: `crates/weaver-connectors/src/link/service_seed_tests.rs`, `version_7_names_version_6s_lines`: open at 6 (`TIMED_VERSION`), and the pin on the version that carries the time fails (measured 2026-12-15); `src/link/service_invoker_tests.rs`, `a_final_line_at_7_carries_the_runs_time_and_at_6_none`: drop the time from `ran`'s outcome in `ServiceInvoker::ended`, and the `took` is missing; `a_held_runs_time_starts_with_its_root_program`: read the fake's clocks at the admission, before the hold, and the final line's start differs from the standing entry's; `a_reads_fault_says_its_time_at_7_and_none_at_6`: say a read's fault without its time, and the version 7 message lacks it; `crates/weaver-link/src/link/frames.rs`, `a_verbs_time_is_beside_its_answer_and_optional_both_ways`: drop `skip_serializing_if` from `took`, and an outcome with no time names `"took":null`; `src/verbs_tests.rs`, `the_runs_time_is_said_beside_the_exit_in_the_pane_and_on_the_page`: leave the time out of `answer.html`, and neither the pane nor the page says it. `src/link/service_transcript_tests.rs` reads the transcript's version 7 lines with their times |
-| the schema is laid and the state installed at version 8 (section 7.9): admin-con states `move` only where its service opened at 8 or later, the grants name eighteen lines and the listener's ceiling bound holds them, a `lay_schema` frame is checked against its digest, the schema grammar, its version and its origin and an `install_state` frame as a seed before a byte reaches the service, each its own ask on `lay-schema` or `install-state`, and an `install_prompt` at 8 runs on `install-state`, its ceiling carrying that line, and is answered to the server under `seed`, a drop read by the line its own connection ran it on, and a `verb` frame naming either new line is refused | perturbations, each measured 2026-12-15: `src/link/admin_con_tests.rs`, `admin_con_lays_the_schema_and_installs_the_state_at_version_8`: drop the schema's check at admin-con's intake, and the refused file reaches the invoker; admit the prompt's install under `seed` at 8, and the `outside_ceiling` answer never comes; leave the prompt's outcome named as the service names it, and the answer names `install-state`; `admin_con_answers_a_prompt_frame_it_may_not_run_without_running_it`: leave `lay-schema` out of the lines a `verb` frame may not name, and it is admitted as a plain verb; `src/link/service_invoker_tests.rs`, `a_dropped_prompt_install_is_read_by_its_connections_line`: read a dropped install by the line the grants' version names, and its run under `seed` at a service restarted at 7 is taken as not its own; `a_prompt_install_runs_on_no_line_the_hello_did_not_judge`: drop the check of the hello's judgment, and the prompt runs on `install-state`; `the_invokers_own_checks_stop_a_schema_and_a_state_before_sending`: drop `lay_schema`'s digest check or `install_state`'s seed check, and the frame reaches the service, or either version 8 arm of `Sent::needs`, and a version 7 service is asked; `admin_con_lays_the_schema_and_installs_the_state_at_version_8`, also: admit the prompt as if every hello stated `move`, and a hello at 7 lets the upgraded service run it on `install-state`, or let a hello below 8 take the version 8 refusal, and its words name version 8; `src/link/admin_service_tests.rs`, `the_ceiling_bound_holds_every_line_admin_con_names`: leave the bound at sixteen, and it fails; `a_schemas_frame_is_judged_by_its_members_and_its_grammar`: drop the origin's printable check, and an origin holding a tab passes; `src/link/service_transcript_tests.rs`, `the_invoker_speaks_version_8s_lines`: order `lay_schema`'s members version after origin, and the transcript's server holds no such line and the lay is not answered. `src/link/service_transcript_tests.rs` pins the version 8 lines byte for byte |
+| the schema is laid and the state installed at version 8 (section 7.9): admin-con states `move` only where its service opened at 8 or later, the grants name eighteen lines and the listener's ceiling bound holds them, a `lay_schema` frame is checked against its digest, the schema grammar, its version and its origin and an `install_state` frame as a seed before a byte reaches the service, each its own ask on `lay-schema` or `install-state`, and an `install_prompt` at 8 runs on `install-state`, its ceiling carrying that line, and is answered to the server under `seed`, a drop read by the line its own connection ran it on, and a `verb` frame naming either new line is refused | perturbations, each measured 2026-12-15: `src/link/admin_con_tests.rs`, `admin_con_lays_the_schema_and_installs_the_state_at_version_8`: drop the schema's check at admin-con's intake, and the refused file reaches the invoker; admit the prompt's install under `seed` at 8, and the `outside_ceiling` answer never comes; leave the prompt's outcome named as the service names it, and the answer names `install-state`; `admin_con_answers_a_prompt_frame_it_may_not_run_without_running_it`: leave `lay-schema` out of the lines a `verb` frame may not name, and it is admitted as a plain verb; `src/link/service_invoker_tests.rs`, `a_dropped_prompt_install_is_read_by_its_connections_line`: read a dropped install by the line the grants' version names, and its run under `seed` at a service restarted at 7 is taken as not its own; `a_prompt_install_runs_on_no_line_the_hello_did_not_judge`: drop the check of the hello's judgment, and the prompt runs on `install-state`; `the_invokers_own_checks_stop_a_state_before_sending`: drop `install_state`'s seed check, and the frame reaches the service, or both version 8 arms of `Sent::needs`, and a version 7 service is asked; `no_schema_reaches_an_invoker_unjudged`: drop the schema's digest check, and a lay of bytes another digest names is judged; `admin_con_lays_the_schema_and_installs_the_state_at_version_8`, also: admit the prompt as if every hello stated `move`, and a hello at 7 lets the upgraded service run it on `install-state`, or let a hello below 8 take the version 8 refusal, and its words name version 8; `src/link/admin_service_tests.rs`, `the_ceiling_bound_holds_every_line_admin_con_names`: leave the bound at sixteen, and it fails; `a_schemas_frame_is_judged_by_its_members_and_its_grammar`: drop the origin's printable check, and an origin holding a tab passes; `src/link/service_transcript_tests.rs`, `the_invoker_speaks_version_8s_lines`: order `lay_schema`'s members version after origin, and the transcript's server holds no such line and the lay is not answered. `src/link/service_transcript_tests.rs` pins the version 8 lines byte for byte |
 | the move is asked from the Move pane (sections 2.13, 6.4 and 7.9): `lay-schema` and `install-state` join the vocabulary and an unedited `operator`, an edited one left; Lay schema sends the staged file as saved, its number and its identity as the origin, only once every named query proves, refused before any record where none is staged, a query does not prove or another version is laid, and stale (409) where the page read another; the door checks `schema_laid`'s digest, length, version, origin and `again` against what was sent and the latest laid answer names the version laid, an answer this server cannot keep said on the page; once a lay is answered a staging of another version is refused; Install state sends the prompt, every head and each table of the version laid with its live rows in key order, every row judged against that version first, a row holding a column its table does not declare or an integer past 2^63 - 1 said with its table and key and refused before any record or frame, as are none laid, a staged version not the one laid, a keyed entry named as a laid table or a part of one, more than 32 entries, a frame past its bound, two rows holding one key and a table past 61,440 bytes, a held change 409; it is switched off unless the config turns it on, the page saying so and the route answering 403 with no record; once a lay is answered neither Seed nor the prompt alone is offered or sent; the grants are read on the move's own lines, each before the store's lay or install, so a stale form from a person without the line is 403 with its record, never 409 or 422; the Move pane is read only when opened; both go only to a connection that stated `move`, and a plain `verb` naming either is refused; and at version 8 the prompt's install is judged on `install-state`'s line | perturbations, each measured 2026-12-15: `src/prepare_move_tests.rs`, `lay_schema_sends_the_staged_file_once_its_queries_prove`: drop the proof's refusal in `SchemaLay::new`, and the unproved file's button is not disabled for its query; keep no answer in the lay's task, and the page names no version laid; `install_state_sends_the_laid_tables_rows_and_keeps_the_save_point`: drop the route's switch, and the default server's post is judged (422) rather than refused 403; drop the pane's switch, and the default page says no schema is laid rather than switched off; give the connection's `record_outcome` no save point (measured 2026-12-18), and the answer's row is missing; `a_row_out_of_the_laid_schema_is_refused_before_anything_is_sent`: leave a refused row out of the frame instead of refusing it, and the extra column's row leaves Install state offered; read an `integer` column's unsigned value as fitting, and the row past 2^63 - 1 does too; drop the table's bound, and the long table is said refused rather than waiting for its parts; `the_move_goes_only_to_a_connection_that_stated_move`: drop the `move` capability's check in `connection_check`, and the lay is asked of the version 7 connection; `at_version_8_the_prompts_install_is_judged_on_install_state`: judge the install on `seed` at every version, and the ceiling of `seed` alone sends it; `a_laid_answer_out_of_what_was_sent_is_refused_at_the_door`: leave the origin, the digest, the length or the version out of the door's `schema_laid` check, or take any `again`, and that answer is taken; `once_laid_neither_seed_nor_the_prompt_alone_is_sent`: offer Install prompt over a laid schema, take its post there, or drop the check in Seed's `prepared` (each measured 2026-12-31); `a_person_without_the_moves_lines_is_refused_under_the_hold`: read Install state's grant on `seed`, and the install is sent; judge Install state's grant before the store's install on `show`, and the stale form is answered 409 (2026-12-20); `the_grant_of_lay_schema_is_judged_before_the_lay`: judge Lay schema's grant on `show`, and the lay with nothing staged is answered 422 (measured 2026-12-20, #489); `install_states_other_refusals_come_before_any_record`: drop the part's shape from `names_a_table`, and the entry keyed `node.2` is offered; `install_state_waits_while_a_change_is_held`: answer the held change 422, and the post's status is not the conflict; `a_staging_of_another_version_is_refused_once_a_lay_is_answered`: drop the lay's check in `stage_schema`, and the other version is staged; `an_answer_this_server_cannot_keep_is_said_on_the_page`: say nothing of an unkept lay answer, or of an unkept save point, and the page's outcome lacks its sentence; read a save point that cannot be read back as unkept (measured 2026-12-18), and the page says it was not kept rather than that it could not check; `the_move_pane_is_read_only_when_it_is_opened`: read the pane open on every draw, and the closed page offers Lay schema; `src/verbs_tests.rs`, `the_plain_forms_never_offer_or_take_the_loops_lines`: let `reading::lifecycle` take the move's lines, and the post naming `lay-schema` is not refused; `src/link/prompt_asks_tests.rs`, `the_prompt_lines_are_never_asked_as_plain_verbs`: drop the move's two from the typed lines, and `lay-schema` is not refused; `src/surfaces/prompt_box.rs`, `each_verb_says_the_first_condition_that_fails`: read the ceiling on `seed` at version 8, and the ceiling of `seed` alone offers the install; `src/store/identity_tests.rs`, `the_unedited_operator_gains_the_moves_lines_and_an_edited_one_is_left`: drop the statement's superset test, and the narrowed operator is widened |
 | a held turn's answer and the tables are carried at version 9 (section 7.10): admin-con states `hold` at 9 and above alone, a service kept below its version that restarts speaking less is stepped down to again, a `held_turn` frame's run and turn are checked against their bound and an `install_tables` frame against its digest and its one member before a byte reaches the service, each its own ask on its answer's line or on `install-tables`, and a service of version 8 is sent neither | perturbations, each measured 2026-12-16: `src/link/admin_service_tests.rs`, `a_held_turns_identity_and_the_tables_frame_are_judged_by_their_bounds`: drop the tables frame's one-member test, and an object of two members passes; `crates/weaver-connectors/src/link/service_hold_tests.rs`, `a_held_turns_answer_is_carried_as_sent_and_answered_as_admin_wrote_it`: send a release as a refusal, and the ask runs on `refuse-turn`; `a_held_turn_is_checked_before_a_byte_is_sent`: drop the invoker's run and turn check, and the service refuses the frame `ask_malformed`; `the_tables_are_carried_as_sent_and_answered_as_admin_wrote_it`: send the tables as an `install_state`, and the answer is not `install-tables`' at exit 0; `the_tables_are_checked_before_a_byte_is_sent`: drop the invoker's tables check, and the frame reaches the service; `a_version_8_service_is_sent_neither`: drop `Sent::needs`'s arm for the held turn, and the version 8 service refuses it `ask_unknown`; `src/link/service_invoker_tests.rs`, `a_service_that_restarts_speaking_less_is_stepped_down_to_again`: return a kept version's `version_unknown` as it stands, and the ask after the restart is refused `version_unknown` rather than stepped down; `src/link/admin_con_tests.rs`, `admin_con_takes_a_held_turns_answer_and_the_tables_at_version_9`: drop the run and turn check at admin-con's intake, or state `hold` at every hello, and it fails |
 | a channel's conversation and the loops by name are carried at version 10 (section 7.12): the grants name twenty-two lines at 9 and twenty-three at 10 and the listener's ceiling bound holds them, a `set_conversation` goes as sent on its own line, `null` clearing, a channel or a conversation out of its grammar sent nothing and a service of version 8 sent none, an install, a read and a removal name their loop at 10 and below it lay and read `default` alone, a loop's name or cap out of its grammar sent nothing, a header naming another loop and a list out of its shape faults, a removal asked on `remove-loop`, the fake refusing a line naming a member twice, and the transcript pinned at versions 1 to 10 and spoken at 9 and 10 | perturbations, each measured 2026-12-18: `src/link/admin_service_tests.rs`, `the_ceiling_bound_holds_every_line_admin_con_names`: leave the bound at twenty-one, and it fails; `crates/weaver-connectors/src/link/service_named_tests.rs`, `the_loop_name_and_the_conversation_are_judged_by_the_grammar`: let `is_loop_name` take `wires`, and it fails; `a_list_of_the_loops_is_judged_by_its_shape`: drop the name-order test, and the list out of order passes; `the_loops_are_laid_read_listed_and_removed_by_name`: send the install's cap below version 10 alone, and the install's answer names a cap of 8; let the fake refuse a list's member beside the principal, and the list naming `since` is refused; `a_loop_name_or_cap_outside_the_grammar_is_sent_nothing`: drop the invoker's name check from the removal, and the fake is asked; let the fake refuse a name or a cap below version 10, and the install naming `triage` at 9 is refused; `a_version_9_service_names_no_loop`: drop `Sent::needs`'s arm for a named install, and the install of `triage` asked of the version 9 service lays `default`; `a_header_naming_another_loop_or_a_list_out_of_shape_is_a_fault`: judge the header without the loop asked, and the frame of `other` is carried; `a_removal_is_asked_on_its_own_line` (the fake's fidelity to the contract, since admin-con never names the root line): run the removal on `install-loop`, and the loop is removed; `a_channels_conversation_is_carried_as_sent`: drop the invoker's conversation check, and the fake is asked `c 1`; `a_line_naming_a_member_twice_is_malformed`: drop the fake's repeated-member test, and the removal naming `evil` then `triage` is taken; `src/link/service_transcript_tests.rs`, `every_connector_line_our_types_can_say_is_said_byte_for_byte`: order `install_loop`'s `name` after `principal`, and the named install's line is named; `the_invoker_speaks_version_9_and_10s_lines`: send the named install with no `name` at version 10, and the server holds no such line and the install did not run |
@@ -18868,7 +18867,7 @@ ran.
 | a reload left half done draws the unload that ran at the refusal's status and raises one alert, the door's or its own (sections 2.14, 6.3) | perturbations in `src/loop_tests.rs`: `a_refused_load_draws_the_unload_that_ran`, answer a 500 with nothing drawn, and the page is the plain fault; raise the reload's alert whether or not the door raised one, and a second alert stands; `a_reload_left_half_done_raises_an_alert`, raise nothing from the reload, and no alert stands |
 | the Agent tab replaces Prepare state and the Loop: the setup's rail is Model, Adapter, Place, Build, Agent, and the two old steps' addresses answer 303 to the Workbench (sections 6.2, 6.3) | perturbations in `src/setup_tests.rs`, `the_agent_tab_replaces_prepare_state_and_the_loop`: name the Agent tab Loop, and no step named Agent is marked |
 | the Prepare state address answers the agent's loop address with the database open, carrying an entry's identity, and the loop address draws the database where its query opens it (section 6.3) | perturbations in `src/prepare_tests.rs`, `the_prepare_address_answers_the_agents_loop_address`: answer the Prepare address 200 in the place of 303, and its status is 200; take out the loop address's branch on `database=open`, and the address answers 303 to the data cycle in the database's place |
-| the agent's chat, the data cycle's right column, holds the composer where the person's grants carry `turn` and gate-con is connected, and otherwise says why; its form posts to the agent's turn route and appends each answer to the chat's log, empty at every load, its field never restored; a turn's text reaches gate-con and no answer, record or later load; the chat's module draws the person's words as text, clears the field on a 2xx answer alone and only while it holds the words sent, says a turn left unanswered, and opens no request and no storage (section 6.5; section 6.3's act 2c built it as the ring's far column) | perturbation in `src/chat_tests.rs` (moved from `src/ring_tests.rs` with the ring's removal at R1 of section 6.5's act (e), 2026-12-24, the tests reading the data cycle): `the_chat_holds_the_composer_where_turn_is_carried_and_gate_con_is_connected`: draw the composer whatever the grants and gate-con, swap the answer into the log's place, or drop the field's `autocomplete="off"`, and it fails; `the_chat_places_a_turn_and_records_no_text`: draw anything in the log at the load, and the reload's log is not empty; `the_chats_module_draws_words_as_text_and_keeps_nothing`: write the words through `innerHTML`, clear the field on htmx's `successful` or whatever it holds, drop the no-answer line, or call `sendBeacon`, and it fails (each measured 2026-12-15 on the ring, which drew the same chat body) |
+| the agent's chat, the data cycle's right column, holds the composer where the person's grants carry `turn` and gate-con is connected, and otherwise says why; its form posts to the agent's turn route and appends each answer to the chat's log, empty at every load, its field never restored; a turn's text reaches gate-con and no answer, record or later load; the chat's module draws the person's words as text, clears the field on a 2xx answer alone and only while it holds the words sent, says a turn left unanswered, and opens no request and no storage (section 6.5; section 6.3's act 2c built it as the ring's far column) | perturbation in `src/chat_tests.rs`: `the_chat_holds_the_composer_where_turn_is_carried_and_gate_con_is_connected`: draw the composer whatever the grants and gate-con, swap the answer into the log's place, or drop the field's `autocomplete="off"`, and it fails; `the_chat_places_a_turn_and_records_no_text`: draw anything in the log at the load, and the reload's log is not empty; `the_chats_module_draws_words_as_text_and_keeps_nothing`: write the words through `innerHTML`, clear the field on htmx's `successful` or whatever it holds, drop the no-answer line, or call `sendBeacon`, and it fails (each measured 2026-12-15 on the ring, which drew the same chat body) |
 | the data cycle draws four lanes, Loop, Trace, Filter and State, in that order, and a band from State back to the loop along their foot, which only reads: no form stands on the lanes, nor on the opened column but the loops', the channels' and the tables' of act d and the loop's text's and the schema's of act c, the chat's posting only the agent's turn; the Filter lane says "The filter's rules will show here." and the page its "Not in this version" note; an agent without a grant answers its page and its stream as an unknown one (section 6.5, act b) | perturbation in `src/cycle_routes_tests.rs`: draw the State lane before the Filter lane, and the order fails; put a form posting to the agent's loop before the band, and the lanes' check fails |
 | a turn of the data cycle is read through one reader, `cycle::Reader`, over the listener's window: the page draws the turn's events and every discontinuity from its first event to the window's cursor, a turn whose start has left the window under its sentence and one the window holds nothing of under its own, and the stream sends each card of the turn that lands after, by its id, nothing of another turn, and the next turn's start as a `turn` event where the page follows the latest, one begun before the stream opened included; a resumed stream sends the entries card again, and a view past the window's ring marks the loss with no count (section 6.5, act b) | perturbation in `src/cycle_routes_tests.rs`: send every event whatever its turn, and another turn's card reaches the stream; send no `turn` event, and the followed stream never names the next turn; and, each measured 2026-12-18: drop the stream's first check of the latest turn, and a followed stream opened after the next turn began never names it (`a_followed_stream_names_a_turn_begun_before_it_opened`); send the entries card on a resumed stream only where a write lands after it, and the resumed stream never sends it (`a_resumed_stream_sends_the_entries_card_again`); mark a lag past the window's ring with the broadcast's count, and the mark names a number (`a_view_past_the_windows_ring_marks_the_loss_with_no_count`); perturbation in `src/cycle/tests.rs`: keep only the marks up to the turn's last event, and the newest break is not drawn |
 | an event is marked read by the loop where it is a `loop.ask` whose `ask` is `query`, the mark naming the query, the tables its proof reads (`schema_file::prove`'s authorizer), the rows counted and `more`, or the value held as a digest (section 6.5, act b) | perturbation in `src/cycle/tests.rs`: mark an ask read where it is `decode`, and the query's card is trace only |
@@ -18924,7 +18923,7 @@ ran.
 | `feed_next` names the highest line stored, so after an admin-con restart the lines stored and not taken are carried again, the same bytes and no break, and taken (sections 7.11, 8) | `after_an_admin_con_restart_the_lines_stored_and_not_taken_are_taken` in `src/link/catch_tests.rs`: name the line after the highest stored in `Catch::next`, and the second connection asks from 5, past line 4 (measured 2026-12-20) |
 | a number skipped is asked again once, at the first missing, the lines past it not kept until it comes; a skip that stands is said, and the server asks again from the first line it saw past it (section 7.11) | `a_number_skipped_is_asked_again_once_at_the_first_missing` in `src/link/catch_tests.rs`: leave the skip's `feed_from` unsent in `Catch::line`, and no ask comes (measured 2026-12-20); `a_skip_that_stands_is_said_and_the_catch_goes_on`: never let a skip stand in `Catch::idle`, and no ask from line 4 comes (measured 2026-12-20) |
 | the catch is bounded: while the trace store refuses, nothing is acknowledged and the alert says so; past the agent's bound a line is dropped unread with no break and the alert says the catch is full; when room returns, where both bounds have it or the agent's catch holds nothing, the server asks again from the first line dropped, and every line is kept once (section 7.11) | `a_failing_store_holds_and_a_full_catch_asks_again_when_room_returns` in `src/link/catch_tests.rs`: drop the bound in `Catch::line`, and the full catch's alert is never raised; `a_catch_full_by_the_total_asks_again_once_its_agent_holds_nothing`: ask again only where both bounds have room in `Catch::stored`, and line 3 is never stored while another agent holds the total (each measured 2026-12-20) |
-| a listener whose catch is not open sends no `feed_next` and says the server's catch is not open; the trace store, named or its default, is checked at start (sections 7.11 and 8.5) | `a_listener_whose_catch_is_not_open_sends_no_next_line_and_says_so` in `src/link/catch_tests.rs`: answer a `feed_next` with no catch in the listener's `feed_next`, and the next line comes (measured 2026-12-20, as `a_server_with_no_trace_store_sends_no_next_line_and_says_so`); `the_trace_store_is_checked_at_start`, a relative path, a file and a shut directory refused |
+| a listener whose catch is not open sends no `feed_next` and says the server's catch is not open; the trace store, named or its default, is checked at start (sections 7.11 and 8.5) | `a_listener_whose_catch_is_not_open_sends_no_next_line_and_says_so` in `src/link/catch_tests.rs`: answer a `feed_next` with no catch in the listener's `feed_next`, and the next line comes (measured 2026-12-20); `the_trace_store_is_checked_at_start`, a relative path, a file and a shut directory refused |
 | the trace's catch is open before a link door accepts: an admin-con that dials while the start opens the catch waits at its door, its hello unanswered for as long as the catch is held, is served its hello's answer and the feed's next line once the doors accept, and no alert says the catch is not open (section 7.11) | `an_admin_con_that_dials_while_the_catch_opens_is_served_its_next_line` in `src/link/catch_tests.rs`, the catch held on the test's own signal: in `Listener::start_opening`, run `before_accept` last, once the accepts and the lock's monitor are spawned, the order the start had, and it fails "the hello was answered while the catch was held, before a door should accept" (measured 2026-12-24) |
 | the trace store is `/var/lib/weaver/trace` where the config names none, and the path a config names where it names one (sections 7.11 and 8.5) | `the_storage_settings_default_under_var_lib_weaver` in `src/config.rs`, read through the config's own seam and touching nothing under `/var/lib`: point `DEFAULT_TRACE_STORE`, which `default_trace_store` returns, elsewhere, and the comparison fails naming `trace_store` (measured 2026-12-24) |
 | the authority is `/var/lib/weaver/state/authority` where the config names none, and the path a config names where it names one (sections 8 and 8.5) | `the_storage_settings_default_under_var_lib_weaver` in `src/config.rs`: point `DEFAULT_AUTHORITY_DIR` elsewhere, and the comparison fails naming `authority_dir` (measured 2026-12-24) |
@@ -18986,7 +18985,7 @@ ran.
 | a force-close is refused, and nothing closed, where its reason does not hold: a planted file is refused `planted`, the folder's lists untouched and the service asked nothing after; a stale version is refused before the service is asked; a drafts folder's root that cannot be read is refused `drafts_unreadable`, never admitted under the word the agent's own folder would be (section 2.17) | `a_force_close_of_a_planted_folder_is_refused_and_touches_nothing` and `a_force_close_at_a_stale_version_is_refused_before_the_service_is_asked` in `src/hooks_door_tests.rs`, `a_force_close_is_admitted_by_the_agents_own_folder_alone` in `src/claude/run.rs`: admit a planted file in `force_reason`, and the folder is closed and marked; take the version's check out of `force_closed`, and the service closes the folder before the store refuses the mark; admit the root's refusal under its own word, and the root's failure admits the force-close (three perturbations, measured 2026-12-24) |
 | `brief` and `changes` read the force-close's mark again just before they list or lay, so a force-close committed after an ask's first read is answered the one line, the folder not listed and no note laid; under the mark a `changes` says its one line whether or not anything moved (section 2.17) | in `src/hooks_door_tests.rs`: `a_brief_and_a_changes_read_the_mark_again_before_they_list_or_lay`, both asks kept at their first record by a trigger of the test's waiting on an advisory lock while the force-close commits: take the second read out of `brief`, and it lists the closed folder and answers its files; take it out of `changes`, and it answers what moved and lays the note; `a_changes_under_a_force_close_says_its_one_line_and_lays_nothing`: take the mark out of `changes`' first read, and it says nothing (three perturbations, measured 2026-12-24) |
 | a hooks session asks only the listed asks: `brief`, `changes`, `turn_ended`, `facts`, `save_loop`, `stage_loop`, `stage_removal` and `stage_withdraw`; every other word, the never-list among them and `install_loop`, `remove_loop`, `loops` and `read_loop`, which the staging's code act took off the door (the operator's rulings of 2026-12-24 and 2026-12-25), is `ask_unknown` whatever the line holds, and a line out of its ask's shape or past 16 KiB is refused before any record (section 2.17) | perturbation in `src/hooks_door_tests.rs`, `a_session_asks_only_the_listed_asks`: read the shape before the word, and `save_schema` is answered `malformed`; name the four asks of H2a in the refusal, and `save-loop` is told `save_loop` is no ask (measured 2026-12-24); and `src/hooks_tests.rs`, `the_door_serves_its_eight_asks_and_nothing_a_session_may_never_do`: keep `install_loop` among the asks, and it is listed (measured 2026-12-25); `a_loops_path_is_relative_and_outside_the_two_laid_folders` and, in `src/hooks_door_tests.rs`, `a_save_loop_takes_the_saves_checks_and_its_path_is_judged_first`: take `reference/` as a path a save reads, and it is read; refuse no save under the column, and it saves; a link at the name or on the way that points out of the agent's folder is refused `a_link` by `weaver-claude`'s `read`, whose refusal is section 2.16's; `every_ask_but_brief_and_changes_is_an_acting_ask` in `src/hooks_tests.rs` reads every listed ask as an acting ask, and an `install_loop` kept among them has no shape to read (measured 2026-12-25); `a_save_loop_saves_the_file_where_the_head_is_the_one_named`: save whatever head `expected` names, and a save over a moved head lands (measured 2026-12-24) |
-| a hooks ask is audited as its person, by the method `hooks`, its session the first record's unverified claim and no other method's: its first record before it acts and its outcome after, `failed` for a refusal and none where the act's fate is unknown, a save's or a staging's commit sent and never answered, in a task the ask's bound does not cut (section 2.17). The clauses of a hooks install and removal, and of a verb admin-con never answered or answered `unknown`, `fault` or `not_landed`, retired with the asks through admin-con, the last of which the staging's code act took off the door (the operator's ruling of 2026-12-24), with their perturbations: `the_loops_asks_go_through_admin_con_as_the_persons_own`, `a_hooks_ask_whose_verb_goes_unanswered_takes_no_outcome`, `a_hooks_install_asks_gate_con_nothing_where_a_persons_would_enroll_it`, `a_fault_that_leaves_admins_outcome_unknown_takes_no_outcome` and the three of the door's deadline before admin-con. No ask of the door stays through admin-con to measure them on | `src/hooks_door_tests.rs`, `a_session_is_claimed_on_a_hooks_ask_alone`, `facts_lays_the_note_read_only_and_changes_names_what_moved` and `under_the_column_brief_says_so_and_an_acting_ask_is_refused_with_one_record`; `a_save_loop_saves_the_file_where_the_head_is_the_one_named`: the loop save's records the hooks' with the claim (measured 2026-12-24); migration `0083`'s checks; review, over `src/hooks/door.rs`'s `answer`: the act and its outcome run in a spawned task, and the bound waits for its hand-over (`src/timeouts_tests.rs`); `an_ask_whose_outcome_cannot_be_recorded_is_answered_unavailable`: give the answer whatever its record, and `facts` answers `Facts`; `the_last_ask_is_the_one_before_this_ones_first_record`: drop the person from the last ask, and another person's under the same claim is taken; `a_brief_too_soon_lists_nothing`: bound the listings alone, and a second `changes` answers; `a_brief_whose_folder_was_not_listed_says_first_it_was_not_checked` in `src/hooks_tests.rs`: drop the first line, and the brief does not open with it; `a_brief_whose_folder_could_not_be_listed_records_failed` in `src/hooks_door_tests.rs`: record by the answer alone, and the brief reads `ok`; `a_hooks_save_whose_commit_goes_unknown_takes_no_outcome`: mark no unknown fate at the save, and the door's record reads `failed` (measured 2026-12-24); `a_waiting_switch_goes_before_a_hooks_act_queued_ahead_of_it`, re-aimed at a staging: a staging that gets the reservation while a switch waits is `busy` and writes no request |
+| a hooks ask is audited as its person, by the method `hooks`, its session the first record's unverified claim and no other method's: its first record before it acts and its outcome after, `failed` for a refusal and none where the act's fate is unknown, a save's or a staging's commit sent and never answered, in a task the ask's bound does not cut (section 2.17). | `src/hooks_door_tests.rs`, `a_session_is_claimed_on_a_hooks_ask_alone`, `facts_lays_the_note_read_only_and_changes_names_what_moved` and `under_the_column_brief_says_so_and_an_acting_ask_is_refused_with_one_record`; `a_save_loop_saves_the_file_where_the_head_is_the_one_named`: the loop save's records the hooks' with the claim (measured 2026-12-24); migration `0083`'s checks; review, over `src/hooks/door.rs`'s `answer`: the act and its outcome run in a spawned task, and the bound waits for its hand-over (`src/timeouts_tests.rs`); `an_ask_whose_outcome_cannot_be_recorded_is_answered_unavailable`: give the answer whatever its record, and `facts` answers `Facts`; `the_last_ask_is_the_one_before_this_ones_first_record`: drop the person from the last ask, and another person's under the same claim is taken; `a_brief_too_soon_lists_nothing`: bound the listings alone, and a second `changes` answers; `a_brief_whose_folder_was_not_listed_says_first_it_was_not_checked` in `src/hooks_tests.rs`: drop the first line, and the brief does not open with it; `a_brief_whose_folder_could_not_be_listed_records_failed` in `src/hooks_door_tests.rs`: record by the answer alone, and the brief reads `ok`; `a_hooks_save_whose_commit_goes_unknown_takes_no_outcome`: mark no unknown fate at the save, and the door's record reads `failed` (measured 2026-12-24); `a_waiting_switch_goes_before_a_hooks_act_queued_ahead_of_it`, re-aimed at a staging: a staging that gets the reservation while a switch waits is `busy` and writes no request |
 | a hooks turn's provenance is the server's own listing: at `brief` and `turn_ended` the agent's folder is listed through `weaver-claude`, bounded and cut, every entry met counted against the bound, a file's size and owner read from the descriptor it was hashed through, and the difference from the last listing is one append-only row naming each file added, changed and removed with its digest, a listing that moved nothing writing none; the listing and its row are taken under the agent's listing lock, so an older listing never commits after a newer one, and a listing not recorded answers `unavailable`; a `turn_ended` within 2 s is `too_soon` (section 2.17) | `src/hooks_door_tests.rs`, `a_hooks_turns_provenance_is_the_servers_own_listing`; perturbation in `src/hooks_door_tests.rs`, `a_listing_is_taken_once_the_agents_listing_lock_is_held`: list before the lock, and the file written while the ask waited is not in its row (measured 2026-12-24); `src/hooks_tests.rs`, `a_listings_difference_names_each_file_added_changed_and_removed`; `a_later_turns_row_holds_no_unmoved_file` and `the_last_listing_is_read_from_what_moved` in `src/hooks_door_tests.rs`, each naming its perturbations; `src/hooks_folder_tests.rs`, `a_listing_past_its_file_bound_is_cut_and_says_so`; migration `0083`'s trigger refuses an update or delete (measured 2026-12-23); a loop version saved by `save_loop` names its session, turn and path, and the loop editor names who last wrote its file, "writer unknown" until a record names it: `a_save_loop_saves_the_file_where_the_head_is_the_one_named`: count every first record of the session as a turn's end, and its first save falls in turn 2; `the_loop_editor_names_a_hooks_save_and_who_last_wrote_its_file`: read the hooks' listings for no writer, and the turn's end leaves the file's writer unknown; count no other record, and two hooks turns naming the head's content say nothing of the second (measured 2026-12-24); `brief_names_a_planted_file_at_any_depth` in `src/hooks_tests.rs`: judge a path by its first part, and `loops/CLAUDE.md` is not warned of; `a_digest_that_fails_answers_the_bytes_it_read` in `src/hooks_folder_tests.rs`: answer no bytes for a read past the bound, and it reads 0; `a_listing_of_empty_folders_past_its_bound_is_cut`, its folders split in two: count no entry, and the listing is not cut (measured 2026-12-24) |
 | `brief` names at most 16 planted files within 1,500 characters and counts the rest, so the lines after them stand (section 2.17) | perturbation in `src/hooks_tests.rs`, `brief_bounds_the_planted_files_it_names`: name every path, and the brief's bound cuts the lines after them (measured 2026-12-25) |
 | a session asks no install and no removal: the door's asks are `brief`, `changes`, `turn_ended`, `facts`, `save_loop`, `stage_loop`, `stage_removal` and `stage_withdraw`; `install_loop`, `remove_loop`, `loops` and `read_loop` are `ask_unknown` before any record, and the stored records of those asks, the door's and the verbs' under the method `hooks`, and their `loop_install` rows, read as they were saved, on the audit and in `changes` (section 2.17, the operator's ruling of 2026-12-24) | perturbation in `src/hooks_door_tests.rs`, `the_four_asks_are_no_asks_and_their_stored_records_read_as_saved`: keep `install_loop` among the door's asks, and its line is answered `malformed`, not `ask_unknown` (measured 2026-12-25); and `the_door_serves_its_eight_asks_and_nothing_a_session_may_never_do` in `src/hooks_tests.rs` |
@@ -19214,14 +19213,6 @@ a `web-` assertion beside `weaver-admin`'s.
   section 9 holds open. Section 2.3 stores the entry with its reporter and
   its date whichever answer lands, and no read of it gates anything, so
   this document is not blocked on the choice.
-- **Which identity the catalog and the record share, closed 2026-09-06.**
-  Two rules stand at two grains and the row carries both: section 2.3 keys
-  on the per-file map the lens refuses on and carries the record's weights
-  hash beside it, computed at import by the rule `weaver-spu-Spec` section 3
-  now states, and the run row fills its member from the summary the analysis
-  seam carries as of the same date. Neither rule was dropped, because the
-  lens's refusal rests on one and every record on the other, and the
-  derivation between them runs one way. Per issue #465.
 - **The split GGUF's names, which the record's identity does not cover.**
   `weaver-spu-Spec` section 3's hash of a split covers the shards' bytes in
   split order and not their names, so two split sets of identical bytes
@@ -19235,13 +19226,6 @@ a `web-` assertion beside `weaver-admin`'s.
   stands staged on bulk-store since 2026-07-29 and in no record yet, so the
   first import of it is where the ambiguity lands, and the ruling is owed
   before that import rather than after.
-- **What an author names, closed 2026-10-07 by act 11's design** and built
-  on 2026-10-08: section 3.2's member holds the session's person's identity
-  and not their name, a person being
-  renamable and an author not moving with them, and the surfaces render the
-  current name; a row written before the act keeps the claimed name it
-  carries, which reads as a claim because it resolves to no person. Per
-  `docs/project/design-2026-10-07-iam.md` section 6.
 - **The licence boundary**, carried forward 2026-09-06 from the Spec this
   one replaced, where it stood at that document's section 15 and where the
   rewrite dropped it. This crate carries `Apache-2.0` with its own `LICENSE`
@@ -19299,25 +19283,6 @@ a `web-` assertion beside `weaver-admin`'s.
   2026-09-09 that a branch occurs at load time, and nothing here is blocked
   on it: section 5.4's arm branches at a turn boundary the mechanism
   carries, and section 5 says which feature each row member serves.
-- **The identity prefix's length, closed 2026-09-09 by the third act of that
-  date.** Section 5 has a whole-run arm's branch position be the resident
-  length of the parent's identity prefix, and nothing that crossed
-  `weaver-analysis-web-contract` carried it: the summary held the closing
-  count and the output count, from which section 3.1 derives the first
-  draw's position and no earlier one. The SPU records the figure at open,
-  per its section 4.2, and no event carries it, so the emitter derives it
-  from the run's first generation and the contract's section 2.2 now
-  carries it once per run, section 2.2 above holding it on the row. Per
-  issue #527, found by the review of PR #526.
-- **How people authenticate to this server, closed 2026-10-07** by the
-  operator: by passkey (WebAuthn), and by nothing else, no password, no
-  second factor and no external identity provider. Section 2.13 states the
-  rules and `docs/project/design-2026-10-07-iam.md` the mechanism, the
-  library and the threat model. **Relaxed for the pre-release stage on 2026-11-10** by
-  the operator: a sign-in token the host issues is a second method where the
-  server's config admits it, the passkey staying the default; section 2.13's
-  item on the sign-in token states the ruling in the operator's words, its reasons and
-  what release decides.
 - **The role vocabulary, closed 2026-10-07** by the operator: per agent,
   `observer` (seeded with `show`) and `operator` (seeded with `show`,
   `validate`, `load`, `unload`, `stop` and `turn`, and with `save-point`,
@@ -19442,12 +19407,6 @@ a `web-` assertion beside `weaver-admin`'s.
   its deadline no more and waits for the answer, so it never answers a write
   that landed as not made, and a COMMIT never answered, on a connection that
   never fails, holds its request.
-- **The one-time secret's length, lifetime and holding, closed 2026-11-17 by section
-  8.2**, opened 2026-11-15 (section 8.2). Both ends derive it from the pairing
-  connection's TLS exporter: fifty bits, shown as ten characters of Crockford's base32
-  in two groups of five, single-use, living with its connection's ten minutes and never
-  held by the console. Three misses on the chosen connection close it on the Pair step, and
-  five misses on a setup begun the old way close its code field for ten minutes.
 - **The link port's default, opened 2026-11-15** (section 8.2). As built, `link_listen`
   defaults to `127.0.0.1:8081`, a loopback address that no appliance on another machine
   can dial, so an operator who enrolls appliances sets it, and the address a connector
@@ -19456,28 +19415,6 @@ a `web-` assertion beside `weaver-admin`'s.
   the number. The data door (section 8), optional and with no default in the code,
   takes port 8082 by convention, on the Planner's word of 2026-11-25, and moves with this
   election's number.
-- **The certificate the shown fingerprint names, closed 2026-11-17 by section 8.2**,
-  opened 2026-11-15 (section 8.2). The authority's, presented in the pairing
-  configuration's chain, read from the handshake by the box and pinned at `adopt`. The
-  operator's comparison of the two fingerprints is a step the Pair page never skips.
-- **How the link port tells an enrollment from a plane connection, closed 2026-11-17 by
-  section 8.2**, opened 2026-11-15 (section 8.2). By ALPN, before the handshake: a
-  ClientHello offering `weaver-pair/1` meets the pairing configuration, which asks no
-  client certificate, and every other meets the mutual-TLS configuration as built.
-  Section 8 says so.
-- **What the exchange answers, closed 2026-11-17 by section 8.2**, opened 2026-11-15
-  (section 8.2). The agent's name, the row's identity, the box, `server_name`, the
-  authority's certificate and admin-con's certificate, since the pairing enrolls
-  admin-con alone (2026-11-25). The operator enters the address and the port at the box,
-  and the image's install adds the box facts.
-- **The public half's form, closed 2026-11-17 by section 8.2**, opened 2026-11-15
-  (section 8.2). A certificate request, PKCS #10 in PEM, whose own signature proves that
-  the box holds the key, ECDSA P-256 with SHA-256 alone.
-- **The pending enrollment, closed 2026-11-17 by section 8.2**, opened 2026-11-15
-  (section 8.2). The setup row of section 6.2 in its pairing step, an admin's, with the
-  waiting box held in the server's memory alone until a code matches. Entering a code is
-  an admin write in section 2.13's order, and the pending enrollment ends with its
-  exchange.
 - **The connectors' pairing and their accounts, closed on this repository's side
   2026-11-17 by section 8.2**, opened 2026-11-15 (sections 8.1 and 8.2). Each
   connector's `request` runs as root and reads nothing the network sent, `adopt` and
@@ -19504,11 +19441,6 @@ a `web-` assertion beside `weaver-admin`'s.
   whose certificates nothing but an enrollment issues, that is a new pairing on every
   machine. Open: whether an act gives it another path. Settled by the act of the
   authority's rotation with enrolled boxes, with the operator.
-- **An enrollment over a live row, closed 2026-11-17 by section 8.2**, opened 2026-11-15
-  (section 8.2). Refused `box_and_name_live`, on the Pair step with another name asked, by a
-  register write of the exchange's own, so registration's re-registration stays
-  registration's alone. A new image for an agent that stands takes the replace-box
-  write, which keeps the row's identity and its box history (section 2.12).
 - **Registration beside the pairing for a host, opened 2026-11-15** (section 8.2) as
   whether a single-host install may enroll. The operator's rulings of 2026-11-16 (setup
   pages) put a host in the setup flow beside a virtual machine, and their addendum has
@@ -19517,24 +19449,11 @@ a `web-` assertion beside `weaver-admin`'s.
   Spark class alone. Open: whether registration and its handover (section 8.1) stay
   beside the pairing for a host. Settled by the operator, then by the act that writes
   the ruling.
-- **Access tokens at rest, closed 2026-11-16 by section 2.15**, opened 2026-11-15
-  (section 8.3). The Hugging Face token is sealed, the stated exception to the digest
-  rule, and enters no page, log line, audit record or error.
 - **Whether a pulled model is an artifact of section 2.3, opened 2026-11-15** (section
   8.3) as a pulled model's record. Section 2.15 holds the record's shape, the hash after
   download and the rename only on a match, on the operator's rulings of 2026-11-16
   (setup pages). Open: whether a pulled model is an artifact of section 2.3, which the
   charter's section 9 holds as whether a fetch is an import. Settled by the operator.
-- **The model store's transfer, closed 2026-11-18 by section 8.3**, opened 2026-11-15
-  (section 8.3): which component in the appliance takes the model from the console's
-  cache, over which connection and frame, and how an interrupted transfer continues. On
-  the operator's rulings of 2026-11-18 (the model to the appliance) admin-con takes it,
-  as `admin-con setup pull`, over the setup connection as built, one file per
-  connection, resumed by offset. On the operator's ruling of 2026-11-29 Confirm runs it
-  as the transfer, admin-con's service writing the files over ticketed side
-  connections, and `setup pull` stays as the manual way to place the model ahead of a
-  transfer, which finds what it placed. The charter's
-  sentence giving the network outside the agent's edge to the two connectors stands.
 - **A confirmed setup's cache repair, opened 2026-11-18** (section 8.3). A pull of a
   blob whose cache file fails the console's checks is refused `cache_fault`. A confirmed
   setup takes no pick, so its own pages offer no repair, and only a pick of the same
@@ -19585,10 +19504,6 @@ a `web-` assertion beside `weaver-admin`'s.
   territory wait on WeaverAgent's amendment, since as merged admin refuses a sink whose
   directory is not the agent's territory (`weaver-admin-Spec` section 9), an ask
   upstream (`weaver-web-PRD` section 8).
-- **The trace's destination against the file-sink ruling, closed 2026-11-15** by the
-  operator: a file is one destination an operator may choose and `/dev/null` is another,
-  and what stands behind the destination is the operator's. Sections 6.1 and 7.2 say so,
-  each citing the ruling.
 - **The run card, opened 2026-11-15** (`weaver-web-PRD` sections 10.3, 10.5 and 10.6).
   The term is the operator's, for a JSON file, defined in the operator's run card paper
   (v1.4), which is in no repository as of 2026-11-15. The operator's rulings of
@@ -19629,20 +19544,6 @@ a `web-` assertion beside `weaver-admin`'s.
   appliance's and WeaverAgent's side of the pull, the three asks section 8.3 names
   (`toddwbucy/WeaverTools#39`, `toddwbucy/WeaverAgent#615`
   and `toddwbucy/WeaverAgent#616`). Settled by those asks.
-- **Where the console holds the operator's SSH public key, closed 2026-11-16 by section
-  6.2**, opened the same day (section 8.2): a console setting, one or more keys, an
-  admin's write, which the setup script fetched after pairing with `admin-con setup
-  describe`. The page that held them retired on 2026-11-28, and the answer's list of keys
-  is always empty since (sections 6.2 and 8.3).
-- **The state drive's size, closed 2026-11-17 by section 6.2**, opened 2026-11-16
-  (section 8.3). The operator's rulings of 2026-11-16 (setup pages) state every size in
-  the flow in one unit, GiB, require the state mount at a minimum of 10 GiB, and have
-  the appliance's setup script warn "about 10 GiB recommended" where no drive is
-  attached. A state drive whose filesystem is under 9 GiB held Confirm, on the
-  operator's rulings of 2026-11-17 (the survey's reading), and the figure is the
-  operator's ruling of the same day (the state drive's figure), since a filesystem
-  reports less than its disk. Since the operator's ruling of 2026-12-12 it is a warning
-  and holds nothing, the disks' layout being the operator's to set (section 6.2).
 - **Abandoning an open setup, opened 2026-11-16** (section 6.2). One open setup holds
   a name, and no route drops one, so a setup begun by mistake holds its name until it is
   confirmed. Open: whether an admin abandons an open setup, and what an abandoned one
@@ -19653,32 +19554,17 @@ a `web-` assertion beside `weaver-admin`'s.
   per device in shard order, the KV term, the headroom) and its frame, an ask on
   WeaverAgent (`weaver-web-PRD` section 8). Settled by WeaverAgent's answer, then by the
   act that lights the Place step's fit.
-- **The box's members of the tuple, closed 2026-11-17 by sections 6.2 and 8.3**,
-  opened 2026-11-16 (section 6.2). The report's form is `weaver-survey/2` since
-  2026-11-25 (section 8.3), and the members are typed as section 6.2's table lists them,
-  from the report, on the operator's rulings of 2026-11-17 (the survey's reading).
 - **Two sources for a model, opened 2026-11-16** (sections 2.4, 6.1 and 6.2). The
   declaration screen's artifact text and GPU requirement stand beside the setup's
   repository, commit, digests and placement, and no load reads either as built.
   Open: which wins when Provision renders a loadable declaration. Settled by the
   operator.
-- **How the agent's name reaches the box, closed 2026-11-17 by section 8.2**, opened
-  2026-11-16 (section 6.2). At the pairing: the exchange's answer carries it, and `pair`
-  prints it in its `paired` line.
 - **An adapter's declared base identity, opened 2026-11-16** (section 6.2). The base's
   identity the console computes pins a box's files to the console's pull and does not
   show that the adapter was converted against that base. An adapter's repository that
   declared the identity it was converted against could be compared with it at the pick,
   and no repository met so far declares one. Open: whether and where an
   adapter declares it. Settled by the operator.
-- **The laying's three members, closed 2026-11-17 by `toddwbucy/WeaverAgent#582`**,
-  opened 2026-11-16 (section 6.2). The box's agent-creation tool at WeaverAgent's
-  `6b91747e` took the artifact, the adapter's four members and the store, the four all
-  or none at `be56d8c2`, none being a base-only load, wrote the devices and the context
-  length fixed and wrote no turn context. At `e6c1097e`, the merge of
-  `toddwbucy/WeaverAgent#582`, it takes the devices, the context capacity and the turn
-  context too, closing `toddwbucy/WeaverAgent#580`. The appliance's laying of the agent
-  after Confirm is the cell on what follows the laying.
 - **The trace kept outside the agent's reach, opened 2026-11-17 and closed the same day
   by the operator** (sections 6.1 and 8.3). The operator's words of 2026-11-17 that
   opened it: "remember that the trace doesnt get written to state or anywhere the agent
@@ -19768,14 +19654,3 @@ a `web-` assertion beside `weaver-admin`'s.
   person who may carry it out alone, with a line to every admin where no enabled person can; `brief`
   listing the open requests and the ten latest ended. Settled by the operator, then the staging's
   code act.
-- **Whether a session may request a removal, opened 2026-12-24 and closed the same day** by the
-  operator's ruling of 2026-12-24 (section 2.17): "the hooks door's install_loop ask becomes
-  stage for approval (the agent page shows the staged loop with an Install button), remove_loop
-  likewise". A session stages a removal and asks none, and a person removes it by the existing
-  Remove form or dismisses it.
-- **Whether a session reads the agent's laid loops, opened 2026-12-24 and closed 2026-12-25** by
-  the operator's ruling of 2026-12-25 (section 2.17): `loops` and `read_loop` stay off the hooks'
-  door with `install_loop` and `remove_loop`. A session reads nothing off the agent, and reads
-  what Weaver Web recorded: `facts` names the installs and removals recorded `ok` since the
-  latest load and the open requests, and `changes` each install's and removal's name, version,
-  kind and outcome and the requests replaced or dropped.

@@ -27,6 +27,10 @@ struct Rig {
     reader: LineReader<tokio::io::ReadHalf<super::fake_server::ServerStream>>,
     write: tokio::io::WriteHalf<super::fake_server::ServerStream>,
     hello: FromClient,
+    /// How many of the rig's own `show`s are asked and not landed.
+    owed: usize,
+    /// Frames read while one was waited for, for [`Rig::next`].
+    kept: std::collections::VecDeque<FromClient>,
 }
 
 /// The id of the rig's own `show`s, which no test names.
@@ -67,12 +71,28 @@ impl Rig {
             reader,
             write,
             hello,
+            owed: 0,
+            kept: Default::default(),
         };
         rig.ask_opening_show().await;
         rig
     }
 
+    /// An ordinary ask goes only once the rig's own `show`s have landed:
+    /// admin-con holds it until then, and a test that waits on the service
+    /// reads no frame meanwhile.
     async fn send(&mut self, frame: ToClient) {
+        if matches!(frame, ToClient::Verb { .. }) {
+            while self.owed > 0 {
+                if let Some(frame) = self.read().await {
+                    self.kept.push_back(frame);
+                }
+            }
+        }
+        self.write(frame).await;
+    }
+
+    async fn write(&mut self, frame: ToClient) {
         let mut line = serde_json::to_vec(&frame).unwrap();
         line.push(b'\n');
         self.write.write_all(&line).await.unwrap();
@@ -83,23 +103,37 @@ impl Rig {
     /// entries passed over.
     async fn next(&mut self) -> FromClient {
         loop {
-            match tokio::time::timeout(SOON * 2, self.reader.next())
-                .await
-                .expect("a frame")
-            {
-                Line::Frame(line) => match serde_json::from_str::<FromClient>(&line).unwrap() {
-                    FromClient::Heartbeat | FromClient::Entry { .. } => {}
-                    FromClient::Verb { id: OPENING, .. } => {
-                        self.send(ToClient::Landed { id: OPENING }).await;
-                    }
-                    frame @ FromClient::Door { open: true, .. } => {
-                        self.ask_opening_show().await;
-                        return frame;
-                    }
-                    frame => return frame,
-                },
-                other => panic!("the connection ended: {other:?}"),
+            if let Some(frame) = self.kept.pop_front() {
+                return frame;
             }
+            if let Some(frame) = self.read().await {
+                return frame;
+            }
+        }
+    }
+
+    /// One frame read, none where it is not the test's: a heartbeat, an entry,
+    /// or the answer of the rig's own `show`, which is landed.
+    async fn read(&mut self) -> Option<FromClient> {
+        let line = match tokio::time::timeout(SOON * 2, self.reader.next())
+            .await
+            .expect("a frame")
+        {
+            Line::Frame(line) => line,
+            other => panic!("the connection ended: {other:?}"),
+        };
+        match serde_json::from_str::<FromClient>(&line).unwrap() {
+            FromClient::Heartbeat | FromClient::Entry { .. } => None,
+            FromClient::Verb { id: OPENING, .. } => {
+                self.write(ToClient::Landed { id: OPENING }).await;
+                self.owed -= 1;
+                None
+            }
+            frame @ FromClient::Door { open: true, .. } => {
+                self.ask_opening_show().await;
+                Some(frame)
+            }
+            frame => Some(frame),
         }
     }
 
@@ -107,7 +141,8 @@ impl Rig {
     /// door** (toddwbucy/WeaverAgent#1168): admin-con opens the feed, and runs
     /// an ordinary ask, only once it has landed.
     async fn ask_opening_show(&mut self) {
-        self.send(ToClient::Verb {
+        self.owed += 1;
+        self.write(ToClient::Verb {
             id: OPENING,
             verb: "show".into(),
             principal: Principal::Server,

@@ -1,13 +1,13 @@
 //! conforms: web-every-pane-of-the-pair-and-adapter-pages-carries-its-backing-and-status-and-each-page-its-foot
 //! conforms: web-the-agent-tab-replaces-prepare-state-and-the-loop
 //! conforms: web-a-pairing-refuses-every-name-the-box-refuses
-//! conforms: web-the-pairing-page-warns-where-the-box-cannot-dial-the-link
+//! conforms: web-the-pair-step-warns-where-no-appliance-reaches-the-link-address
 //! conforms: web-a-pages-way-forward-stands-where-its-condition-holds
 //! conforms: web-an-admin-write-runs-from-its-first-record-to-its-outcome-in-a-task-the-request-cannot-cancel
 //! conforms: web-the-pair-page-shows-the-pairing-stages-report-read-only-once-paired
 //! conforms: web-the-pair-step-holds-the-steps-at-the-appliance-and-one-form
 //! conforms: web-the-pair-step-gives-weaver-webs-management-address-and-never-the-data-doors
-//! conforms: web-the-pair-step-lists-each-open-setup-not-paired-with-a-link-to-its-own-pair-page
+//! conforms: web-a-setup-never-paired-says-so-and-the-pair-step-lists-it-nowhere
 //!
 //! **The Pair step, and Declare's path** (Spec 6.2, 8.2), an admin's, the
 //! server-wide admin grant. **The Pair step is the first page of stage 1**
@@ -21,7 +21,7 @@
 //! is that agent's Pair page, which shows the pairing stage's report and
 //! leads on to the Workbench, and `POST /pair/{setup}` keeps its
 //! checkbox. A setup begun before the Pair step named agents in one form
-//! keeps its Pair page as built, its code field among it. **The declaration
+//! and never paired says so there, and nothing pairs it. **The declaration
 //! is the Workbench's** (Spec 6.6; the operator's word of 2026-12-31): each
 //! page `/setup/{setup}/{page}` once drew leads to its step there, but the
 //! Adapter's, which stands. The adapter's page and the pick of either role
@@ -303,12 +303,6 @@ pub fn routes(seams: Seams) -> Router<Store> {
                 },
             ),
         );
-    // The code's entry of a setup begun the old way, which the server's
-    // binary carries (Spec 8.2).
-    #[cfg(feature = "enrollment")]
-    {
-        router = router.route("/pair/{setup}/code", pair::route(seams.clone()));
-    }
     // **The Agent step, and the two it replaced** (Spec 6.3), answer 303
     // to the Workbench, so a link to any of them ends at no 404.
     router = router
@@ -559,14 +553,6 @@ struct FirstWaiting {
     chosen: bool,
 }
 
-/// **An open setup whose box is not paired, as the Pair step lists it**: begun
-/// the old way, it holds its name, and its own Pair page is the one way to
-/// pair it (the review of pull request 214, findings 5 and 6).
-struct FirstUnpaired {
-    name: String,
-    href: String,
-}
-
 /// **What a post to the Pair step keeps**, drawn back into the form: the name
 /// as typed, the appliance chosen, and what happened.
 #[derive(Default)]
@@ -602,9 +588,6 @@ struct FirstPage {
     /// What is said beside the name for the appliance chosen, or the one
     /// that waits alone; empty where nothing is.
     beside: String,
-    /// The open setups not paired, each with a link to its own Pair page;
-    /// their pane is drawn only where one exists.
-    unpaired: Vec<FirstUnpaired>,
 }
 
 /// **The Pair step, as drawn**, with what a post kept.
@@ -637,16 +620,6 @@ async fn first_view(store: &Store, seams: &Seams, kept: Kept) -> anyhow::Result<
         Some(w) => pair::said_of(store, &kept.name, &w.claim).await?,
         None => String::new(),
     };
-    let unpaired = store
-        .open_setups()
-        .await?
-        .into_iter()
-        .filter(|s| s.in_pairing_step())
-        .map(|s| FirstUnpaired {
-            href: pair_href(&s.setup_id),
-            name: s.name,
-        })
-        .collect();
     Ok(FirstPage {
         command: SETUP_COMMAND,
         starting_user: STARTING_USER,
@@ -660,7 +633,6 @@ async fn first_view(store: &Store, seams: &Seams, kept: Kept) -> anyhow::Result<
         name_most: crate::store::setup::NAME_MOST,
         name: kept.name,
         beside,
-        unpaired,
     })
 }
 
@@ -775,15 +747,11 @@ struct PairingPage {
     confirmed: bool,
     version: i64,
     virtual_machine: bool,
-    link: Link,
-    /// The address is a loopback address and the checkbox says virtual
-    /// machine.
-    loopback_warning: bool,
-    /// The address is an unspecified address, which no box dials, a host
-    /// or a virtual machine.
-    unspecified_warning: bool,
-    /// The waiting box's pane, the enrollment's parts (Spec 8.2).
-    pair: pair::PairPane,
+    /// The register row the pairing linked; none on a setup that was never
+    /// paired.
+    paired: Option<String>,
+    /// The register's live rows holding the agent's name.
+    rows: Vec<pair::RowView>,
     /// **The report, read only, once the box is paired** (Spec 8.2, the
     /// operator's ruling of 2026-11-24): none before.
     report: Option<report::Shown<report::PairingBody>>,
@@ -832,20 +800,19 @@ async fn pairing_report(
     })
 }
 
-/// The Pair page as drawn, the waiting box's pane given.
+/// The Pair page as drawn, the register's rows given.
 fn pairing_page(
     seams: &Seams,
     who: String,
     chrome: super::Chrome,
     setup: &Setup,
-    pair: pair::PairPane,
+    rows: Vec<pair::RowView>,
     PairingReport {
         report,
         drives_kept,
         directories,
     }: PairingReport,
 ) -> PairingPage {
-    let link = link_of(seams.cfg.link_address());
     PairingPage {
         here: "pair",
         who,
@@ -858,10 +825,8 @@ fn pairing_page(
         confirmed: setup.state != "open",
         version: setup.version,
         virtual_machine: setup.virtual_machine,
-        loopback_warning: link.loopback && setup.virtual_machine,
-        unspecified_warning: link.unspecified,
-        link,
-        pair,
+        paired: setup.paired.as_ref().map(|(agent, _)| agent.clone()),
+        rows,
         report,
         drives_kept,
         directories,
@@ -873,17 +838,17 @@ fn pairing_page(
     }
 }
 
-/// **An agent's pairing**, the Pair page of `setup_id`: what to do at
-/// the appliance, Weaver Web's address, the checkbox and the waiting box.
+/// **An agent's pairing**, the Pair page of `setup_id`: the row it linked,
+/// the checkbox and what the appliance reported.
 async fn pair_box(store: Store, seams: &Seams, headers: HeaderMap, setup_id: &str) -> Response {
     let (session, setup) = match admin_read(&store, seams, &headers, setup_id).await {
         Ok(read) => read,
         Err(answer) => return answer,
     };
-    let (chrome, pair, report) = match async {
+    let (chrome, rows, report) = match async {
         Ok::<_, anyhow::Error>((
             super::Chrome::for_setup(&store, &session.person_id, &setup).await?,
-            pair::pane(&store, seams, &setup, None).await?,
+            pair::rows_of(&store.live_rows_named(&setup.name).await?),
             pairing_report(&store, seams, &setup).await?,
         ))
     }
@@ -892,7 +857,7 @@ async fn pair_box(store: Store, seams: &Seams, headers: HeaderMap, setup_id: &st
         Ok(read) => read,
         Err(e) => return fault(e),
     };
-    match pairing_page(seams, session.name.clone(), chrome, &setup, pair, report).render() {
+    match pairing_page(seams, session.name.clone(), chrome, &setup, rows, report).render() {
         Ok(html) => Html(html).into_response(),
         Err(e) => fault(e),
     }

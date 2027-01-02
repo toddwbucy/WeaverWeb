@@ -1131,8 +1131,8 @@ this crate designs around the gap until it closes.
 - **The one-time secret's length and exact lifetime, closed 2026-11-17** by
   `weaver-web-Spec` section 8.2: both ends derive it from the pairing connection
   (section 10.1), fifty bits shown as ten characters in two groups of five, single-use
-  and living with its connection's ten minutes, and five misses on one setup close its
-  code field for ten minutes.
+  and living with its connection's ten minutes, and three misses on one connection
+  close it.
 - **What the run card is.** The term is the operator's, for a JSON file, defined in the
   operator's run card paper (v1.4), which is in no repository as of 2026-11-15. The
   operator's rulings of 2026-11-15 name it three times: it records the ports a

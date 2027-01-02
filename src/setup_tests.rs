@@ -1,7 +1,7 @@
 //! conforms: web-every-pane-of-the-pair-and-adapter-pages-carries-its-backing-and-status-and-each-page-its-foot
 //! conforms: web-the-agent-tab-replaces-prepare-state-and-the-loop
 //! conforms: web-a-pairing-refuses-every-name-the-box-refuses
-//! conforms: web-the-pairing-page-warns-where-the-box-cannot-dial-the-link
+//! conforms: web-the-pair-step-warns-where-no-appliance-reaches-the-link-address
 //!
 //! The Pair step, the start page and the setup pages (Spec 6.2, 8.2,
 //! `src/surfaces/setup.rs`, `src/store/setup.rs`). A name outside the start
@@ -10,9 +10,9 @@
 //! One open setup holds a name. Every pane of every page carries its stage,
 //! its backing and its status, a held pane naming what it waits on and
 //! holding no input with a value, and no page of the setup names a Pairing
-//! step. The Pair page says what to do at the appliance, shows the
+//! step. The Pair step says what to do at the appliance, shows the
 //! console's link address and port, and warns where that address is
-//! loopback and the box a virtual machine, or unspecified. A stale write
+//! loopback or unspecified. A stale write
 //! answers 409, writing nothing. Each DB-backed test runs on a store of its
 //! own. No name or address is a real one.
 
@@ -233,52 +233,36 @@ pub(crate) async fn rig() -> Option<Rig> {
     rig_with("127.0.0.1:8081", Some("console.test:7443"), None).await
 }
 
-/// **A setup begun the old way**, its agent named before its box paired, as
-/// a page made one until one form named agents and paired them
-/// (2026-11-25): made at the store under `session`'s person, its first
-/// record `setup begin`, held to the start page's rule, the answer as the
-/// page gave it. The setup pages, the Pair page and the old code's entry
-/// still serve such a setup. The Pair step's own setups are made by the
-/// exchange (`enrollment_tests`).
-pub(crate) async fn begin(
-    s: &Store,
-    session: &str,
-    name: &str,
-) -> (StatusCode, String, Option<String>) {
-    if let Err(why) = crate::store::setup::agent_name(name) {
-        return (StatusCode::BAD_REQUEST, why.to_owned(), None);
-    }
-    let digest = crate::surfaces::gate::digest(session);
-    let (person, session_id): (String, i64) =
-        sqlx::query_as("SELECT person_id, session_id FROM session WHERE bearer_digest = $1")
-            .bind(&digest)
+/// **An open setup with no box paired**, as a page made one until one form
+/// named agents and paired them (2026-11-25), written at the store under
+/// `session`'s person: the state that every page of a setup still reads, and
+/// the start of a test that pairs it by [`paired`]. A pairing itself makes
+/// its setup (`enrollment_tests`).
+pub(crate) async fn begin(s: &Store, session: &str, name: &str) -> String {
+    let person: String =
+        sqlx::query_scalar("SELECT person_id FROM session WHERE bearer_digest = $1")
+            .bind(crate::surfaces::gate::digest(session))
             .fetch_one(&s.pool)
             .await
             .expect("the session stands");
+    written(s, &person, name)
+        .await
+        .expect("the setup is written")
+}
+
+/// An open setup of `name` begun by `person`, as the schema takes it.
+async fn written(s: &Store, person: &str, name: &str) -> Result<String, sqlx::Error> {
     let setup_id = s.mint_key("st").await.unwrap();
-    let principal = crate::store::audit::Principal::Person {
-        person_id: &person,
-        method: crate::store::audit::PersonMethod::Session,
-    };
-    let first = s
-        .audit_first(
-            principal,
-            crate::store::audit::Target::Setup(&setup_id),
-            "setup begin",
-        )
-        .await
-        .unwrap();
-    match s
-        .begin_setup(&person, session_id, &first, &setup_id, name)
-        .await
-        .unwrap()
-    {
-        Ok(()) => (StatusCode::SEE_OTHER, String::new(), Some(setup_id)),
-        Err(refusal) => {
-            s.audit_outcome(&first, false).await.unwrap();
-            (StatusCode::CONFLICT, refusal.to_string(), None)
-        }
-    }
+    sqlx::query(
+        "INSERT INTO agent_setup (setup_id, name, begun_by, virtual_machine) \
+         VALUES ($1, $2, $3, TRUE)",
+    )
+    .bind(&setup_id)
+    .bind(name)
+    .bind(person)
+    .execute(&s.pool)
+    .await?;
+    Ok(setup_id)
 }
 
 /// **The Pair step's post**, well shaped but for the name, so the name is what
@@ -533,7 +517,7 @@ fn the_walk_names_a_pane_without_a_status_or_with_a_filled_input() {
 /// `-`, a `_`, a leading digit, one character, seventeen characters, and
 /// each name `weaver-admin-Spec` section 4 reserves whole. A name of
 /// sixteen characters passes the rule, to the next refusal, and a setup of
-/// it begun the old way stands, its checkbox checked (the operator's ruling
+/// it stands, its checkbox checked (the operator's ruling
 /// of 2026-11-24). `admin` and every name beginning so are refused with one
 /// sentence, and `stack` with its own (the operator's rulings of
 /// 2026-11-26).
@@ -586,21 +570,6 @@ async fn a_name_outside_the_rule_is_refused_opening_no_setup() {
     // pairing.
     let (status, body) = finalize_named(&rig.app, &ada, "abcdefghijklmnop").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
-    let (status, body, setup) = begin(rig.store(), &ada, "abcdefghijklmnop").await;
-    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    let setup = setup.expect("the redirect names the setup");
-    assert!(crate::store::identity::is_setup_id(&setup), "{setup}");
-    assert_eq!(setups(s).await, 1);
-    assert_eq!(audited(s, "setup begin").await, (1, 1, 0, 0));
-    let landed = s.setup(&setup).await.unwrap().unwrap();
-    assert_eq!(
-        (landed.name.as_str(), landed.state.as_str(), landed.version),
-        ("abcdefghijklmnop", "open", 1)
-    );
-    assert!(
-        landed.virtual_machine,
-        "a new setup's checkbox starts checked"
-    );
 }
 
 /// **The store refuses every reserved name by its own CHECK** (Spec 6.2,
@@ -618,17 +587,7 @@ async fn the_store_refuses_every_reserved_name_by_its_check() {
         return;
     };
     let s = rig.store();
-    let (person, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let session_id: i64 =
-        sqlx::query_scalar("SELECT session_id FROM session WHERE bearer_digest = $1")
-            .bind(gate::digest(&ada))
-            .fetch_one(&s.pool)
-            .await
-            .unwrap();
-    let principal = crate::store::audit::Principal::Person {
-        person_id: &person,
-        method: crate::store::audit::PersonMethod::Session,
-    };
+    let (person, _) = admin(&rig.app, s, &mut authenticator(), "ada").await;
     for (name, refused) in [
         ("gatecon", true),
         ("admincon", true),
@@ -637,25 +596,14 @@ async fn the_store_refuses_every_reserved_name_by_its_check() {
         ("stack", true),
         ("stacks", false),
     ] {
-        let setup_id = s.mint_key("st").await.unwrap();
-        let first = s
-            .audit_first(
-                principal,
-                crate::store::audit::Target::Setup(&setup_id),
-                "setup begin",
-            )
-            .await
-            .unwrap();
-        let written = s
-            .begin_setup(&person, session_id, &first, &setup_id, name)
-            .await;
+        let written = written(s, &person, name).await;
         assert_eq!(written.is_err(), refused, "{name}: {written:?}");
     }
     assert_eq!(setups(s).await, 1, "stacks alone stands");
 }
 
 /// **A console that serves no pairing says so past the admin gate** (Spec
-/// 8.2): at either code's entry, a setup's and the Pair step's, a person
+/// 8.2): at the Pair step's entry, a person
 /// without the admin grant meets the gate's refusal, and an admin the 503.
 /// The Pair step itself holds its button and says why.
 ///
@@ -670,21 +618,11 @@ async fn a_console_serving_no_pairing_says_so_past_the_admin_gate() {
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
     let (_, bea) = signed_in(&rig.app, s, &mut authenticator(), "bea").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
-    let entry = form(&[("compared", "on"), ("code", "HWX5R 0F74A")]);
-    let uri = format!("/pair/{setup}/code");
-    let (status, _, body) = send_as(&rig.app, "POST", &uri, Some(entry.clone()), &bea).await;
+    let (status, body) = finalize_named(&rig.app, &bea, "otto").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(
         crate::setup_refusal_tests::refusal_of(&body),
         crate::surfaces::admin::NOT_AN_ADMIN
-    );
-    let (status, _, body) = send_as(&rig.app, "POST", &uri, Some(entry), &ada).await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
-    assert_eq!(
-        crate::setup_refusal_tests::refusal_of(&body),
-        "this build of Weaver Web serves no pairing"
     );
     let step = page(&rig.app, "/workbench/make", &ada).await;
     assert!(
@@ -717,8 +655,7 @@ async fn a_person_without_an_admin_grant_is_refused_before_any_setup_is_looked_u
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
     let (_, bea) = signed_in(&rig.app, s, &mut authenticator(), "bea").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
+    let setup = begin(rig.store(), &ada, "karl").await;
     let unknown = "st-0123456789abcdef";
 
     for uri in [
@@ -780,7 +717,7 @@ async fn a_person_without_an_admin_grant_is_refused_before_any_setup_is_looked_u
     assert_eq!(audited(s, "setup placement").await, (0, 0, 0, 2));
     assert_eq!(audited(s, "setup confirm").await, (0, 0, 0, 2));
     assert_eq!(audited(s, "setup drop").await, (0, 0, 0, 2));
-    assert_eq!(audited(s, "setup begin").await, (1, 1, 0, 0));
+    assert_eq!(audited(s, "setup begin").await, (0, 0, 0, 0));
     assert_eq!(setups(s).await, 1, "bea's post opens no setup");
     let kept = s.setup(&setup).await.unwrap().unwrap();
     assert!(
@@ -789,42 +726,35 @@ async fn a_person_without_an_admin_grant_is_refused_before_any_setup_is_looked_u
     );
 }
 
-/// **One open setup holds a name at a time**: a second begin of the name
-/// is refused at 409, naming it, its first record's outcome failed, and no
-/// second row stands. The setups are begun the old way, at the store, so
-/// what the pages do with such a row is read here too.
+/// **One open setup of a name, and a setup never paired says so** (Spec 6.2,
+/// migration `0026`): the store refuses a second open setup of a name, past
+/// any page's read of it, and another name opens its own. A setup whose box
+/// was never paired is read and shown: its own page says that no appliance
+/// was paired with it and leads to the Pair step, holds no code's field, and
+/// the Pair step lists it nowhere.
+///
+/// Perturbation: draw such a setup's page as a paired one's, and no line says
+/// it was never paired.
 #[tokio::test]
 async fn a_second_open_setup_of_one_name_is_refused() {
     let Some(rig) = rig().await else {
         return;
     };
     let s = rig.store();
-    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (status, _, first) = begin(rig.store(), &ada, "karl").await;
-    assert_eq!(status, StatusCode::SEE_OTHER);
-    let (status, body, second) = begin(rig.store(), &ada, "karl").await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert!(body.contains("an open setup holds the name karl"), "{body}");
-    assert_eq!(second, None);
+    let (person, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
+    let first = begin(rig.store(), &ada, "karl").await;
+    assert!(written(s, &person, "karl").await.is_err());
     assert_eq!(setups(s).await, 1);
-    assert_eq!(audited(s, "setup begin").await, (2, 1, 1, 0));
-    let (status, _, other) = begin(rig.store(), &ada, "otto").await;
-    assert_eq!(status, StatusCode::SEE_OTHER, "another name opens its own");
-    assert_ne!(other, first);
-    // **A setup begun the old way is listed by the Pair step** while its box
-    // is unpaired: under Begun before and not paired, with a link
-    // to its own Pair page (the review of pull request 214, findings 5 and
-    // 6), as the Agents list does (`navigation_tests`). Its Pair page
-    // serves it, by that link.
-    let pair = page(&rig.app, "/workbench/make", &ada).await;
-    assert!(
-        pair.contains("<h3>Begun before and not paired</h3>"),
-        "{pair}"
-    );
-    for setup in [first.unwrap(), other.unwrap()] {
-        assert!(pair.contains(&format!(r#"href="/pair/{setup}""#)), "{pair}");
+    let other = begin(rig.store(), &ada, "otto").await;
+    let step = page(&rig.app, "/workbench/make", &ada).await;
+    for setup in [first, other] {
+        assert!(!step.contains(&setup), "{step}");
         let own = page(&rig.app, &format!("/pair/{setup}"), &ada).await;
-        assert!(own.contains("<h1>Pair "), "{own}");
+        assert!(
+            own.contains(r#"No appliance was ever paired with this setup. An appliance pairs on <a href="/workbench/make">the Workbench's Pair step</a>"#),
+            "{own}"
+        );
+        assert!(!own.contains(r#"name="code""#), "{own}");
     }
 }
 
@@ -837,8 +767,7 @@ async fn a_second_open_setup_of_one_name_is_refused() {
 /// waits on with no input holding a value, over every page of the setup in
 /// each state it draws: the Pair
 /// page before
-/// and after its box is paired, as a virtual machine at a loopback address
-/// and with the console at an unspecified one, and the
+/// and after its box is paired, and the
 /// Adapter page. No
 /// page of the setup, the Pair page among them, carries a
 /// stage mark on a pane or a rail's tab. **No page of
@@ -861,8 +790,7 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
     let mut pair_pages = Vec::new();
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
+    let setup = begin(rig.store(), &ada, "karl").await;
     let pairing = format!("/pair/{setup}");
     pair_pages.push((pairing.clone(), page(&rig.app, &pairing, &ada).await));
     paired(s, &setup).await;
@@ -884,17 +812,6 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
     )
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    let warned = page(&rig.app, &pairing, &ada).await;
-    assert!(warned.contains("a loopback address"), "{warned}");
-    pair_pages.push(("the Pair page, warned".to_owned(), warned));
-    let Some(every) = rig_with("0.0.0.0:8081", None, None).await else {
-        return;
-    };
-    let (_, bea) = admin(&every.app, every.store(), &mut authenticator(), "bea").await;
-    let (_, _, other) = begin(every.store(), &bea, "otto").await;
-    let warned = page(&every.app, &format!("/pair/{}", other.unwrap()), &bea).await;
-    assert!(warned.contains("an unspecified address"), "{warned}");
-    pair_pages.push(("the Pair page, unspecified".to_owned(), warned));
 
     for (uri, page) in &walked {
         let faults = walk(page);
@@ -1067,46 +984,6 @@ async fn every_pane_carries_its_backing_and_status_and_each_page_its_foot() {
     }
 }
 
-/// **The Pair step lists each open setup not paired, with a link to its own
-/// Pair page** (Spec 6.2; the review of pull request 214, findings 5 and
-/// 6): with none, the list is not drawn; a setup begun the old way and
-/// never paired is listed by its name, and its link opens that setup's
-/// Pair page.
-///
-/// Perturbations: draw the list for no setup, and the setup begun is
-/// never listed; list every open setup, paired or not, and the
-/// paired one is listed too.
-#[tokio::test]
-async fn the_pair_step_lists_each_unpaired_setup_with_a_link_to_its_pair_page() {
-    let Some(rig) = rig().await else {
-        return;
-    };
-    let s = rig.store();
-    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let heading = "<h3>Begun before and not paired</h3>";
-    let body = page(&rig.app, "/workbench/make", &ada).await;
-    assert!(!body.contains(heading), "none: {body}");
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
-    let body = page(&rig.app, "/workbench/make", &ada).await;
-    let list = body
-        .find(heading)
-        .unwrap_or_else(|| panic!("the list is drawn: {body}"));
-    let link = format!(r#"<li><a href="/pair/{setup}">karl</a></li>"#);
-    assert!(body[list..].contains(&link), "{link}: {body}");
-    let (status, _, page_of_it) =
-        send_as(&rig.app, "GET", &format!("/pair/{setup}"), None, &ada).await;
-    assert_eq!(status, StatusCode::OK, "{page_of_it}");
-    assert!(
-        page_of_it.contains("karl"),
-        "that setup's Pair page: {page_of_it}"
-    );
-    // A paired setup is not listed there.
-    paired(s, &setup).await;
-    let body = page(&rig.app, "/workbench/make", &ada).await;
-    assert!(!body.contains(heading), "paired: {body}");
-}
-
 /// **New agent's old address leads to the Workbench and writes nothing**: an
 /// admin's GET of `/pair` and a full well-shaped post there each answer 303 to
 /// `/workbench/make`, and neither makes a setup or an audit record.
@@ -1155,8 +1032,7 @@ async fn a_declaration_opens_once_its_box_is_paired() {
     };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
+    let setup = begin(rig.store(), &ada, "karl").await;
     for uri in [
         format!("/setup/{setup}/adapter"),
         format!("/workbench/make/{setup}"),
@@ -1169,10 +1045,9 @@ async fn a_declaration_opens_once_its_box_is_paired() {
         assert_eq!(headers[header::LOCATION], format!("/pair/{setup}"), "{uri}");
     }
     let unpaired = crate::store::admin::Refusal::SetupUnpaired.to_string();
-    // **It points to the setup's own Pair page, which the Pair step lists**
-    // (the review of pull request 214, findings 5 and 6).
+    // **It points to the Pair step**, where an appliance pairs.
     assert!(
-        unpaired.ends_with("pair it on its own Pair page, which the Workbench's Pair step lists"),
+        unpaired.ends_with("pair one on the Workbench's Pair step, which makes a new agent"),
         "{unpaired}"
     );
     let choice = "m-00001-of-00002.gguf";
@@ -1253,229 +1128,62 @@ async fn a_declaration_opens_once_its_box_is_paired() {
     .await;
 }
 
-/// **The Pair page says what to do at the appliance** (the operator's
-/// rulings of 2026-11-23): log in at its console, where the setup prompt at
-/// the first console login starts the appliance's setup script; the script
-/// ends in pairing; give it Weaver Web's address and port, shown in the
-/// next pane; compare the fingerprint row by row and enter the code. It
-/// names no command, which joins once the script is merged, and nothing on
-/// it waits on "the image's setup script" or a "first boot".
+/// **The Pair step shows the console's link address and its port**, and
+/// warns where no appliance reaches it: `link_address` where it is set, else
+/// `link_listen`'s, in the step that gives it to the appliance; the warning
+/// stands at a loopback address and at an unspecified one, which a listener
+/// binds for every interface and which names no machine to dial, and not
+/// where `link_address` names an address beside such a `link_listen`.
+///
+/// Perturbation: warn at a loopback address alone, and the unspecified
+/// address shows no warning.
 #[tokio::test]
-async fn the_pair_page_says_what_to_do_at_the_appliance() {
-    let Some(rig) = rig().await else {
-        return;
-    };
-    let s = rig.store();
-    let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let shown = page(&rig.app, &format!("/pair/{}", setup.unwrap()), &ada).await;
-    let at = panes(&shown)
-        .into_iter()
-        .find(|p| p.contains("<h2>At the appliance</h2>"))
-        .unwrap_or_else(|| panic!("the pane stands: {shown}"));
-    for says in [
-        "Log in at the appliance's console. At its first console login it shows the setup prompt, and the prompt's one command starts the appliance's setup script.",
-        "ends in pairing with Weaver Web",
-        "When the script asks for Weaver Web's address and port, give it the two in the next pane.",
-        "Compare the fingerprint with the one in the waiting box's pane, row by row, then enter the code there.",
-        "<footer>The setup prompt at the appliance's first console login names the command. The agent's name, karl, is the one the box takes.</footer>",
-    ] {
-        assert!(at.contains(says), "{says}: {at}");
-    }
-    // The next pane is Weaver Web's address, its address and port filled.
-    let after = &shown[shown.find("<h2>At the appliance</h2>").unwrap()..];
-    let next = panes(after)[0];
-    assert!(next.contains("<h2>Weaver Web's address</h2>"), "{next}");
-    assert!(
-        next.contains(r#"<tr><th>Address</th><td class="mono">console.test</td></tr>"#),
-        "{next}"
-    );
-    assert!(
-        next.contains(r#"<tr><th>Port</th><td class="mono">7443</td></tr>"#),
-        "{next}"
-    );
-    assert!(shown.contains("<h1>Pair karl</h1>"), "{shown}");
-    for never in ["the image's setup script", "first boot", "Pairing"] {
-        assert!(!shown.contains(never), "{never}: {shown}");
-    }
-}
-
-/// **The Pair page shows the console's link address and its port**:
-/// `link_address` where it is set, else `link_listen`'s, in the pane titled
-/// Weaver Web's address, which states that the address is Weaver Web's own,
-/// for the box to dial, and never the box's (the operator's walk of
-/// 2026-11-19).
-#[tokio::test]
-async fn the_pairing_page_shows_link_address_and_its_port_else_link_listens() {
-    for (link_listen, link_address, address, port, not) in [
+async fn the_pair_step_shows_link_address_and_its_port_and_warns_where_none_reaches_it() {
+    for (link_listen, link_address, address, port, warned) in [
         (
             "127.0.0.1:8081",
             Some("console.test:7443"),
             "console.test",
             "7443",
-            "8081",
+            false,
         ),
+        ("192.0.2.10:9443", None, "192.0.2.10", "9443", false),
+        ("127.0.0.1:8081", None, "127.0.0.1", "8081", true),
         (
-            "192.0.2.10:9443",
-            None,
-            "192.0.2.10",
-            "9443",
+            "127.0.0.1:8081",
+            Some("localhost:8081"),
+            "localhost",
+            "8081",
+            true,
+        ),
+        ("127.0.0.1:8081", Some("[::1]:8081"), "[::1]", "8081", true),
+        ("0.0.0.0:8081", None, "0.0.0.0", "8081", true),
+        ("[::]:8081", None, "[::]", "8081", true),
+        (
+            "0.0.0.0:8081",
+            Some("console.test:7443"),
             "console.test",
+            "7443",
+            false,
         ),
     ] {
         let Some(rig) = rig_with(link_listen, link_address, None).await else {
             return;
         };
-        let s = rig.store();
-        let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-        let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-        let pairing = page(&rig.app, &format!("/pair/{}", setup.unwrap()), &ada).await;
+        let (_, ada) = admin(&rig.app, rig.store(), &mut authenticator(), "ada").await;
+        let step = page(&rig.app, "/workbench/make", &ada).await;
+        let case = format!("{link_listen}, {link_address:?}");
         assert!(
-            pairing.contains(&format!(
-                r#"<tr><th>Address</th><td class="mono">{address}</td></tr>"#
+            step.contains(&format!(
+                r#"Give it Weaver Web's address: <span class="mono">{address}</span>, port <span class="mono">{port}</span>."#
             )),
-            "{pairing}"
-        );
-        assert!(
-            pairing.contains(&format!(
-                r#"<tr><th>Port</th><td class="mono">{port}</td></tr>"#
-            )),
-            "{pairing}"
-        );
-        assert!(!pairing.contains(not), "{not}: {pairing}");
-        assert!(
-            pairing.contains("<h2>Weaver Web's address</h2>"),
-            "{pairing}"
-        );
-        assert!(
-            pairing.contains("This is Weaver Web's own address, for the box to dial. It is never the box's address"),
-            "{pairing}"
-        );
-        assert!(
-            pairing.contains("<footer>Read from Weaver Web's own config. The box's setup asks for this address and port, and the box must reach them.</footer>"),
-            "{pairing}"
-        );
-    }
-}
-
-/// **The loopback warning shows where the console's link address is a
-/// loopback address and the checkbox says virtual machine**, and not
-/// otherwise: not for a host at loopback, and not for a virtual machine at
-/// an address it reaches. A new setup's checkbox is drawn checked, and one
-/// saved unchecked stays unchecked (the operator's ruling of 2026-11-24).
-#[tokio::test]
-async fn the_loopback_warning_shows_for_a_virtual_machine_alone() {
-    for (link_address, loopback) in [
-        ("127.0.0.1:8081", true),
-        ("localhost:8081", true),
-        ("[::1]:8081", true),
-        ("console.test:7443", false),
-    ] {
-        let Some(rig) = rig_with("127.0.0.1:8081", Some(link_address), None).await else {
-            return;
-        };
-        let s = rig.store();
-        let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-        let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-        let setup = setup.unwrap();
-        let uri = format!("/pair/{setup}");
-        // **A new setup's checkbox starts checked** (the operator's ruling
-        // of 2026-11-24), so the warning stands at once.
-        let vm = page(&rig.app, &uri, &ada).await;
-        assert!(
-            vm.contains(r#"value="on" checked"#),
-            "a new setup's box is drawn checked: {vm}"
+            "{case}: {step}"
         );
         assert_eq!(
-            vm.contains("a loopback address"),
-            loopback,
-            "{link_address}, virtual machine: {vm}"
+            step.contains("An appliance cannot reach this address."),
+            warned,
+            "{case}: {step}"
         );
-        // Saved unchecked, the box is a host, the warning goes, and the
-        // checkbox stays unchecked when the page is read again.
-        let (status, _, _) = send_as(
-            &rig.app,
-            "POST",
-            &uri,
-            Some(form(&[("version", "1")])),
-            &ada,
-        )
-        .await;
-        assert_eq!(status, StatusCode::SEE_OTHER);
-        for _ in 0..2 {
-            let host = page(&rig.app, &uri, &ada).await;
-            assert!(
-                !host.contains("a loopback address"),
-                "{link_address}, host: {host}"
-            );
-            assert!(!host.contains(" checked"), "saved unchecked: {host}");
-        }
-        assert!(!s.setup(&setup).await.unwrap().unwrap().virtual_machine);
-        // Checked again, the warning returns.
-        let (status, _, _) = send_as(
-            &rig.app,
-            "POST",
-            &uri,
-            Some(form(&[("version", "2"), ("virtual_machine", "on")])),
-            &ada,
-        )
-        .await;
-        assert_eq!(status, StatusCode::SEE_OTHER);
-        let again = page(&rig.app, &uri, &ada).await;
-        assert_eq!(
-            again.contains("a loopback address"),
-            loopback,
-            "{link_address}: {again}"
-        );
-    }
-}
-
-/// **The unspecified warning shows where the console's link address is an
-/// unspecified address**, `0.0.0.0` or `::`, which a listener binds for
-/// every interface and which names no machine to dial: `link_listen` with
-/// no `link_address`, for a host and a virtual machine alike. It does not
-/// show where `link_address` names an address beside such a `link_listen`,
-/// or where `link_listen` names an address of its own.
-#[tokio::test]
-async fn the_unspecified_warning_shows_for_a_host_and_a_virtual_machine() {
-    for (link_listen, link_address, unspecified) in [
-        ("0.0.0.0:8081", None, true),
-        ("[::]:8081", None, true),
-        ("0.0.0.0:8081", Some("console.test:7443"), false),
-        ("192.0.2.10:8081", None, false),
-    ] {
-        let Some(rig) = rig_with(link_listen, link_address, None).await else {
-            return;
-        };
-        let s = rig.store();
-        let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-        let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-        let uri = format!("/pair/{}", setup.unwrap());
-        let host = page(&rig.app, &uri, &ada).await;
-        let (status, _, _) = send_as(
-            &rig.app,
-            "POST",
-            &uri,
-            Some(form(&[("version", "1"), ("virtual_machine", "on")])),
-            &ada,
-        )
-        .await;
-        assert_eq!(status, StatusCode::SEE_OTHER);
-        let vm = page(&rig.app, &uri, &ada).await;
-        for (shown, box_is) in [(&host, "host"), (&vm, "virtual machine")] {
-            let case = format!("{link_listen}, {link_address:?}, {box_is}");
-            assert_eq!(
-                shown.contains("an unspecified address"),
-                unspecified,
-                "{case}: {shown}"
-            );
-            assert_eq!(
-                shown.contains(r#"<span class="status fail">fail</span>"#),
-                unspecified,
-                "{case}: the link's pane is failed where it warns: {shown}"
-            );
-            assert!(!shown.contains("a loopback address"), "{case}: {shown}");
-        }
     }
 }
 
@@ -1489,8 +1197,7 @@ async fn a_stale_version_answers_409_and_writes_nothing() {
     };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
+    let setup = begin(rig.store(), &ada, "karl").await;
     let uri = format!("/pair/{setup}");
     let (status, _, _) = send_as(
         &rig.app,
@@ -1538,8 +1245,7 @@ async fn an_unknown_setup_is_not_found_and_a_malformed_one_refused() {
     };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
+    let setup = begin(rig.store(), &ada, "karl").await;
     for (method, uri, want) in [
         ("GET", "/pair/st-0123456789abcdef", StatusCode::NOT_FOUND),
         ("GET", "/pair/st-0123", StatusCode::BAD_REQUEST),
@@ -1653,8 +1359,8 @@ async fn an_unknown_setup_is_not_found_and_a_malformed_one_refused() {
 /// comparison's box, the name and the code, each `required`, and its button
 /// held while no appliance waits (the button with one waiting is
 /// `enrollment_tests`'). Every word the operator reads says appliance, never
-/// box. No other page of a setup holds the form, begun the old way and
-/// unpaired, or paired.
+/// box. No other page of a setup holds the form, paired or never
+/// paired.
 ///
 /// Perturbations: drop the number from the name's rule; close the form
 /// before the name's field, so the name and the code stand outside it.
@@ -1724,10 +1430,9 @@ async fn the_pair_step_holds_the_steps_at_the_appliance_and_one_form() {
         }
     }
     let mut others = Vec::new();
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
+    let setup = begin(rig.store(), &ada, "karl").await;
     others.push(format!("/pair/{setup}"));
-    none_hold_it(&rig.app, &ada, &others, "begun the old way, unpaired").await;
+    none_hold_it(&rig.app, &ada, &others, "never paired").await;
     paired(s, &setup).await;
     others.push(format!("/setup/{setup}/adapter"));
     for step in ["model", "place", "build"] {
@@ -1750,8 +1455,7 @@ async fn the_agent_tab_replaces_prepare_state_and_the_loop() {
     };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
+    let setup = begin(rig.store(), &ada, "karl").await;
     paired(s, &setup).await;
     let adapter = page(&rig.app, &format!("/setup/{setup}/adapter"), &ada).await;
     let rail = between(&adapter, r#"<nav class="rail""#, "</nav>").unwrap();
@@ -1779,8 +1483,7 @@ async fn the_agent_steps_addresses_lead_to_the_workbench() {
     };
     let s = rig.store();
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
+    let setup = begin(rig.store(), &ada, "karl").await;
     paired(s, &setup).await;
     for old in ["agent", "prepare", "build"] {
         for named in [setup.as_str(), "st-0123456789abcdef"] {
@@ -1936,8 +1639,7 @@ async fn a_pairing_write_dropped_at_its_first_record_still_lands() {
     };
     let s = rig.store();
     let (person, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
-    let (_, _, setup) = begin(rig.store(), &ada, "karl").await;
-    let setup = setup.unwrap();
+    let setup = begin(rig.store(), &ada, "karl").await;
     let uri = format!("/pair/{setup}");
     let shown = page(&rig.app, &uri, &ada).await;
     assert!(
@@ -1973,11 +1675,6 @@ fn each_steps_confirming_button_and_its_next_link_are_primary() {
         (
             "setup_pairing.html",
             include_str!("surfaces/templates/setup_pairing.html"),
-            r#"<button type="submit" class="primary">Pair</button>"#,
-        ),
-        (
-            "setup_pairing.html",
-            include_str!("surfaces/templates/setup_pairing.html"),
             r#"<a class="btn primary" href="{{ next.href }}">Next: {{ next.title }}</a>"#,
         ),
         (
@@ -2002,8 +1699,7 @@ fn each_steps_confirming_button_and_its_next_link_are_primary() {
 
 /// A second setup of the same admin, its box paired.
 pub(crate) async fn another_setup(rig: &Rig, ada: &str, name: &str) -> String {
-    let (_, _, setup) = begin(rig.store(), ada, name).await;
-    let setup = setup.unwrap();
+    let setup = begin(rig.store(), ada, name).await;
     paired(rig.store(), &setup).await;
     setup
 }

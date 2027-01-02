@@ -59,8 +59,7 @@ async fn confirm(rig: &Rig, setup: &str, session: &str) -> (StatusCode, String) 
 
 /// A second setup by the same admin, its box paired.
 async fn second_setup(rig: &Rig, ada: &str, name: &str) -> String {
-    let (_, _, setup) = begin(rig.store(), ada, name).await;
-    let setup = setup.unwrap();
+    let setup = begin(rig.store(), ada, name).await;
     paired(rig.store(), &setup).await;
     setup
 }

@@ -3721,16 +3721,6 @@ impl Listener {
         self.inner.waiting.list()
     }
 
-    /// **The waiting connection whose code is `code`**, taken out of the
-    /// table for the exchange, or none (Spec 8.2). A match spends the
-    /// connection, so its code matches nothing after.
-    pub async fn take_pairing(
-        &self,
-        code: &crate::link::pair_code::Code,
-    ) -> Option<crate::link::pairing::Taken> {
-        self.inner.waiting.take(code).await
-    }
-
     /// The wait of the connection `handle` named ended lately (Spec 8.2).
     pub fn wait_ended(&self, handle: &str) -> bool {
         self.inner.waiting.wait_ended(handle)

@@ -136,8 +136,7 @@ async fn the_workbench_opens_on_the_step_the_stored_facts_say_comes_next() {
         led(&rig.app, "/workbench", &ada).await,
         (StatusCode::SEE_OTHER, Some("/workbench/make".to_owned()))
     );
-    let (_, _, unpaired) = begin(s, &ada, "otto").await;
-    let unpaired = unpaired.expect("a setup opens");
+    let unpaired = begin(s, &ada, "otto").await;
     assert_eq!(
         led(&rig.app, &format!("/workbench/make/{unpaired}"), &ada).await,
         (StatusCode::SEE_OTHER, Some(format!("/pair/{unpaired}")))
@@ -425,8 +424,7 @@ async fn every_workbench_step_has_one_main_button_at_its_foot() {
     let (_, ada) = admin(&rig.app, s, &mut authenticator(), "ada").await;
     one_main_button(&drawn(&rig.app, "/workbench/make", &ada).await, "Pair");
 
-    let (_, _, setup) = begin(s, &ada, "karl").await;
-    let setup = setup.expect("a setup opens");
+    let setup = begin(s, &ada, "karl").await;
     crate::setup_tests::paired(s, &setup).await;
     let uri = format!("/workbench/make/{setup}");
     one_main_button(&drawn(&rig.app, &uri, &ada).await, "Model");

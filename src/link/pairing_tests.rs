@@ -21,7 +21,7 @@ use super::frames::{
 use super::listener::Listener;
 use super::pair_client::{self, Claim, DialError, Dialed, Heard};
 use super::pair_code::{self, Code, EXPORT_BYTES, LABEL};
-use super::pairing::Bounds;
+use super::pairing::{Bounds, Chosen, Taken};
 use crate::store::read::tests::{Fresh, fresh_store};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -137,6 +137,18 @@ async fn every_table(rig: &Rig) -> Vec<(String, String)> {
     digests
 }
 
+/// `code` entered for the one appliance that waits, as the Pair step asks:
+/// what was taken where it matched, none where it missed.
+async fn entered(rig: &Rig, code: &Code) -> Option<Taken> {
+    let waiting = rig.listener.waiting();
+    assert_eq!(waiting.len(), 1, "one appliance waits");
+    match rig.listener.take_chosen(&waiting[0].handle, code).await {
+        Chosen::Matched(taken) => Some(*taken),
+        Chosen::Missed { .. } => None,
+        _ => panic!("the appliance was neither matched nor missed"),
+    }
+}
+
 /// Wait, briefly, until the listener lists `n` boxes.
 async fn until_waiting(rig: &Rig, n: usize) {
     let by = tokio::time::Instant::now() + SOON;
@@ -243,7 +255,7 @@ async fn a_pairing_connection_writes_nothing_before_its_code_matches() {
         !wrong.matches(dialed.code()),
         "the made-up code is the box's"
     );
-    assert!(rig.listener.take_pairing(&wrong).await.is_none());
+    assert!(entered(&rig, &wrong).await.is_none());
     // Two heartbeats' time, the box still waiting.
     assert!(
         tokio::time::timeout(Duration::from_millis(2500), dialed.next())
@@ -395,10 +407,10 @@ async fn a_party_between_the_box_and_the_console_meets_a_code_that_matches_nothi
         "the two sessions share a code"
     );
     assert!(
-        rig.listener.take_pairing(at_box.code()).await.is_none(),
+        entered(&rig, at_box.code()).await.is_none(),
         "the box's code matched through the relay"
     );
-    let taken = rig.listener.take_pairing(onward.code()).await;
+    let taken = entered(&rig, onward.code()).await;
     assert_eq!(taken.map(|t| t.r#box).as_deref(), Some("box-a"));
 }
 
@@ -424,16 +436,15 @@ async fn a_match_spends_the_connection() {
     assert_eq!(listed[0].r#box, "box-a");
     assert_eq!(listed[0].peer, IpAddr::V4(local(1)));
     let code = dialed.code().clone();
-    let taken = rig
-        .listener
-        .take_pairing(&code)
-        .await
-        .expect("its own code");
+    let taken = entered(&rig, &code).await.expect("its own code");
     assert_eq!(taken.r#box, "box-a");
     assert!(taken.admin_request.contains("admin"));
     assert!(rig.listener.waiting().is_empty());
     assert!(
-        rig.listener.take_pairing(&code).await.is_none(),
+        matches!(
+            rig.listener.take_chosen(&listed[0].handle, &code).await,
+            Chosen::Gone
+        ),
         "a code matched twice"
     );
     drop(taken);
@@ -457,9 +468,7 @@ async fn a_probe_its_entry_gave_up_on_spends_nothing() {
     let code = dialed.code().clone();
     rig.listener.probe_abandoned(&code).await;
     until_waiting(&rig, 1).await;
-    let taken = rig
-        .listener
-        .take_pairing(&code)
+    let taken = entered(&rig, &code)
         .await
         .expect("its own code, after a probe its entry gave up on");
     assert_eq!(taken.r#box, "box-a");

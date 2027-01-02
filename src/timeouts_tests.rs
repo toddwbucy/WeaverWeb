@@ -130,7 +130,6 @@ const CALLS: &[(&str, &str, Why)] = &[
     ("src/link/listener.rs", "serve_connection", Socket),
     ("src/link/listener.rs", "serve_connection", Socket),
     ("src/link/listener.rs", "serve_connection", Resendable), // `take_entry`
-    ("src/link/pairing.rs", "take", Channel), // a waiting connection's answer to a probe
     ("src/link/pairing.rs", "take_chosen", Channel), // the chosen connection's answer to its probe
     ("src/link/pairing.rs", "send", Socket),
     ("src/link/pairing.rs", "close_with", Socket),

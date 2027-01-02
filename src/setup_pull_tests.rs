@@ -21,7 +21,7 @@ use crate::link::client::{Asked, Pulled};
 use crate::link::frames::{FromClient, Plane, Refusal, SetupAsk, ToClient};
 use crate::link::listener::TRANSFERS_IN_FLIGHT;
 use crate::link::setup_pull::{Pace, setup_pull_paced};
-use crate::setup_models_tests::{ended, pick, post_pick, pull_of, setup_unpaired_of};
+use crate::setup_models_tests::{ended, pick, post_pick, pull_of};
 use crate::store::Store;
 use crate::test_hold::{CEILING, eventually};
 
@@ -57,9 +57,15 @@ pub(crate) async fn ready(
         Arc::new(crate::box_report::Kept),
     )
     .await?;
-    let (ada, setup) = setup_unpaired_of(&rig, "karl").await;
+    let (_, ada) = crate::admin_tests::admin(
+        &rig.app,
+        rig.store(),
+        &mut crate::passkeys_tests::authenticator(),
+        "ada",
+    )
+    .await;
     let on_box = crate::test_dir::tempdir().unwrap();
-    enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None).await;
+    let (_, setup) = enrolled_on_box(&rig, &ada, on_box.path(), "box-a").await;
     let s = rig.store();
     crate::setup_place_tests::decoder_picked(&rig, &ada, &setup, &version_of(s, &setup).await)
         .await;
@@ -577,19 +583,8 @@ async fn the_console_refuses_a_blob_outside_the_picks_unverified_or_to_another_b
     );
 
     // Another box, enrolled for a setup of its own with no pick.
-    let (_, _, other_setup) = crate::setup_tests::begin(s, &ada, "otto").await;
-    let other_setup = other_setup.unwrap();
     let other_box = crate::test_dir::tempdir().unwrap();
-    enrolled_on_box_as(
-        &rig,
-        &ada,
-        &other_setup,
-        other_box.path(),
-        "box-b",
-        None,
-        "otto",
-    )
-    .await;
+    enrolled_on_box_as(&rig, &ada, other_box.path(), "box-b", "otto").await;
     let other_config = other_box.path().join("admin-con.toml");
     assert_eq!(
         refusal(ask_pull(&other_config, &blob, 0).await),

@@ -837,11 +837,16 @@ async fn a_load_is_refused_until_the_check_passes_and_a_loaded_agent_is_not_held
         rig.puller.cache().clone(),
         rig.puller.verified(),
     );
-    let (ada, setup) = crate::setup_models_tests::setup_unpaired_of(&rig, "karl").await;
+    let (_, ada) = crate::admin_tests::admin(
+        &rig.app,
+        rig.store(),
+        &mut crate::passkeys_tests::authenticator(),
+        "ada",
+    )
+    .await;
     let on_box = crate::test_dir::tempdir().unwrap();
-    let answer =
-        crate::enrollment_tests::enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None)
-            .await;
+    let (answer, setup) =
+        crate::enrollment_tests::enrolled_on_box(&rig, &ada, on_box.path(), "box-a").await;
     let agent: AgentId = answer.agent_id.parse().unwrap();
     let version = crate::enrollment_tests::version_of(s, &setup).await;
     crate::setup_place_tests::decoder_picked(&rig, &ada, &setup, &version).await;
@@ -1440,11 +1445,16 @@ async fn a_check_failing_before_the_frame_holds_the_load() {
         rig.puller.cache().clone(),
         rig.puller.verified(),
     );
-    let (ada, setup) = crate::setup_models_tests::setup_unpaired_of(&rig, "karl").await;
+    let (_, ada) = crate::admin_tests::admin(
+        &rig.app,
+        rig.store(),
+        &mut crate::passkeys_tests::authenticator(),
+        "ada",
+    )
+    .await;
     let on_box = crate::test_dir::tempdir().unwrap();
-    let answer =
-        crate::enrollment_tests::enrolled_on_box(&rig, &ada, &setup, on_box.path(), "box-a", None)
-            .await;
+    let (answer, setup) =
+        crate::enrollment_tests::enrolled_on_box(&rig, &ada, on_box.path(), "box-a").await;
     let agent: AgentId = answer.agent_id.parse().unwrap();
     let version = crate::enrollment_tests::version_of(s, &setup).await;
     crate::setup_place_tests::decoder_picked(&rig, &ada, &setup, &version).await;

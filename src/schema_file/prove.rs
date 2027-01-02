@@ -11,8 +11,8 @@
 //! spelled `:name`, or where it reads a table an append, a prepared write or a
 //! rule names and selects no column whose origin is that table's `origin`.
 //!
-//! **What a query may read** is the member's list (`engine/sqlite/laid.rs`
-//! at [`super::SCHEMA_FILE_READ_AT`]): a declared table that is not hidden,
+//! **What a query may read** is the member's list (WeaverAgent's
+//! `engine/sqlite/laid.rs`): a declared table that is not hidden,
 //! its search index by its name, the store's own [`HISTORY_TABLES`], and `json_each`
 //! and `json_tree`. The store's tables stand beside the declared ones as in
 //! the member's scratch, so the authorizer, and not a missing table, is what

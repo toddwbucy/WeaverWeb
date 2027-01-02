@@ -16,7 +16,6 @@ use super::analysis::Seams;
 use super::analysis_plan::NotReady;
 use super::analysis_replay::{Begin, hear, unread};
 use super::analysis_turn::Exchange;
-use crate::adapters::gate::request_line;
 use crate::analysis::Failed;
 use crate::conversations::Conversation;
 use crate::link::admin_service::sha256_hex;
@@ -105,7 +104,6 @@ pub(super) async fn kept(
     };
     let granted = store.verbs_on(&by.person_id, id).await;
     if !granted.is_ok_and(|verbs| verbs.contains(LINE))
-        || asker.takes_prompts(id) != Some(true)
         || asker.ceiling_carries(id, &[LINE]) != Some(true)
     {
         return Kept::NotKnown;
@@ -247,13 +245,13 @@ pub(super) fn typed(words: &str, was: &Words) -> Result<Words, String> {
     if words == plain(&was.0) {
         return Ok(was.clone());
     }
-    match request_line(&words) {
-        Ok(_) => Ok(Words(words)),
-        Err(_) => Err(
+    if super::reading::past_the_line(&words) {
+        return Err(
             "The message is longer than the agent's gate takes. Shorten it, and press again."
                 .to_owned(),
-        ),
+        );
     }
+    Ok(Words(words))
 }
 
 /// **Why a talk cannot go on from a turn**, in a sentence by the program's word

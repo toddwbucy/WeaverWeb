@@ -9,13 +9,13 @@ use axum::http::{StatusCode, header};
 use serde_json::json;
 
 use crate::admin_tests::{form, send_as};
-use crate::link::frames::{FromClient, ToClient, VerbOutcome, capability};
+use crate::link::frames::{FromClient, ToClient, VerbOutcome};
 use crate::loop_library::{LOOPS, LibraryLoop};
 use crate::page_words::decoded;
 use crate::store::AgentId;
 use crate::store::loop_text::digest;
 use crate::store::schema::TEMPLATE_1_V2_VERSION;
-use crate::verbs_tests::{Operated, ask, dial_gate, operated_saying, state_is, take_verb};
+use crate::verbs_tests::{Operated, ask, dial_gate, operated, state_is, take_verb};
 use crate::workbench_build_tests::{ASKED_ALREADY, built, lay_picked, parts, read_again, until};
 use crate::workbench_tests::{drawn, open_step};
 
@@ -56,9 +56,8 @@ pub(crate) fn said(id: u64, verb: &str, answer: serde_json::Value, exit: i32) ->
 /// No frame but an acknowledgement reaches admin-con within the receive
 /// bound: neither an install nor a verb.
 pub(crate) async fn nothing_asked(o: &mut Operated) {
-    while let Some(frame) = o.admin_con.recv().await {
-        assert!(matches!(frame, ToClient::Ack { .. }), "{frame:?}");
-    }
+    let frame = o.admin_con.recv().await;
+    assert!(frame.is_none(), "{frame:?}");
 }
 
 /// The value of the step's hidden field `name`.
@@ -100,12 +99,7 @@ pub(crate) fn posted(
 /// press not granted leaves a version.
 #[tokio::test]
 async fn the_loop_step_installs_the_text_it_showed() {
-    let Some(mut o) = operated_saying(
-        &CEILING,
-        &[capability::LOOP, capability::NAMED, capability::MOVE],
-    )
-    .await
-    else {
+    let Some(mut o) = operated(&CEILING).await else {
         return;
     };
     let (setup, karl) = laid(&mut o).await;
@@ -270,8 +264,7 @@ pub(crate) async fn looped(o: &mut Operated, setup: &str) {
 
 /// karl made on the Workbench as far as Load, with ada an operator of it.
 pub(crate) async fn made_to_load() -> Option<Operated> {
-    let carried = [capability::LOOP, capability::NAMED, capability::MOVE];
-    let mut o = operated_saying(&CEILING, &carried).await?;
+    let mut o = operated(&CEILING).await?;
     let (setup, karl) = laid(&mut o).await;
     looped(&mut o, &setup).await;
     started(&o, &karl).await;
@@ -326,24 +319,21 @@ async fn install_asked(o: &mut Operated, text: &str, cap: u64) -> u64 {
 
 /// The next install admin-con is asked, whole, laid under `laid_as`.
 async fn install_asked_as(o: &mut Operated, text: &str, laid_as: &str, cap: u64) -> u64 {
-    loop {
-        match o.admin_con.recv().await {
-            Some(ToClient::Ack { .. }) => {}
-            Some(ToClient::InstallLoop {
-                id,
-                sha256,
-                bytes,
-                name,
-                max_decodes,
-                ..
-            }) => {
-                assert_eq!(sha256, digest(text));
-                assert_eq!(bytes.decode().unwrap(), text.as_bytes());
-                assert_eq!((name.as_deref(), max_decodes), (Some(laid_as), Some(cap)));
-                return id;
-            }
-            other => panic!("expected the install, got {other:?}"),
+    match o.admin_con.recv().await {
+        Some(ToClient::InstallLoop {
+            id,
+            sha256,
+            bytes,
+            name,
+            max_decodes,
+            ..
+        }) => {
+            assert_eq!(sha256, digest(text));
+            assert_eq!(bytes.decode().unwrap(), text.as_bytes());
+            assert_eq!((name.as_deref(), max_decodes), (Some(laid_as), Some(cap)));
+            id
         }
+        other => panic!("expected the install, got {other:?}"),
     }
 }
 
@@ -364,12 +354,7 @@ async fn install_asked_as(o: &mut Operated, text: &str, laid_as: &str, cap: u64)
 /// failure over a loaded agent, and it is drawn again after the unload.
 #[tokio::test]
 async fn load_asks_only_what_validated_and_draws_an_answer_once_it_has_come() {
-    let Some(mut o) = operated_saying(
-        &CEILING,
-        &[capability::LOOP, capability::NAMED, capability::MOVE],
-    )
-    .await
-    else {
+    let Some(mut o) = operated(&CEILING).await else {
         return;
     };
     let (setup, karl) = laid(&mut o).await;
@@ -475,12 +460,7 @@ async fn load_asks_only_what_validated_and_draws_an_answer_once_it_has_come() {
 async fn a_load_refused_says_what_its_parts_wrote_last() {
     use crate::entries_tests::fault_event;
     use crate::link::frames::Took;
-    let Some(mut o) = operated_saying(
-        &CEILING,
-        &[capability::LOOP, capability::NAMED, capability::MOVE],
-    )
-    .await
-    else {
+    let Some(mut o) = operated(&CEILING).await else {
         return;
     };
     let (setup, karl) = laid(&mut o).await;
@@ -503,7 +483,7 @@ async fn a_load_refused_says_what_its_parts_wrote_last() {
     let agents = format!("/agents/{}", o.karl);
 
     o.admin_con
-        .send(fault_event(1, "run-1", 500, "an old line"))
+        .trace(&fault_event(1, "run-1", 500, "an old line"))
         .await;
     for (n, started_ms, before) in [
         (2, 1_000, None),
@@ -523,7 +503,7 @@ async fn a_load_refused_says_what_its_parts_wrote_last() {
         match before {
             None => o.admin_con.send(answer).await,
             Some(true) => {
-                o.admin_con.send(own).await;
+                o.admin_con.trace(&own).await;
                 o.admin_con.send(answer).await;
             }
             Some(false) => {
@@ -538,7 +518,7 @@ async fn a_load_refused_says_what_its_parts_wrote_last() {
                     assert!(tokio::time::Instant::now() < soon, "the window is not read");
                     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
                 }
-                o.admin_con.send(own).await;
+                o.admin_con.trace(&own).await;
             }
         }
         let page = until(&app, &setup, &ada, &format!("weaver-admin: {started_ms}")).await;
@@ -606,8 +586,7 @@ async fn refused_again(o: &mut Operated, app: &axum::Router, setup: &str, by: &s
 async fn a_load_refused_since_the_agent_runs_offers_the_unload() {
     let with = [&CEILING[..], &["unload"]].concat();
     for ceiling in [&with[..], &CEILING] {
-        let caps = [capability::LOOP, capability::NAMED, capability::MOVE];
-        let Some(mut o) = operated_saying(ceiling, &caps).await else {
+        let Some(mut o) = operated(ceiling).await else {
             return;
         };
         let (setup, karl) = laid(&mut o).await;

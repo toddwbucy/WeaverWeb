@@ -34,7 +34,7 @@ use crate::store::{AgentId, Store};
 /// **How long a lost answer waits for the agent's next `show`**, which its
 /// appliance gives only once the replay's own start has ended: past the bound
 /// that admin-con holds a verb to.
-const LOST: Duration = Duration::from_secs(20 * 60);
+const LOST: Duration = Duration::from_secs(22 * 60);
 
 /// **Between two asks for that `show`**, since one that is answered in
 /// transition claims no state.

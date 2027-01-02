@@ -19,7 +19,7 @@ use crate::analysis_tab_tests::{chained, holds, lacks, laid, page, talk_laid, tu
 use crate::analysis_tests::installed;
 use crate::host;
 use crate::link::admin_service::sha256_hex;
-use crate::link::frames::{FromClient, Position, ToClient, TurnFault, capability};
+use crate::link::frames::{FromClient, ToClient, TurnFault, capability};
 use crate::link::listener::{AskPoint, Listener};
 use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
@@ -533,22 +533,12 @@ async fn the_agents_last_word_is_never_held_over_another_lock() {
         raw,
         replayed: false,
     };
-    let position = Position {
-        generation: "g-1".into(),
-        offset: 100,
-        digest: "d".into(),
-    };
-    let unload = FromClient::Event {
-        position,
-        replayed: false,
-        event,
-    };
     let held = listener.holds_the_names();
-    o.admin_con.send(unload).await;
+    o.admin_con.trace_unread(&event).await;
     let free = stays_free(&listener, &agent);
     drop(held);
     assert!(free, "an unload kept the word while it waited");
-    while !matches!(o.admin_con.recv().await, Some(ToClient::Ack { .. })) {}
+    o.admin_con.stored().await;
     assert_eq!(listener.run_loaded(&agent), None);
     let said = listener.replays_seen().borrow()[&agent].replay.clone();
     assert_eq!(said, Named::None);
@@ -665,7 +655,6 @@ async fn a_lost_answer_is_not_the_talk_before_it() {
             {
                 assert_eq!(verb, "show");
                 says(&mut o, id, Ok(answer("show", agent.clone(), 0))).await;
-                o.admin_con.send(FromClient::CaughtUp).await;
             }
             let page = words(&shown(&o, &o.bea_session).await);
             if page.contains(said) {
@@ -788,7 +777,7 @@ async fn a_talk_goes_on_only_where_it_can() {
 #[tokio::test]
 async fn a_talk_whose_save_point_is_gone_is_not_offered() {
     let lines = ["show", "replay", "unload", "load", "list-save-points"];
-    let states = [capability::REPLAY, capability::PLAY_ON, capability::PROMPT];
+    let states = [capability::REPLAY, capability::PLAY_ON];
     if installed("a_talk_whose_save_point_is_gone").is_none() {
         return;
     }

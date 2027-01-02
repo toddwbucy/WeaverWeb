@@ -1,17 +1,17 @@
 //! **What the server and admin-con hold of an agent whose trace comes by its
 //! feed** (Spec 2.12, 7.2, 7.11): its ceiling, the order of its verbs and its
 //! events, its stops, the box's log and a run's end, each against the real
-//! listener, the real admin-con and a fake service (`feed_agent_tests`). The same rules
-//! held over the older relay stand in `admin_con_tests` and `run_end_tests`, and
-//! go with it (#535).
+//! listener, the real admin-con and a fake service (`feed_agent_tests`). No agent is
+//! reached.
 
 use super::admin_service::LogEvent;
 use super::feed_agent_tests::Agent;
 use super::frames::{Plane, VerbFault};
 use super::listener::VerbError;
-use super::run_end_tests::{server_shows, wait_shows};
 use super::tests::{SILENCE, SOON, operator, sent};
-use crate::link::admin_con_tests::{ns, verb, verb_by, window, window_holds};
+use crate::link::admin_con_tests::{
+    ns, server_shows, verb, verb_by, wait_shows, window, window_holds,
+};
 use serde_json::json;
 use std::time::Duration;
 use weaver_connectors::link::admin_con_rig::{GRACE, Running};
@@ -226,6 +226,7 @@ async fn a_verb_still_waiting_at_a_stop_is_answered_not_started() {
 /// of no quiet, so the drain waits.
 #[tokio::test]
 async fn a_verb_still_draining_at_a_stop_is_answered_not_started() {
+    let (log, _guard) = crate::test_log::scoped_capture();
     let Some(a) = Agent::standing(&["show"], "idle").await else {
         return;
     };
@@ -233,20 +234,23 @@ async fn a_verb_still_draining_at_a_stop_is_answered_not_started() {
     let waits = person.person_id.clone();
     // A connection reads how often it says so as it opens.
     a.close_the_door().await;
-    let shown = server_shows(&a.lab, &a.id).await.len();
+    // The close's own `show` is asked after the row says the door closed.
+    wait_shows(&a.lab, &a.id, 3).await;
     let service = a.feed.service.clone();
     service
         .fake
         .with(|s| s.feed_idle = Duration::from_secs(600));
     a.open_the_door().await;
-    wait_shows(&a.lab, &a.id, shown + 1).await;
+    wait_shows(&a.lab, &a.id, 4).await;
     a.feed.event(1, "turn.started");
     a.feed.sent().await;
     let before = service.ran().len();
+    let from = log.mark();
     let (listener, id) = (a.lab.listener.clone(), a.id.clone());
     let pending = tokio::spawn(async move { verb_by(&listener, &person, &id, "show").await });
     sent(&a.lab.listener, &waits, &a.id, Plane::Admin).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    let drains = &["the drain before a verb begins"];
+    assert!(log.logged(from, drains, SOON).await, "no drain began");
     let Running { stop, task, .. } = a.con;
     let _ = stop.send(true);
     let answer = tokio::time::timeout(SOON, pending).await;
@@ -293,6 +297,46 @@ async fn an_openings_show_that_does_not_land_ends_the_connection() {
     a.lab
         .wait_for(&a.id, "read again", state_is("unloaded", "show"))
         .await;
+    a.con.stop().await;
+}
+
+/// **A later opening's `show` that the store does not take holds a person's ask
+/// back** (Spec 7.2; `toddwbucy/WeaverAgent#1168`): a `load` asked once that
+/// `show` has answered is never run, and its caller is not told that it did.
+///
+/// Perturbation, in admin-con: end the hold as the answer is sent, and the
+/// `load` runs before the connection closes.
+#[tokio::test]
+async fn an_openings_show_that_does_not_land_holds_a_load_back() {
+    let silence = Duration::from_secs(4);
+    let Some(mut a) = Agent::shaped(silence, &["show", "load"], "unloaded", |_| {}).await else {
+        return;
+    };
+    let person = operator(a.lab.listener.store(), &a.id).await;
+    a.close_the_door().await;
+    wait_shows(&a.lab, &a.id, 3).await;
+    let service = a.feed.service.clone();
+    let before = service.ran().len();
+    a.lab.listener.stall_next_land();
+    a.open_the_door().await;
+    let until = tokio::time::Instant::now() + SOON;
+    while service.ran().len() == before {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "no show at the opening"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let answer =
+        tokio::time::timeout(SOON * 3, verb_by(&a.lab.listener, &person, &a.id, "load")).await;
+    let answer = answer.expect("the load is answered");
+    assert!(answer.is_err(), "answered as run: {answer:?}");
+    a.con
+        .wait_for(SOON * 3, "admitted again", |s| {
+            s.admitted && s.admissions >= 2
+        })
+        .await;
+    assert!(!service.ran().iter().any(|v| v == "load"));
     a.con.stop().await;
 }
 

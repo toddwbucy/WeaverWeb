@@ -15,7 +15,7 @@ use super::frames::{FromClient, Plane, Principal, Refusal, ToClient, capability}
 use super::held_turn::HeldTurnAnswer;
 use super::listener::{Asker, VerbError};
 use super::tests::{
-    Fake, Lab, Registered, SOON, nothing_sent, outcome_of, person_as, position, ran, show_answer,
+    Fake, Lab, Registered, SOON, nothing_sent, outcome_of, person_as, ran, show_answer,
 };
 use crate::store::AgentId;
 use serde_json::json;
@@ -24,10 +24,10 @@ use std::time::Duration;
 const RUN: &str = "0123456789abcdef";
 const TURN: &str = "t-7";
 
-/// admin-con with `ceiling`, stating `hold` where `holds` says so, admitted:
+/// admin-con with `ceiling`, admitted:
 /// its admission's `show` answered and landed, the replay caught up.
-async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], holds: bool) -> Fake {
-    let (mut fake, id) = admitting(lab, agent, ceiling, holds).await;
+async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str]) -> Fake {
+    let (mut fake, id) = admitting(lab, agent, ceiling).await;
     fake.send(FromClient::Verb {
         id,
         outcome: Some(show_answer(&agent.name, "idle", None)),
@@ -35,7 +35,6 @@ async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], holds: bool) 
     })
     .await;
     assert!(matches!(fake.recv().await, Some(ToClient::Landed { id: landed }) if landed == id));
-    fake.send(FromClient::CaughtUp).await;
     lab.wait_for(&agent.id, "connected", |a| a.admin.connected)
         .await;
     fake
@@ -43,26 +42,18 @@ async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], holds: bool) 
 
 /// admin-con's hello, as [`admitted`] sends it, answered: the admission's
 /// `show` asked, its id, and the replay not yet caught up.
-async fn admitting(lab: &Lab, agent: &Registered, ceiling: &[&str], holds: bool) -> (Fake, u64) {
+async fn admitting(lab: &Lab, agent: &Registered, ceiling: &[&str]) -> (Fake, u64) {
     let mut fake = lab.connect(&agent.admin).await;
-    let mut capabilities = vec![
+    fake.feeds(&agent.name);
+    let capabilities = vec![
+        capability::FEED.to_owned(),
         capability::CLOSE_SHOW.to_owned(),
-        capability::LOOP.to_owned(),
-        capability::GATE.to_owned(),
-        capability::PROMPT.to_owned(),
-        capability::CHECK.to_owned(),
-        capability::SEED.to_owned(),
-        capability::MOVE.to_owned(),
     ];
-    if holds {
-        capabilities.push(capability::HOLD.to_owned());
-    }
     fake.send(FromClient::Hello {
         agent: agent.name.clone(),
         plane: Plane::Admin,
-        tail: Some(position(100)),
         ceiling: Some(ceiling.iter().map(|v| (*v).to_owned()).collect()),
-        door: Some(true),
+        door: Some(false),
         capabilities: Some(capabilities),
         no_transfer: None,
         uid: None,
@@ -174,9 +165,9 @@ fn a_held_turns_answer_is_judged_when_it_is_made() {
     }
 }
 
-/// **A held turn's answer is sent only where the ceiling, the capability
-/// and the grant carry it** (the contract's section 8.17, Spec 2.13): to an
-/// admin-con that stated no `hold`, and to one whose ceiling lacks the line,
+/// **A held turn's answer is sent only where the ceiling and the grant carry
+/// it** (the contract's section 8.17, Spec 2.13): to an admin-con whose
+/// ceiling lacks the line,
 /// it is refused outside the ceiling; to a person holding no grant on the
 /// agent it is refused as an unknown agent, and to one whose roles lack the
 /// line, the seeded `observer`, as not granted; nothing reaches admin-con,
@@ -184,33 +175,19 @@ fn a_held_turns_answer_is_judged_when_it_is_made() {
 /// line, its reason and no outcome. The seeded `operator` carries both
 /// lines.
 ///
-/// Perturbations (each measured 2026-12-16): drop the `hold` check in the
-/// listener, and the answer reaches the admin-con that stated none; seed
+/// Perturbations (each measured 2026-12-16): seed
 /// the two lines into `observer`, and the observer's answer is sent; write
 /// no refusal's record, and the refusals' rows are missing.
 #[tokio::test]
-async fn a_held_turns_answer_is_sent_only_where_the_ceiling_the_capability_and_the_grant_carry_it()
-{
+async fn a_held_turns_answer_is_sent_only_where_the_ceiling_and_the_grant_carry_it() {
     let Some(lab) = Lab::open().await else { return };
-    let nine = admin_service::lines(9);
-
-    let karl = lab.register("karl").await;
-    let mut fake = admitted(&lab, &karl, &nine, false).await;
-    assert_eq!(lab.listener.takes_holds(&karl.id), Some(false));
-    let operator = person_as(&lab.store, &karl.id, Some("operator")).await;
-    let refused = lab
-        .listener
-        .held_turn_for_person(&operator, &karl.id, release())
-        .await;
-    assert!(
-        matches!(&refused, Err(VerbError::OutsideCeiling { verb, .. }) if verb == "release-turn"),
-        "{refused:?}"
-    );
-    nothing_sent(&mut fake).await;
+    let every = admin_service::lines();
+    let less: Vec<&str> = (every.iter().copied())
+        .filter(|line| *line != "release-turn")
+        .collect();
 
     let otto = lab.register("otto").await;
-    let mut fake = admitted(&lab, &otto, &admin_service::lines(8), true).await;
-    assert_eq!(lab.listener.takes_holds(&otto.id), Some(true));
+    let mut fake = admitted(&lab, &otto, &less).await;
     let operator = person_as(&lab.store, &otto.id, Some("operator")).await;
     let refused = lab
         .listener
@@ -223,7 +200,7 @@ async fn a_held_turns_answer_is_sent_only_where_the_ceiling_the_capability_and_t
     nothing_sent(&mut fake).await;
 
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &nine, true).await;
+    let mut fake = admitted(&lab, &ada, &every).await;
     let nobody = person_as(&lab.store, &ada.id, None).await;
     let refused = lab
         .listener
@@ -249,16 +226,14 @@ async fn a_held_turns_answer_is_sent_only_where_the_ceiling_the_capability_and_t
         );
     }
     nothing_sent(&mut fake).await;
-    for agent in [&karl.id, &otto.id, &ada.id] {
+    for agent in [&otto.id, &ada.id] {
         let firsts = firsts(records(&lab, agent).await);
         assert!(firsts.is_empty(), "no first record: {firsts:?}");
     }
-    let hold = "admin-con did not state the hold capability";
     let ceiling = "outside the connection's ceiling";
     let grant = "no grant on the agent";
     let roles = "the roles held on the agent do not carry the verb";
     for (agent, expected) in [
-        (&karl.id, vec![("release-turn", hold)]),
         (&otto.id, vec![("release-turn", ceiling)]),
         (
             &ada.id,
@@ -302,7 +277,7 @@ async fn a_held_turns_answer_is_sent_only_where_the_ceiling_the_capability_and_t
 async fn a_role_carrying_refuse_turn_alone_is_refused_a_release_and_may_refuse() {
     let Some(lab) = Lab::open().await else { return };
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &admin_service::lines(9), true).await;
+    let mut fake = admitted(&lab, &ada, &admin_service::lines()).await;
     let role = format!("refuser-{}", uuid::Uuid::new_v4().simple());
     sqlx::query(
         "INSERT INTO role (name, scope, verbs) VALUES ($1, 'agent', ARRAY['show', 'refuse-turn'])",
@@ -393,7 +368,7 @@ async fn a_role_carrying_refuse_turn_alone_is_refused_a_release_and_may_refuse()
 async fn a_held_turns_answer_reaches_admin_con_and_its_record_names_the_turn() {
     let Some(lab) = Lab::open().await else { return };
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &admin_service::lines(9), true).await;
+    let mut fake = admitted(&lab, &ada, &admin_service::lines()).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
 
     let asked = {
@@ -521,7 +496,7 @@ async fn an_answer_naming_another_turn_is_refused_at_the_door() {
         ),
     ] {
         let agent = lab.register(name).await;
-        let mut fake = admitted(&lab, &agent, &admin_service::lines(9), true).await;
+        let mut fake = admitted(&lab, &agent, &admin_service::lines()).await;
         let person = person_as(&lab.store, &agent.id, Some("operator")).await;
         let asked = {
             let (listener, id_, person_) = (lab.listener.clone(), agent.id.clone(), person.clone());
@@ -558,7 +533,7 @@ async fn an_answer_naming_another_turn_is_refused_at_the_door() {
 async fn a_held_turns_lines_are_never_asked_as_plain_verbs() {
     let Some(lab) = Lab::open().await else { return };
     let karl = lab.register("karl").await;
-    let mut fake = admitted(&lab, &karl, &admin_service::lines(9), true).await;
+    let mut fake = admitted(&lab, &karl, &admin_service::lines()).await;
     let person = person_as(&lab.store, &karl.id, Some("operator")).await;
     for line in ["release-turn", "refuse-turn", "install-tables"] {
         let refused =
@@ -629,19 +604,15 @@ async fn the_answers_record_holds_its_shape_and_is_append_only() {
 }
 
 /// A `turn.path` record of the held turn in `run`, live, at `offset`.
-fn turn_path(offset: u64, run: &str, payload: serde_json::Value) -> FromClient {
-    FromClient::Event {
-        position: position(offset),
+fn turn_path(offset: u64, run: &str, payload: serde_json::Value) -> crate::traceview::TraceEvent {
+    crate::traceview::TraceEvent {
+        seq: offset,
+        mark: None,
+        run: Some(run.into()),
+        turn: Some(TURN.into()),
+        kind: Some("turn.path".into()),
+        raw: json!({"kind": "turn.path", "run": run, "turn": TURN, "wall_ms": 1, "payload": payload}),
         replayed: false,
-        event: crate::traceview::TraceEvent {
-            seq: offset,
-            mark: None,
-            run: Some(run.into()),
-            turn: Some(TURN.into()),
-            kind: Some("turn.path".into()),
-            raw: json!({"kind": "turn.path", "run": run, "turn": TURN, "wall_ms": 1, "payload": payload}),
-            replayed: false,
-        },
     }
 }
 
@@ -675,17 +646,14 @@ async fn wait_hold(lab: &Lab, agent: &AgentId, stands: bool) {
     }
 }
 
-/// The next `held_turn` frame's id, any acknowledgement before it passed.
-async fn next_held_past_acks(fake: &mut Fake) -> u64 {
-    loop {
-        match tokio::time::timeout(SOON, fake.recv())
-            .await
-            .expect("the held turn's answer")
-        {
-            Some(ToClient::HeldTurn { id, .. }) => return id,
-            Some(ToClient::Ack { .. }) => continue,
-            other => panic!("expected a held_turn, got {other:?}"),
-        }
+/// The next `held_turn` frame's id.
+async fn next_held_turn(fake: &mut Fake) -> u64 {
+    match tokio::time::timeout(SOON, fake.recv())
+        .await
+        .expect("the held turn's answer")
+    {
+        Some(ToClient::HeldTurn { id, .. }) => id,
+        other => panic!("expected a held_turn, got {other:?}"),
     }
 }
 
@@ -712,9 +680,9 @@ fn busy(id: u64) -> FromClient {
 async fn the_hold_is_read_from_the_trace_and_cleared_by_its_end() {
     let Some(lab) = Lab::open().await else { return };
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &admin_service::lines(9), true).await;
+    let mut fake = admitted(&lab, &ada, &admin_service::lines()).await;
     assert!(lab.listener.hold(&ada.id).is_none());
-    fake.send(turn_path(200, RUN, held_payload(from_now(300_000))))
+    fake.trace_unread(&turn_path(200, RUN, held_payload(from_now(300_000))))
         .await;
     wait_hold(&lab, &ada.id, true).await;
     let hold = lab.listener.hold(&ada.id).unwrap();
@@ -726,11 +694,9 @@ async fn the_hold_is_read_from_the_trace_and_cleared_by_its_end() {
         RUN,
         json!({"state": "released", "line": "release-turn", "uid": 0}),
     );
-    if let FromClient::Event { event, .. } = &mut other {
-        event.turn = Some("t-8".into());
-    }
-    fake.send(other).await;
-    fake.send(turn_path(
+    other.turn = Some("t-8".into());
+    fake.trace(&other).await;
+    fake.trace_unread(&turn_path(
         220,
         RUN,
         json!({"state": "refused", "cause": "stop"}),
@@ -738,10 +704,10 @@ async fn the_hold_is_read_from_the_trace_and_cleared_by_its_end() {
     .await;
     wait_hold(&lab, &ada.id, false).await;
 
-    fake.send(turn_path(230, RUN, held_payload(from_now(300_000))))
+    fake.trace_unread(&turn_path(230, RUN, held_payload(from_now(300_000))))
         .await;
     wait_hold(&lab, &ada.id, true).await;
-    fake.send(turn_path(
+    fake.trace_unread(&turn_path(
         240,
         "fedcba9876543210",
         json!({"state": "rephrase", "english": "x", "in_a_row": 1}),
@@ -760,16 +726,16 @@ async fn the_hold_is_read_from_the_trace_and_cleared_by_its_end() {
 async fn a_not_held_or_an_unloaded_show_clears_the_hold() {
     let Some(lab) = Lab::open().await else { return };
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &admin_service::lines(9), true).await;
+    let mut fake = admitted(&lab, &ada, &admin_service::lines()).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
-    fake.send(turn_path(200, RUN, held_payload(from_now(300_000))))
+    fake.trace_unread(&turn_path(200, RUN, held_payload(from_now(300_000))))
         .await;
     wait_hold(&lab, &ada.id, true).await;
     let asked = {
         let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
         tokio::spawn(async move { listener.answer_hold(&person, &agent, release(), SOON).await })
     };
-    let id = next_held_past_acks(&mut fake).await;
+    let id = next_held_turn(&mut fake).await;
     fake.send(FromClient::Verb {
         id,
         outcome: Some(ran(
@@ -788,7 +754,7 @@ async fn a_not_held_or_an_unloaded_show_clears_the_hold() {
     );
     wait_hold(&lab, &ada.id, false).await;
 
-    fake.send(turn_path(210, RUN, held_payload(from_now(300_000))))
+    fake.trace_unread(&turn_path(210, RUN, held_payload(from_now(300_000))))
         .await;
     wait_hold(&lab, &ada.id, true).await;
     let shown = {
@@ -808,15 +774,12 @@ async fn a_not_held_or_an_unloaded_show_clears_the_hold() {
                 .await
         })
     };
-    let id = loop {
-        match tokio::time::timeout(SOON, fake.recv())
-            .await
-            .expect("the show")
-        {
-            Some(ToClient::Verb { id, verb, .. }) if verb == "show" => break id,
-            Some(ToClient::Ack { .. }) => continue,
-            other => panic!("expected the show, got {other:?}"),
-        }
+    let id = match tokio::time::timeout(SOON, fake.recv())
+        .await
+        .expect("the show")
+    {
+        Some(ToClient::Verb { id, verb, .. }) if verb == "show" => id,
+        other => panic!("expected the show, got {other:?}"),
     };
     fake.send(FromClient::Verb {
         id,
@@ -832,25 +795,21 @@ async fn a_not_held_or_an_unloaded_show_clears_the_hold() {
     wait_hold(&lab, &ada.id, false).await;
 }
 
-/// The next `held_turn` frame's id and answer, any acknowledgement before
-/// it passed.
-async fn next_answer_past_acks(fake: &mut Fake) -> (u64, HeldAnswer) {
-    loop {
-        match tokio::time::timeout(SOON, fake.recv())
-            .await
-            .expect("the held turn's answer")
-        {
-            Some(ToClient::HeldTurn { id, answer, .. }) => return (id, answer),
-            Some(ToClient::Ack { .. }) => continue,
-            other => panic!("expected a held_turn, got {other:?}"),
-        }
+/// The next `held_turn` frame's id and answer.
+async fn next_answer(fake: &mut Fake) -> (u64, HeldAnswer) {
+    match tokio::time::timeout(SOON, fake.recv())
+        .await
+        .expect("the held turn's answer")
+    {
+        Some(ToClient::HeldTurn { id, answer, .. }) => (id, answer),
+        other => panic!("expected a held_turn, got {other:?}"),
     }
 }
 
 /// The next frame of `want`, each frame of the other answer told `busy`.
 async fn next_of(fake: &mut Fake, want: HeldAnswer) -> u64 {
     loop {
-        let (id, answer) = next_answer_past_acks(fake).await;
+        let (id, answer) = next_answer(fake).await;
         if answer == want {
             return id;
         }
@@ -876,9 +835,9 @@ fn turn_refused(id: u64, agent: &str) -> FromClient {
 async fn held_for_presses(lab: &Lab) -> (Registered, Fake, Asker) {
     lab.listener.set_hold_reask(Duration::from_millis(400));
     let ada = lab.register("ada").await;
-    let mut fake = admitted(lab, &ada, &admin_service::lines(9), true).await;
+    let mut fake = admitted(lab, &ada, &admin_service::lines()).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
-    fake.send(turn_path(200, RUN, held_payload(from_now(300_000))))
+    fake.trace_unread(&turn_path(200, RUN, held_payload(from_now(300_000))))
         .await;
     wait_hold(lab, &ada.id, true).await;
     (ada, fake, person)
@@ -924,7 +883,7 @@ async fn a_refusal_takes_a_releases_place_in_the_asking_again() {
 
     // The refusal is sent and not yet answered.
     let refused = press(&lab, &ada.id, &person, HeldAnswer::Refuse);
-    let (id, answer) = next_answer_past_acks(&mut fake).await;
+    let (id, answer) = next_answer(&mut fake).await;
     assert_eq!(answer, HeldAnswer::Refuse);
     go.notify_one();
     let done = told(released).await;
@@ -944,7 +903,7 @@ async fn a_refusal_takes_a_releases_place_in_the_asking_again() {
         "the ask that was not sent"
     );
     fake.send(busy(id)).await;
-    let (id, answer) = next_answer_past_acks(&mut fake).await;
+    let (id, answer) = next_answer(&mut fake).await;
     assert_eq!(answer, HeldAnswer::Refuse, "the refusal is asked again");
     fake.send(busy(id)).await;
 
@@ -996,7 +955,7 @@ async fn a_release_is_not_sent_behind_a_refusal_answered_at_once() {
         .await
         .expect("the second release is asked");
     let refused = press(&lab, &ada.id, &person, HeldAnswer::Refuse);
-    let (id, answer) = next_answer_past_acks(&mut fake).await;
+    let (id, answer) = next_answer(&mut fake).await;
     assert_eq!(answer, HeldAnswer::Refuse);
     fake.send(turn_refused(id, &ada.name)).await;
     let done = told(refused).await;
@@ -1013,53 +972,20 @@ async fn a_release_is_not_sent_behind_a_refusal_answered_at_once() {
     }
 
     let later = press(&lab, &ada.id, &person, HeldAnswer::Release);
-    let (_, answer) = next_answer_past_acks(&mut fake).await;
+    let (_, answer) = next_answer(&mut fake).await;
     assert_eq!(answer, HeldAnswer::Release, "a new word is sent");
     later.abort();
 }
 
-/// **A hold rebuilt from the backfill clears on the admission's unloaded
-/// `show`** (the Planner's review of #459, M1): after a restart the
-/// server asks the admission's `show` before it reads the replay, so a
-/// replayed hold is read after the ask, yet admin-con runs that `show`
-/// after the opening's boundary, past the hold's record. A worker that died
-/// while held wrote no end, and its hold goes with the `show`'s unloaded
-/// answer. A live hold read after a `show` was asked still stands at its
-/// unloaded answer.
+/// **A hold read after a `show` was asked stands at its unloaded answer**: the
+/// `show` read the agent before the turn was held.
 ///
-/// Perturbation (measured 2026-12-16): clear on an unloaded `show` only a
-/// hold read before it was asked, and the rebuilt hold stands.
+/// Perturbation: clear the hold at any unloaded `show`.
 #[tokio::test]
-async fn a_hold_rebuilt_from_the_backfill_clears_on_the_admissions_unloaded_show() {
+async fn a_hold_read_after_a_show_was_asked_stands_at_its_unloaded_answer() {
     let Some(lab) = Lab::open().await else { return };
     let ada = lab.register("ada").await;
-    let (mut fake, id) = admitting(&lab, &ada, &admin_service::lines(9), true).await;
-    fake.send(turn_path(90, RUN, held_payload(from_now(300_000))))
-        .await;
-    wait_hold(&lab, &ada.id, true).await;
-    assert!(lab.listener.hold(&ada.id).unwrap().replayed);
-    fake.send(FromClient::Verb {
-        id,
-        outcome: Some(show_answer(&ada.name, "unloaded", None)),
-        error: None,
-    })
-    .await;
-    loop {
-        match tokio::time::timeout(SOON, fake.recv())
-            .await
-            .expect("the show's landing")
-        {
-            Some(ToClient::Landed { id: landed }) if landed == id => break,
-            Some(ToClient::Ack { .. }) => continue,
-            other => panic!("expected the show's landing, got {other:?}"),
-        }
-    }
-    fake.send(FromClient::CaughtUp).await;
-    lab.wait_for(&ada.id, "connected", |a| a.admin.connected)
-        .await;
-    wait_hold(&lab, &ada.id, false).await;
-
-    // A live hold read after a show was asked stands at its unloaded answer.
+    let mut fake = admitted(&lab, &ada, &admin_service::lines()).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
     let shown = {
         let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
@@ -1078,20 +1004,16 @@ async fn a_hold_rebuilt_from_the_backfill_clears_on_the_admissions_unloaded_show
                 .await
         })
     };
-    let id = loop {
-        match tokio::time::timeout(SOON, fake.recv())
-            .await
-            .expect("the show")
-        {
-            Some(ToClient::Verb { id, verb, .. }) if verb == "show" => break id,
-            Some(ToClient::Ack { .. }) => continue,
-            other => panic!("expected the show, got {other:?}"),
-        }
+    let id = match tokio::time::timeout(SOON, fake.recv())
+        .await
+        .expect("the show")
+    {
+        Some(ToClient::Verb { id, verb, .. }) if verb == "show" => id,
+        other => panic!("expected the show, got {other:?}"),
     };
-    fake.send(turn_path(200, RUN, held_payload(from_now(300_000))))
+    fake.trace_unread(&turn_path(200, RUN, held_payload(from_now(300_000))))
         .await;
     wait_hold(&lab, &ada.id, true).await;
-    assert!(!lab.listener.hold(&ada.id).unwrap().replayed);
     fake.send(FromClient::Verb {
         id,
         outcome: Some(show_answer(&ada.name, "unloaded", None)),
@@ -1119,25 +1041,25 @@ async fn a_busy_answer_is_asked_again_until_a_final_answer() {
     let Some(lab) = Lab::open().await else { return };
     lab.listener.set_hold_reask(Duration::from_millis(50));
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &admin_service::lines(9), true).await;
+    let mut fake = admitted(&lab, &ada, &admin_service::lines()).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
-    fake.send(turn_path(200, RUN, held_payload(from_now(300_000))))
+    fake.trace_unread(&turn_path(200, RUN, held_payload(from_now(300_000))))
         .await;
     wait_hold(&lab, &ada.id, true).await;
     let asked = {
         let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
         tokio::spawn(async move { listener.answer_hold(&person, &agent, release(), SOON).await })
     };
-    let id = next_held_past_acks(&mut fake).await;
+    let id = next_held_turn(&mut fake).await;
     fake.send(busy(id)).await;
-    let id = next_held_past_acks(&mut fake).await;
+    let id = next_held_turn(&mut fake).await;
     assert_eq!(
         lab.listener.hold(&ada.id).unwrap().asking,
         Some(HeldAnswer::Release),
         "the hold says it is asked again"
     );
     fake.send(busy(id)).await;
-    let id = next_held_past_acks(&mut fake).await;
+    let id = next_held_turn(&mut fake).await;
     fake.send(FromClient::Verb {
         id,
         outcome: Some(ran(
@@ -1176,16 +1098,16 @@ async fn the_asking_again_stops_when_the_hold_clears_or_its_time_passes() {
     // Room for the hold's end to be read before the next ask.
     lab.listener.set_hold_reask(Duration::from_millis(1500));
     let ada = lab.register("ada").await;
-    let mut fake = admitted(&lab, &ada, &admin_service::lines(9), true).await;
+    let mut fake = admitted(&lab, &ada, &admin_service::lines()).await;
     let person = person_as(&lab.store, &ada.id, Some("operator")).await;
-    fake.send(turn_path(200, RUN, held_payload(from_now(300_000))))
+    fake.trace_unread(&turn_path(200, RUN, held_payload(from_now(300_000))))
         .await;
     wait_hold(&lab, &ada.id, true).await;
     let asked = {
         let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
         tokio::spawn(async move { listener.answer_hold(&person, &agent, release(), SOON).await })
     };
-    let id = next_held_past_acks(&mut fake).await;
+    let id = next_held_turn(&mut fake).await;
     fake.send(busy(id)).await;
     // The hold ends once the asking again has begun: a `busy` read with no
     // hold in view is the answer as it came.
@@ -1194,7 +1116,7 @@ async fn the_asking_again_stops_when_the_hold_clears_or_its_time_passes() {
         assert!(tokio::time::Instant::now() < until, "never asked again");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    fake.send(turn_path(
+    fake.trace_unread(&turn_path(
         210,
         RUN,
         json!({"state": "released", "line": "release-turn", "uid": 0}),
@@ -1205,23 +1127,18 @@ async fn the_asking_again_stops_when_the_hold_clears_or_its_time_passes() {
         matches!(done, super::listener::HoldAsked::Cleared),
         "{done:?}"
     );
-    loop {
-        match tokio::time::timeout(Duration::from_millis(600), fake.recv()).await {
-            Ok(Some(ToClient::Ack { .. })) => continue,
-            Ok(other) => panic!("nothing more was to be asked, got {other:?}"),
-            Err(_) => break,
-        }
-    }
+    let more = tokio::time::timeout(Duration::from_millis(600), fake.recv()).await;
+    assert!(more.is_err(), "nothing more was to be asked, got {more:?}");
 
     // Past the deadline and 30 s: the busy is the answer.
-    fake.send(turn_path(220, RUN, held_payload(from_now(-31_000))))
+    fake.trace_unread(&turn_path(220, RUN, held_payload(from_now(-31_000))))
         .await;
     wait_hold(&lab, &ada.id, true).await;
     let asked = {
         let (listener, agent, person) = (lab.listener.clone(), ada.id.clone(), person.clone());
         tokio::spawn(async move { listener.answer_hold(&person, &agent, release(), SOON).await })
     };
-    let id = next_held_past_acks(&mut fake).await;
+    let id = next_held_turn(&mut fake).await;
     fake.send(busy(id)).await;
     let done = tokio::time::timeout(SOON, asked).await.unwrap().unwrap();
     assert!(

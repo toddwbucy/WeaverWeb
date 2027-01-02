@@ -418,8 +418,8 @@ fn box_facts(plane: Plane) -> &'static str {
              # Take the # away from each line you fill in:\n\
              # key_file = \"<this connector's key file, absolute>\"\n\
              # admin_socket = \"<the weaver-admin service's socket, absolute>\"\n\
-             # verb_bound_secs = 960    # past the box's load bound\n\
-             # stop_grace_secs = 1080   # the load bound, the unload bound and a margin\n"
+             # verb_bound_secs = 1080   # past the box's load bound\n\
+             # stop_grace_secs = 1200   # the load bound, the unload bound and a margin\n"
         }
     }
 }

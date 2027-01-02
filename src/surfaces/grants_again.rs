@@ -83,7 +83,7 @@ pub fn form_beside(agent: &str, back: &str, reasons: &[Option<&str>]) -> Option<
 /// **Every reason a page gives that names the connection's ceiling**, the
 /// reasons the form stands beside.
 pub const CEILING_REASONS: [&str; 4] = [
-    crate::surfaces::prompt_box::why::SEED_NOT_CEILING,
+    crate::surfaces::prompt_box::why::INSTALL_STATE_NOT_CEILING,
     crate::surfaces::prompt_box::why::READ_NOT_CEILING,
     crate::surfaces::prompt_box::why::LIST_NOT_CEILING,
     crate::surfaces::prompt_box::why::RESTORE_NOT_CEILING,

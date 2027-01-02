@@ -16,15 +16,12 @@ use crate::adapters::gate::GateClose;
 use crate::admin_tests::{admin, form, send_as, signed_in};
 use crate::agents_tests::{Connector, Rig, rig_silenced};
 use crate::host;
-use crate::link::frames::{
-    FromClient, Position, Principal, Refusal, ToClient, TurnFault, VerbOutcome,
-};
+use crate::link::frames::{FromClient, Principal, Refusal, ToClient, TurnFault, VerbOutcome};
 use crate::link::listener::{Act, AskPoint, Asker, TurnError, TurnText, VerbError};
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
 use crate::store::audit::FAIL_FIRST_RECORD;
 use crate::test_log::global_capture;
-use crate::traceview::TraceEvent;
 
 pub(crate) const UNKNOWN: &str = "ag-0123456789abcdef";
 
@@ -55,24 +52,13 @@ pub(crate) async fn operated_with(ceiling: &[&str], silence: Duration) -> Option
     operated_on(ceiling, silence, None).await
 }
 
-/// As [`operated`], admin-con's hello stating `capabilities` beside
-/// `close_show`: `loop`, where its service speaks the operator contract's
-/// version 2 (Spec 7.4, 8).
+/// As [`operated`], admin-con's hello stating `capabilities` beside the
+/// feed: `replay` or `keep`, where its service speaks the version that brought
+/// them (Spec 7.13, 7.16, 8).
 pub(crate) async fn operated_saying(ceiling: &[&str], capabilities: &[&str]) -> Option<Operated> {
     let mut stated = vec![crate::link::frames::capability::CLOSE_SHOW.to_owned()];
     stated.extend(capabilities.iter().map(|c| (*c).to_owned()));
     operated_on(ceiling, Duration::from_secs(60), Some(stated)).await
-}
-
-/// As [`operated_saying`], the listener's silence bound `silence`.
-pub(crate) async fn operated_saying_with(
-    ceiling: &[&str],
-    capabilities: &[&str],
-    silence: Duration,
-) -> Option<Operated> {
-    let mut stated = vec![crate::link::frames::capability::CLOSE_SHOW.to_owned()];
-    stated.extend(capabilities.iter().map(|c| (*c).to_owned()));
-    operated_on(ceiling, silence, Some(stated)).await
 }
 
 async fn operated_on(
@@ -113,7 +99,7 @@ async fn operated_on(
 }
 
 /// An admin-con dialed with the config and admitted: the hello, the
-/// admission's `show` answered idle, and `caught_up`.
+/// admission's `show` answered idle, and its door opened.
 pub(crate) async fn admitted_admin(config: &str, ceiling: &[&str]) -> Connector {
     admitted(Connector::dial_with(config, ceiling).await, ceiling).await
 }
@@ -121,13 +107,7 @@ pub(crate) async fn admitted_admin(config: &str, ceiling: &[&str]) -> Connector 
 /// As [`admitted_admin`], dialed again past the teardown of the
 /// connection just dropped ([`Connector::redial`]).
 pub(crate) async fn readmitted_admin(config: &str, ceiling: &[&str]) -> Connector {
-    admission(Connector::redial(config, ceiling, false).await, ceiling).await
-}
-
-/// As [`readmitted_admin`], an admin-con older than the first capability
-/// (Spec 8), its hello stating none.
-pub(crate) async fn readmitted_older_admin(config: &str, ceiling: &[&str]) -> Connector {
-    admission(Connector::redial(config, ceiling, true).await, ceiling).await
+    admission(Connector::redial(config, ceiling).await, ceiling).await
 }
 
 async fn admitted(mut admin_con: Connector, ceiling: &[&str]) -> Connector {
@@ -139,15 +119,30 @@ async fn admitted(mut admin_con: Connector, ceiling: &[&str]) -> Connector {
 }
 
 /// The admission after the hello's answer: its `show` answered idle, and
-/// `caught_up`. A ceiling that grants no `show` is asked none.
+/// the door opened with its own. A ceiling that grants no `show` is asked none.
 pub(crate) async fn admission(mut admin_con: Connector, ceiling: &[&str]) -> Connector {
-    if !ceiling.contains(&"show") {
-        admin_con.send(FromClient::CaughtUp).await;
-        return admin_con;
+    let shows = ceiling.contains(&"show");
+    if shows {
+        shown_idle(&mut admin_con).await;
     }
+    // The feed connects, which opens the door and asks the state again.
+    admin_con
+        .send(FromClient::Door {
+            open: true,
+            wall_ms: chrono::Utc::now().timestamp_millis() as u64,
+        })
+        .await;
+    if shows {
+        shown_idle(&mut admin_con).await;
+    }
+    admin_con
+}
+
+/// The server's own `show`, answered idle and landed.
+async fn shown_idle(admin_con: &mut Connector) {
     let show = match admin_con.recv().await {
         Some(ToClient::Verb { id, verb, .. }) if verb == "show" => id,
-        other => panic!("expected the admission's show, got {other:?}"),
+        other => panic!("expected the server's show, got {other:?}"),
     };
     admin_con
         .send(FromClient::Verb {
@@ -160,8 +155,6 @@ pub(crate) async fn admission(mut admin_con: Connector, ceiling: &[&str]) -> Con
         admin_con.recv().await,
         Some(ToClient::Landed { .. })
     ));
-    admin_con.send(FromClient::CaughtUp).await;
-    admin_con
 }
 
 /// admin's answer to a verb on karl, in the invocation's shape.
@@ -217,16 +210,13 @@ pub(crate) async fn refused(
 
 /// The next verb frame admin-con receives.
 pub(crate) async fn take_verb(c: &mut Connector) -> (u64, String, Principal) {
-    loop {
-        match c.recv().await {
-            Some(ToClient::Verb {
-                id,
-                verb,
-                principal,
-            }) => return (id, verb, principal),
-            Some(ToClient::Ack { .. }) => {}
-            other => panic!("expected a verb frame, got {other:?}"),
-        }
+    match c.recv().await {
+        Some(ToClient::Verb {
+            id,
+            verb,
+            principal,
+        }) => (id, verb, principal),
+        other => panic!("expected a verb frame, got {other:?}"),
     }
 }
 
@@ -728,37 +718,12 @@ async fn an_ask_waiting_on_a_full_channel_holds_nothing() {
     let Some(mut o) = operated(&["show", "load"]).await else {
         return;
     };
-    // Acks that outrun every buffer between the server's queue and this
-    // connector, which never reads them, so the channel stays full.
-    let generation = "g".repeat(4096);
-    let events = 5_000u64;
-    for n in 1..=events {
-        o.admin_con
-            .send(FromClient::Event {
-                position: Position {
-                    generation: generation.clone(),
-                    offset: n,
-                    digest: format!("d{n}"),
-                },
-                replayed: false,
-                event: TraceEvent {
-                    seq: n,
-                    mark: None,
-                    run: Some("run-1".into()),
-                    turn: None,
-                    kind: Some("turn".into()),
-                    raw: json!({"kind": "turn", "run": "run-1", "payload": {}}),
-                    replayed: false,
-                },
-            })
-            .await;
-    }
     let id: AgentId = o.karl.parse().unwrap();
-    let until = tokio::time::Instant::now() + Duration::from_secs(30);
-    while o.rig.listener.acknowledged(&id).map(|p| p.offset) != Some(events) {
-        assert!(tokio::time::Instant::now() < until, "never acknowledged");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    let con = &mut o.admin_con;
+    o.rig
+        .listener
+        .writes_stand(&id, async || con.send(FromClient::FeedAsk).await)
+        .await;
     let _waiting = ask(&o.rig, &o.bea_session, &o.karl, "load");
     tokio::time::sleep(Duration::from_millis(500)).await;
     let s = o.rig.store().clone();
@@ -891,16 +856,10 @@ async fn persons_asks_never_fill_the_connections_channel() {
         reached.notified().await;
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let tail = Position {
-        generation: "g".into(),
-        offset: 0,
-        digest: "d".into(),
-    };
     o.admin_con
         .send(FromClient::Door {
             open: false,
             wall_ms: 1_790_000_000_000,
-            tail: None,
         })
         .await;
     match o.admin_con.recv().await {
@@ -911,7 +870,6 @@ async fn persons_asks_never_fill_the_connections_channel() {
         .send(FromClient::Door {
             open: true,
             wall_ms: 1_790_000_000_001,
-            tail: Some(tail),
         })
         .await;
     let show = match o.admin_con.recv().await {
@@ -1266,7 +1224,7 @@ async fn turn_refused(rig: &Rig, session: &str, agent: &str, text: &str) -> (Sta
 /// The next turn frame gate-con receives: its id and text.
 pub(crate) async fn take_turn(gate: &mut Connector) -> (u64, String) {
     match gate.recv().await {
-        Some(ToClient::Turn { id, text }) => (id, text),
+        Some(ToClient::Turn { id, text, .. }) => (id, text),
         other => panic!("expected a turn frame, got {other:?}"),
     }
 }
@@ -2684,7 +2642,6 @@ async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
                     | ToClient::InstallPrompt { .. }
                     | ToClient::ReadPrompt { .. }
                     | ToClient::RestoreNamed { .. }
-                    | ToClient::SeedState { .. }
                     | ToClient::LaySchema { .. }
                     | ToClient::InstallState { .. }
                     | ToClient::HeldTurn { .. }

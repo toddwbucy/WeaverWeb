@@ -47,10 +47,15 @@ impl Listener {
         agent: &AgentId,
     ) -> Result<LoopBack, VerbError> {
         let admission = self.admit_ask(&asker.person_id).ok_or(VerbError::Shed)?;
-        self.ask_as_person(admission, asker, agent, Act::ReadLoop)
-            .await?
-            .loop_read()
-            .await
+        self.ask_as_person(
+            admission,
+            asker,
+            agent,
+            Act::ReadNamedLoop(LoopName::new("default").unwrap()),
+        )
+        .await?
+        .loop_read()
+        .await
     }
 
     /// **A person's read of one loop by name** (Spec 7.12, 2.13), on the

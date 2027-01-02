@@ -584,10 +584,12 @@ async fn a_transfers_ticker_ends_with_it() {
     let hello = FromClient::Hello {
         agent: link.agent.clone(),
         plane: Plane::Admin,
-        tail: None,
         ceiling: Some(vec!["load".to_owned()]),
         door: Some(false),
-        capabilities: Some(vec![capability::TRANSFER.to_owned()]),
+        capabilities: Some(vec![
+            capability::FEED.to_owned(),
+            capability::TRANSFER.to_owned(),
+        ]),
         no_transfer: None,
         uid: None,
     };

@@ -438,14 +438,28 @@ async fn the_largest_file_crosses_the_requests_bound() {
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
 }
 
-/// **A save naming the integer's top version is stale** (point 8): 409
-/// with its outcome failed, never a 500.
+/// **A save on the integer's top version is stale** (point 8): 409 with its
+/// outcome failed, never a 500. The head stands at that version, so the head
+/// check lets the save through and the overflow's guard alone refuses it.
+///
+/// Perturbation (tried 2027-01-02): `wrapping_add` in place of the guard.
 #[tokio::test]
 async fn a_save_at_the_top_version_is_stale() {
     let Some(o) = operated(&["show"]).await else {
         return;
     };
     let s = o.rig.store().clone();
+    sqlx::query(
+        "INSERT INTO agent_loop (loop_id, agent_id, version, text, bytes, sha256, saved_by) \
+         VALUES ($1, $2, 2147483647, '#', 1, $3, $4)",
+    )
+    .bind(format!("lp-{}", "0".repeat(16)))
+    .bind(&o.karl)
+    .bind(digest("#"))
+    .bind(&o.bea)
+    .execute(&s.pool)
+    .await
+    .unwrap();
     let (status, _, answer) = send_as(
         &o.rig.app,
         "POST",

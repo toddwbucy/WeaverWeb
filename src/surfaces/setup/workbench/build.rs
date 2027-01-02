@@ -309,8 +309,8 @@ async fn copy(
 /// **The appliance makes the agent** (Spec 6.6): read from the connection's
 /// ceiling, which carries `check-model` once the service holds the agent.
 /// The empty ceiling is read again every 30 seconds while this waits. What
-/// no wait can bring ends it at once: a hello that states no check, from a
-/// service that did not answer or is older than it, and a registration that
+/// no wait can bring ends it at once: a hello from behind which no
+/// service answered, and a registration that
 /// ended.
 async fn made(store: &Store, seams: &Seams, agent: &AgentId, setup_id: &str) -> Result<(), String> {
     let _soon = seams.checks.look_soon(agent);
@@ -318,7 +318,7 @@ async fn made(store: &Store, seams: &Seams, agent: &AgentId, setup_id: &str) -> 
     let until = tokio::time::Instant::now() + most;
     while seams.checks.carries(agent) != Some(true) {
         if seams.checks.takes(agent) == Some(false) {
-            return Err("The appliance does not say that it can check a model. Its service does not answer admin-con, or is older than the check. Start or update that service and restart admin-con, then press the button again.".to_owned());
+            return Err("The appliance's service does not answer admin-con, so no model can be checked. Start that service and restart admin-con, then press the button again.".to_owned());
         }
         let row = store.agent(agent).await.map_err(unread(setup_id))?;
         if row.is_none_or(|row| row.admin.state != CredentialState::Live) {

@@ -279,10 +279,6 @@ pub enum Gate {
     /// The row's gate was enrolled once already, `live` or `revoked`:
     /// nothing was asked.
     AlreadyEnrolled(CredentialState),
-    /// admin-con did not state `gate`, its service speaking an earlier
-    /// version of the contract: nothing was asked, and a later install
-    /// enrolls it.
-    NotCarried,
     /// Enrolled: the gate's certificate's fingerprint, which the row now
     /// holds, and the digest of the config the box laid.
     Enrolled {
@@ -402,9 +398,6 @@ impl Console<'_> {
         if row.gate.state != CredentialState::None {
             return Gate::AlreadyEnrolled(row.gate.state);
         }
-        if self.listener.takes_gates(agent) != Some(true) {
-            return Gate::NotCarried;
-        }
         // **Both lines, before anything is asked**: a ceiling carrying the
         // request and not the adoption would see the gate written `live`
         // and no config laid, and a later install would ask nothing. Each
@@ -412,7 +405,7 @@ impl Console<'_> {
         if self
             .listener
             .ceiling_carries(agent, &["gate-request", "gate-adopt"])
-            != Some(true)
+            == Some(false)
         {
             return stop(
                 Step::Ceiling,

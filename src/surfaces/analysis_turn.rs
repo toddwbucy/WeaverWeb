@@ -460,10 +460,10 @@ fn did(steps: &[Value], output: Option<&str>, rows: &HashSet<u64>, operates: boo
             }),
             "flush" | "elision" => Some(Act::Line(cut_back(step))),
             "fault" => Some(recorded(
-                format!(
-                    "A fault of the agent stands here: {}.",
-                    name_of(text(step, "case"))
-                ),
+                match text(step, "case") {
+                    Some("state_unanswered") => UNANSWERED.to_owned(),
+                    case => format!("A fault of the agent stands here: {}.", name_of(case)),
+                },
                 Recorded::of_fault(step),
                 operates,
             )),
@@ -486,6 +486,10 @@ fn did(steps: &[Value], output: Option<&str>, rows: &HashSet<u64>, operates: boo
     acts
 }
 
+/// One question of the turn to the agent's state got no answer in its time.
+/// Nothing of the state is lost by it.
+const UNANSWERED: &str = "The agent's state did not answer one question of this turn in time, and the turn went on without the answer.";
+
 /// **What the record says of a fault or a refusal**, each member by its name and
 /// as it was recorded, one that this page does not know too (the analysis web
 /// contract's section 2.5).
@@ -497,11 +501,11 @@ struct Recorded {
 }
 
 impl Recorded {
-    /// The accounts of two cases can hold no path, by the contract.
+    /// The accounts of three cases can hold no path, by the contract.
     fn of_fault(step: &Value) -> Recorded {
         let account = members(step.get("account"), &[]);
         match text(step, "case") {
-            Some("state_answer_past_bound" | "state_lost") => Recorded {
+            Some("state_answer_past_bound" | "state_lost" | "state_unanswered") => Recorded {
                 open: account,
                 held: Vec::new(),
             },
@@ -942,6 +946,17 @@ mod tests {
             "account": {"ask": "recall", "bytes": 9, "bound": 8}});
         assert_eq!(drawn(&large, false), drawn(&large, true));
         assert_eq!(drawn(&large, false).1, "ask: recall; bound: 8; bytes: 9");
+
+        // Every reader sees what was asked and how long it was waited for.
+        let late = json!({"kind": "fault", "case": "state_unanswered",
+            "account": {"organ": "state", "ask": "query", "waited_ms": 2000}});
+        let under = "ask: query; organ: state; waited_ms: 2000".to_owned();
+        for operates in [false, true] {
+            assert_eq!(
+                drawn(&late, operates),
+                (UNANSWERED.to_owned(), under.clone())
+            );
+        }
 
         let consult = json!({"kind": "refusal", "seam": "consult", "name": "b",
             "refusal": {"kind": "overflow", "capacity": 9}});

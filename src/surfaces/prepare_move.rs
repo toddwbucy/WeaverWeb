@@ -72,7 +72,7 @@ pub const LAY_ONCE: &str = "Lay schema hands the staged version's file to the ag
 /// **The two buttons' reasons, the first condition that fails**, each
 /// short enough to stand beside its button.
 pub mod why {
-    pub use crate::surfaces::prepare::seed_why::{HELD, MISFIT, NO_PROMPT, NO_VALUE};
+    pub use crate::surfaces::prepare::heads_why::{HELD, MISFIT, NO_PROMPT, NO_VALUE};
     pub use crate::surfaces::prompt_box::why::{
         IN_TRANSITION, NOT_CONNECTED, NOT_READ, NOT_UNLOADED,
     };
@@ -80,8 +80,6 @@ pub mod why {
     pub const LAY_NOT_GRANTED: &str = "Your grants lack lay-schema.";
     /// The grant lacks `install-state`.
     pub const INSTALL_NOT_GRANTED: &str = "Your grants lack install-state.";
-    /// admin-con's service speaks no version 8.
-    pub const BEFORE_EIGHT: &str = "The appliance's admin is older.";
     /// The ceiling lacks `lay-schema`.
     pub const LAY_NOT_CEILING: &str = "The ceiling lacks lay-schema.";
     /// The ceiling lacks `install-state`.
@@ -105,15 +103,15 @@ pub mod why {
 }
 
 /// **Whether the agent's connection carries the move's line `line`, or
-/// why not** (Spec 7.9): the grant carrying it, admin-con connected and
-/// having stated `move` (`None` where it is not connected), its ceiling
-/// carrying the line, and the agent unloaded and not in transition.
+/// why not** (Spec 7.9): the grant carrying it, admin-con
+/// connected, its ceiling carrying the line, and the agent unloaded and not in
+/// transition.
 /// Presentation alone: the ask checks everything again, and the agent
 /// judges last.
 pub fn carried(
     line: &str,
     granted: &BTreeSet<String>,
-    takes: Option<bool>,
+    connected: bool,
     ceiling: &[String],
     load_state: Option<&str>,
     in_transition: bool,
@@ -125,10 +123,8 @@ pub fn carried(
         } else {
             why::INSTALL_NOT_GRANTED
         })
-    } else if takes.is_none() {
+    } else if !connected {
         Some(why::NOT_CONNECTED)
-    } else if takes == Some(false) {
-        Some(why::BEFORE_EIGHT)
     } else if !ceiling.iter().any(|c| c == line) {
         Some(if lay {
             why::LAY_NOT_CEILING
@@ -213,7 +209,7 @@ pub(crate) async fn install_prepared(
         Ok(g) => g,
         Err(why) => return Ok(Err(why)),
     };
-    let (prompt, heads) = match crate::surfaces::prepare::seed_heads(store, id).await? {
+    let (prompt, heads) = match crate::surfaces::prepare::heads(store, id).await? {
         Ok(read) => read,
         Err(why) => return Ok(Err((why, None))),
     };
@@ -308,12 +304,12 @@ pub(crate) async fn move_view(
     }
     let granted = store.verbs_on(person, id).await?;
     let row = store.agent(id).await?;
-    let takes = listener.takes_moves(id);
+    let connected = listener.admitted(id);
     let carried_by = |line: &str| match &row {
         Some(row) => carried(
             line,
             &granted,
-            takes,
+            connected,
             &live_ceiling(row),
             row.load_state.as_deref(),
             row.in_transition_at.is_some(),
@@ -799,7 +795,7 @@ pub(crate) async fn install_asked(
         },
         |outcome| {
             let said = crate::surfaces::tables_refused::install_refusal_said(outcome, &keys);
-            if said == crate::surfaces::prepare::seed_refusal_said(outcome) {
+            if said == crate::surfaces::prepare::install_refused_said(outcome) {
                 let _ = wrote.set(crate::last_words::beside("The appliance", outcome));
             }
             said

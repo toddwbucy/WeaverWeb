@@ -14,7 +14,7 @@ use crate::admin_tests::{form, send_as, signed_in};
 use crate::agents_tests::{Connector, Rig};
 use crate::alerting::Failure;
 use crate::host;
-use crate::link::frames::{FromClient, Plane, Position, TurnFault, VerbOutcome};
+use crate::link::frames::{FromClient, Plane, ToClient, TurnFault, VerbOutcome};
 use crate::link::listener::AskPoint;
 use crate::passkeys_tests::authenticator;
 use crate::store::AgentId;
@@ -1390,6 +1390,48 @@ async fn the_agents_connectors_show_last_heard_and_the_cut() {
     drop(rig);
 }
 
+/// **An appliance that is too old shows one line, and nothing is asked of it**
+/// (Spec 8): the agent is listed and its page stands, its admin-con's line says
+/// to update the appliance, and a verb is refused.
+///
+/// Perturbation: say the line of a connector that is down, and nobody is told
+/// what to do.
+#[tokio::test]
+async fn an_appliance_that_is_too_old_is_told_to_be_updated() {
+    let Some(o) = operated(&["show", "load"]).await else {
+        return;
+    };
+    let Operated {
+        rig,
+        karl,
+        admin_config,
+        bea_session: bea,
+        admin_con,
+        ..
+    } = o;
+    drop(admin_con);
+    down(&rig, &karl, Plane::Admin).await;
+    let mut older = Connector::dial_saying(&admin_config, &["show", "load"], None, None).await;
+    let answer = older.recv().await;
+    assert!(
+        matches!(answer, Some(ToClient::Refusal { .. })),
+        "{answer:?}"
+    );
+    let uri = format!("/agents/{karl}/availability");
+    let line = "its appliance is older than this server takes: update the appliance";
+    let (_, _, said) = send_as(&rig.app, "GET", &uri, None, &bea).await;
+    assert_eq!(said.matches(line).count(), 1, "{said}");
+    let (status, _, page) = send_as(&rig.app, "GET", &format!("/agents/{karl}"), None, &bea).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page.matches(line).count(), 1, "{page}");
+    let (status, _) = crate::verbs_tests::refused(&rig, &bea, &karl, "load").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+
+    drop(readmitted_admin(&admin_config, &["show", "load"]).await);
+    let (_, _, said) = send_as(&rig.app, "GET", &uri, None, &bea).await;
+    assert!(!said.contains(line), "{said}");
+}
+
 /// **A re-fetch is not the person's use**: the fragments leave a session's
 /// last use as it was, so an open tab never holds an idle session open;
 /// a page refreshes it.
@@ -1574,11 +1616,6 @@ fn door_opened() -> FromClient {
     FromClient::Door {
         open: true,
         wall_ms: chrono::Utc::now().timestamp_millis() as u64,
-        tail: Some(Position {
-            generation: "1:1".into(),
-            offset: 100,
-            digest: "0".repeat(64),
-        }),
     }
 }
 
@@ -1611,7 +1648,7 @@ async fn contact_lost_with_an_agent_at_rest_raises_nothing() {
     stand(&rig, &karl, Some("unloaded"), false).await;
     drop(gate);
     down(&rig, &karl, Plane::Gate).await;
-    let gate = Connector::redial(&gate_config, &[], false).await;
+    let gate = Connector::redial(&gate_config, &[]).await;
     drop(admin_con);
     down(&rig, &karl, Plane::Admin).await;
     drop(gate);
@@ -1699,7 +1736,7 @@ async fn contact_lost_where_the_agent_may_be_up_is_raised() {
     losses(&rig, &karl, "admin", 4, "a load answered").await;
 
     // An admission whose `show` did not answer.
-    let mut c = Connector::redial(&admin_config, &both, false).await;
+    let mut c = Connector::redial(&admin_config, &both).await;
     let _ = take_verb(&mut c).await;
     drop(c);
     losses(&rig, &karl, "admin", 5, "the admission's show unanswered").await;

@@ -15,13 +15,13 @@ use crate::admin_tests::{form, send_as};
 use crate::confirm_check_tests::Answering;
 use crate::confirm_transfer_tests::Mode;
 use crate::hugging_face::base_identity::BaseIdentities;
-use crate::link::frames::{FromClient, ToClient, VerbOutcome, capability};
+use crate::link::frames::{FromClient, ToClient, VerbOutcome};
 use crate::page_words::decoded;
 use crate::setup_models_tests::setup_of;
 use crate::setup_place_tests::to_confirm;
 use crate::store::AgentId;
 use crate::store::schema::{TEMPLATE_1_V2_VERSION, TEMPLATE_1_VERSION};
-use crate::verbs_tests::{Operated, operated_saying};
+use crate::verbs_tests::{Operated, operated};
 use crate::workbench_tests::{drawn, open_step, reporting_rig};
 
 /// The Build step of `setup`, once it reads `words`, within ten seconds.
@@ -240,7 +240,7 @@ async fn a_build_runs_its_parts_in_order_and_stops_at_the_first_failure() {
     rig.checks.takes_as(Some(false));
     let (status, body) = press(app, &lena, &ada, &held).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    until(app, &lena, &ada, "Start or update that service").await;
+    until(app, &lena, &ada, "Start that service").await;
     rig.checks.takes_as(Some(true));
     assert_eq!(asked(), 1);
 
@@ -361,7 +361,7 @@ pub(crate) async fn built(o: &Operated) -> String {
 /// say it for an agent that nobody confirmed here.
 #[tokio::test]
 async fn the_agents_page_says_who_confirmed_its_parts_and_when() {
-    let Some(o) = operated_saying(&["show"], &[capability::MOVE]).await else {
+    let Some(o) = operated(&["show"]).await else {
         return;
     };
     let pages = ["", "/run"].map(|to| format!("/agents/{}{to}", o.karl));
@@ -386,21 +386,17 @@ async fn the_agents_page_says_who_confirmed_its_parts_and_when() {
 
 /// The next lay admin-con is asked: its id, its origin and its digest.
 async fn lay_asked(o: &mut Operated) -> (u64, String, String) {
-    loop {
-        match o.admin_con.recv().await {
-            Some(ToClient::Ack { .. }) => {}
-            Some(ToClient::LaySchema {
-                id, origin, sha256, ..
-            }) => return (id, origin, sha256),
-            other => panic!("expected the lay, got {other:?}"),
-        }
+    match o.admin_con.recv().await {
+        Some(ToClient::LaySchema {
+            id, origin, sha256, ..
+        }) => (id, origin, sha256),
+        other => panic!("expected the lay, got {other:?}"),
     }
 }
 
 async fn no_lay_asked(o: &mut Operated) {
-    while let Some(frame) = o.admin_con.recv().await {
-        assert!(matches!(frame, ToClient::Ack { .. }), "{frame:?}");
-    }
+    let frame = o.admin_con.recv().await;
+    assert!(frame.is_none(), "{frame:?}");
 }
 
 fn answer(id: u64, answer: serde_json::Value, exit: i32) -> FromClient {
@@ -487,7 +483,7 @@ pub(crate) async fn lay_picked(o: &mut Operated, setup: &str, picked: &str) {
 /// and the moved staging's press sends it.
 #[tokio::test]
 async fn state_stages_the_schema_picked_and_then_lays_it() {
-    let o = operated_saying(&["show", "seed", "lay-schema"], &[capability::MOVE]).await;
+    let o = operated(&["show", "seed", "lay-schema"]).await;
     let Some(mut o) = o else { return };
     let s = o.rig.store().clone();
     sqlx::query("UPDATE agent SET load_state = 'unloaded' WHERE agent_id = $1")

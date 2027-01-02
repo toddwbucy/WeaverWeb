@@ -221,7 +221,7 @@ pub(super) async fn stage(
             let (install, _) = crate::surfaces::cycle_loops::views(
                 &store.verbs_on(person, agent).await?,
                 true,
-                seams.asker.takes_loops(agent),
+                seams.asker.admitted(agent),
                 &crate::surfaces::reading::live_ceiling(&row),
             );
             (!install.offered)

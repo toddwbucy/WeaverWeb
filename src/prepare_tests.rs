@@ -24,8 +24,7 @@ use crate::store::AgentId;
 use crate::store::state::{DECLARE, DRAFT, NOT_A_SENTENCE, PersonSource, REVISE};
 use crate::store::state_tests::{declare, save};
 use crate::surfaces::prepare::{
-    NO_VALUE, NONE_DECLARED, NOT_A_SHAPE, NOT_GRANTED, NOT_THE_FORM, OBSERVER_SAID, SEED_REPLACES,
-    full_said, seed_why,
+    NO_VALUE, NONE_DECLARED, NOT_A_SHAPE, NOT_GRANTED, NOT_THE_FORM, OBSERVER_SAID, full_said,
 };
 use crate::verbs_tests::Operated;
 
@@ -75,17 +74,16 @@ async fn records(o: &Operated) -> Vec<(String, Option<String>, Option<String>)> 
     .unwrap()
 }
 
-/// **The page carries three panes for every grant holder** (Spec 6.4): the
-/// system prompt box loaded from its own address under the page's, the
-/// entries, and Seed with what a seed does beside it, offered in no
-/// version before the widened seed. bea, whose grant carries `seed`, is
+/// **The page carries two panes for every grant holder** (Spec 6.4): the
+/// system prompt box loaded from its own address under the page's, and the
+/// entries; no pane offers a seed. bea, whose grant carries `seed`, is
 /// offered the declare form; cay, an observer, reads, offered no form; dee,
 /// holding no grant, meets the unknown agent.
 ///
 /// Perturbation: offer the forms whatever the grant, and cay's page carries
 /// the declare form.
 #[tokio::test]
-async fn the_page_carries_three_panes_for_every_grant_holder() {
+async fn the_page_carries_two_panes_for_every_grant_holder() {
     let Some((o, cay, dee)) = prepared().await else {
         return;
     };
@@ -100,20 +98,11 @@ async fn the_page_carries_three_panes_for_every_grant_holder() {
         )),
         "{bea_page}"
     );
-    let (prompt, entries, seed) = (
+    let (prompt, entries) = (
         bea_page.find("id=\"system-prompt\"").expect("the prompt"),
         bea_page.find("id=\"entries\"").expect("the entries"),
-        bea_page.find("id=\"seed\"").expect("seed"),
     );
-    assert!(prompt < entries && entries < seed, "{bea_page}");
-    assert!(bea_page.contains(SEED_REPLACES), "{bea_page}");
-    assert!(
-        bea_page.contains(&format!(
-            "<button type=\"submit\" class=\"verb\" disabled aria-describedby=\"state-seed-why\">Seed</button><span class=\"why\" id=\"state-seed-why\">{}</span>",
-            seed_why::BEFORE_SIX
-        )),
-        "{bea_page}"
-    );
+    assert!(prompt < entries, "{bea_page}");
     assert!(bea_page.contains(NONE_DECLARED), "{bea_page}");
     let declare_form = format!("action=\"/agents/{}/prepare/entries\"", o.karl);
     assert!(bea_page.contains(&declare_form), "{bea_page}");
@@ -156,6 +145,7 @@ async fn the_prepare_address_answers_the_agents_loop_address() {
     let entry = "se-0123456789abcdef";
     for (asked, to) in [
         (format!("/agents/{}/prepare", o.karl), database.clone()),
+        (format!("/agents/{}/prepare/seed", o.karl), database.clone()),
         (
             format!("/agents/{}/prepare?entry={entry}", o.karl),
             format!("{database}&entry={entry}"),
@@ -438,7 +428,7 @@ async fn declaring_revising_and_retiring_answer_in_the_box() {
     assert!(said.starts_with("<!doctype html>"), "the page: {said}");
     assert!(
         said.contains(
-            "<p class=\"note\" role=\"status\">Retired greeting: this entry has left the page and the seed.</p>"
+            "<p class=\"note\" role=\"status\">Retired greeting: this entry has left the page and the next install.</p>"
         ),
         "{said}"
     );
@@ -779,7 +769,10 @@ async fn a_value_saved_lands_as_versions_and_shows_in_its_box() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{said}");
-    assert!(!said.contains("id=\"seed\""), "the box alone: {said}");
+    assert!(
+        !said.contains("id=\"entry-declare\""),
+        "the box alone: {said}"
+    );
     assert!(
         said.contains("Saved greeting's value: version 1."),
         "{said}"
@@ -826,7 +819,7 @@ async fn a_value_saved_lands_as_versions_and_shows_in_its_box() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    assert!(page.contains("id=\"seed\""), "the page: {page}");
+    assert!(page.contains("id=\"entry-declare\""), "the page: {page}");
     assert!(
         page.contains("Saved greeting's value: version 3."),
         "{page}"
@@ -1791,63 +1784,6 @@ async fn the_turns_note_carries_the_prepared_state_early_and_no_value() {
         "{note}"
     );
     assert!(!note.contains("\"x\""), "no value in the note: {note}");
-}
-
-/// **Seed is refused while a change is held** (Spec 6.4, 7.7): with the
-/// system prompt saved and every entry valued, a change Claude Code made
-/// over a head it did not read is held for a person's confirm, and a seed
-/// posted then is refused 409 with that reason before the frame is compared
-/// or any record is written; the held change stands.
-///
-/// Perturbation (measured 2026-12-11): drop the held change's check in
-/// `prepared`, and the post is refused as stale instead.
-#[tokio::test]
-async fn seed_is_refused_while_a_change_is_held() {
-    use crate::store::state::FromClaude;
-    use crate::store::state_tests::from_claude;
-    use crate::surfaces::prepare::SEED_PATH;
-    let Some((o, _, turn_id)) = turned().await else {
-        return;
-    };
-    let s = o.rig.store();
-    let karl: AgentId = o.karl.parse().unwrap();
-    let bea = o.bea.clone();
-    crate::store::system_prompt_tests::save(s, &bea, &karl, 0, "p").await;
-    let (entry, _) = declare(s, &bea, &karl, "plan", Shape::Object).await;
-    save(
-        s,
-        &bea,
-        &karl,
-        &entry,
-        0,
-        "{\"step\":1}",
-        PersonSource::Typed,
-    )
-    .await;
-    let FromClaude::Held(_) =
-        from_claude(s, &karl, &entry, 0, "{\"step\":2}", &turn_id, &bea).await
-    else {
-        panic!("held")
-    };
-    let uri = SEED_PATH.replace("{agent}", karl.as_str());
-    let form = format!("prompt=1&frame={}", "a".repeat(64));
-    let (status, _, said) = plain(&o.rig.app, "POST", &uri, Some(form), &o.bea_session).await;
-    assert_eq!(
-        (status, said.as_str()),
-        (StatusCode::CONFLICT, seed_why::HELD)
-    );
-    let seeds: i64 = sqlx::query_scalar("SELECT count(*) FROM state_seed")
-        .fetch_one(&s.pool)
-        .await
-        .unwrap();
-    let held: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM state_held h WHERE NOT EXISTS \
-         (SELECT 1 FROM state_held_act a WHERE a.held_id = h.held_id)",
-    )
-    .fetch_one(&s.pool)
-    .await
-    .unwrap();
-    assert_eq!((seeds, held), (0, 1));
 }
 
 /// **The answer to saving one entry's value does not redraw another entry's

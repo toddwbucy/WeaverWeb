@@ -38,13 +38,12 @@
 //! wait on the lock of a store that has just failed to answer (#151).
 //!
 //! **A store failure while landing anything on a connection closes it**
-//! with a typed refusal, through the normal teardown, the acknowledged
-//! position standing at the last success (Spec 7.2). The connector
-//! reconnects under the heartbeat's rule, the hello's answer names that
-//! position so the replay resends the failed event and everything after,
-//! and the admission's `show` is asked again; a pending ask whose answer
-//! could not be landed answers an error and never the outcome. So nothing
-//! is acknowledged that did not land and no lifecycle update is lost.
+//! with a typed refusal, through the normal teardown (Spec 7.2). The
+//! connector reconnects under the heartbeat's rule and the admission's
+//! `show` is asked again; a pending ask whose answer could not be landed
+//! answers an error and never the outcome. An event of the feed whose row
+//! was not written is read by `show` on the connection that stands, since
+//! the catch holds its line (Spec 7.11).
 
 use crate::adapters::gate::GateClose;
 use crate::alerting::{Alerts, Failure};
@@ -54,9 +53,9 @@ use crate::deadline::{self, Passed};
 use crate::link::admin_service::{self, KeepAsk, OnFull};
 use crate::link::authority::{Authority, fingerprint};
 use crate::link::frames::{
-    FromClient, KeptPrompt, LaidLoop, Line, LineReader, PAIR_PROTOCOL, Plane, Position, Principal,
-    Refusal, SetupAsk, ToClient, TraceFullRefused, TurnFault, UnkeptPrompt, UnknownPrompt,
-    VerbFault, VerbOutcome, WireBytes, capability, no_transfer,
+    FromClient, KeptPrompt, LaidLoop, Line, LineReader, PAIR_PROTOCOL, Plane, Principal, Refusal,
+    SetupAsk, ToClient, TraceFullRefused, TurnFault, UnkeptPrompt, UnknownPrompt, VerbFault,
+    VerbOutcome, WireBytes, capability, no_transfer,
 };
 use crate::link::held_turn::HeldTurnAnswer;
 use crate::link::keeping::{self, PersonKeeps};
@@ -67,7 +66,6 @@ use crate::link::register::{
 };
 use crate::link::replay_crossing::{self, Crossings, Moved, ReplayAsk};
 use crate::link::state_install::{SchemaLay, StateInstall, TablesInstall};
-use crate::link::state_seed::StateSeed;
 use crate::store::access::{shared_hold_by, verbs_granted_in};
 use crate::store::alerts::{
     AlertKind, InboxRow, Quiet, Raise, STDERR_BOUND, TakenEntry, bounded as cut,
@@ -558,68 +556,14 @@ struct LiveConnection {
     /// reconnection that narrows the ceiling cannot race an ask. The row's
     /// copy is what surfaces read and never the authorization input.
     ceiling: Option<Arc<BTreeSet<String>>>,
-    /// **Whether a close of the trace door asks `show` of this connection**
-    /// (Spec 7.2, 8): its ceiling grants `show` and its hello stated
-    /// [`capability::CLOSE_SHOW`]. Fixed for its life, and read by the
-    /// agent page's line on a state under a closed door.
-    close_shows: bool,
-    /// **Whether this connection takes the loop's frames** (Spec 7.4, 8):
-    /// its hello stated [`capability::LOOP`]. Fixed for its life; a loop's
-    /// ask of a connection that did not state it is refused as outside the
-    /// ceiling, whatever the ceiling names.
-    loops: bool,
-    /// **Whether this connection takes gate-con's enrollment frames** (Spec
-    /// 7.4, 8): its hello stated [`capability::GATE`], as `loops` is held.
-    gates: bool,
-    /// **Whether this connection takes the prompt's frames and the save
-    /// points** (Spec 7.5, 8): its hello stated [`capability::PROMPT`], as
-    /// `loops` is held. A named restore needs it too, though its line,
-    /// `restore`, is a lifecycle verb's.
-    prompts: bool,
-    /// **Whether this connection takes the model's check** (Spec 7.6, 8):
-    /// its hello stated [`capability::CHECK`], which admin-con states only
-    /// where its service opened at the operator contract's version 5, as
-    /// `loops` is held. A check asked of one that did not is refused as
-    /// outside what it carries, whatever the ceiling names.
-    checks: bool,
-    /// **Whether this connection takes the state's seed** (Spec 7.5, 8): its
-    /// hello stated [`capability::SEED`], which admin-con states only where
-    /// its service opened at the operator contract's version 6, as `loops`
-    /// is held. A seed asked of one that did not is refused as outside what
-    /// it carries, whatever the ceiling names.
-    seeds: bool,
-    /// **Whether this connection takes the move's two frames** (Spec 7.9,
-    /// 8): its hello stated [`capability::MOVE`], which admin-con states
-    /// only where its service opened at the operator contract's version 8,
-    /// as `loops` is held. A lay or an install asked of one that did not is
-    /// refused as outside what it carries, whatever the ceiling names, and
-    /// on one that did the prompt's install is judged by the ceiling on
-    /// `install-state`, the line admin-con runs it on.
-    moves: bool,
-    /// **Whether this connection takes a held turn's answer** (the
-    /// contract's section 8.17): its hello stated [`capability::HOLD`],
-    /// which admin-con states only where its service opened at the operator
-    /// contract's version 9, as `loops` is held. An answer asked of one that
-    /// did not is refused as outside what it carries, whatever the ceiling
-    /// names.
-    holds: bool,
-    /// **Whether this connection takes a channel's conversation** (Spec
-    /// 7.12): its hello stated [`capability::CONVERSATION`], as `holds` is
-    /// held.
-    conversations: bool,
-    /// **Whether this connection takes the loops by name, their list and
-    /// a removal** (Spec 7.12): its hello stated [`capability::NAMED`],
-    /// which admin-con states only where its service opened at the operator
-    /// contract's version 10, as `holds` is held. An install or a read
-    /// naming a loop or a cap, a list or a removal asked of one that did
-    /// not is refused as outside what it carries, whatever the ceiling
-    /// names, since one built before the names would drop them and lay
-    /// `default`.
-    named: bool,
+    /// **Whether an agent's service stands behind it** (Spec 7.2, 8): its
+    /// hello stated [`capability::FEED`]. An appliance that has no agent yet
+    /// states none and names no line.
+    serves: bool,
     /// **Whether this connection takes a replay** (Spec 7.16): its hello
     /// stated [`capability::REPLAY`], which admin-con states only where its
-    /// service opened at the operator contract's version 13, as `holds` is
-    /// held.
+    /// service opened at the operator contract's version 13. Fixed for its
+    /// life.
     replays: bool,
     /// **Whether it takes one that plays on** (Spec 7.16): its hello stated
     /// [`capability::PLAY_ON`], which admin-con states beside `replay`.
@@ -631,9 +575,6 @@ struct LiveConnection {
     /// **The replays' streams on their way over this connection** (Spec
     /// 7.16), gone with it.
     crossings: Crossings,
-    /// **Whether this connection takes `trace_full`** (Spec 7.11): its hello
-    /// stated [`capability::FEED`], as `loops` is held.
-    feeds: bool,
     /// **Whether this admin connection takes a transfer** (Spec 8.3): its
     /// hello stated [`capability::TRANSFER`]. Fixed for its life.
     takes_transfer: bool,
@@ -673,40 +614,19 @@ struct LiveConnection {
 }
 
 impl LiveConnection {
-    /// **The admin lines this connection can carry**, by the capabilities
-    /// its hello stated, each read as an ask's check reads it: the eight
-    /// lifecycle verbs, then each group its capability tells of. A line
-    /// outside this set is not declared by the next hello of the same
-    /// admin-con, whatever the grants.
+    /// **The admin lines this connection can carry**: the contract's, less
+    /// those whose capability its hello did not state, and the lifecycle verbs
+    /// alone where no agent's service stands behind it. A line outside this set
+    /// is not declared by the next hello of the same admin-con, whatever the
+    /// grants.
     fn carried_lines(&self) -> Vec<&'static str> {
         use crate::link::admin_service as service;
-        // Version 0 names the eight alone.
-        let mut lines = service::lines(0);
-        let groups: [(bool, &[&str]); 10] = [
-            (self.loops, &service::LOOP_LINES),
-            (self.gates, &service::GATE_LINES),
-            (self.prompts, &service::PROMPT_LINES),
-            // `seed` also seeds the state, under its own capability.
-            (self.seeds && !self.prompts, &["seed"]),
-            (self.checks, &service::CHECK_LINES),
-            (self.moves, &service::MOVE_LINES),
-            (self.named, &service::NAMED_LINES),
-            (self.replays, &service::REPLAY_LINES),
-            (self.keeps_points, &service::KEEP_LINES),
-            (
-                self.holds,
-                &["release-turn", "refuse-turn", "install-tables"],
-            ),
-        ];
-        for (carried, group) in groups {
-            if carried {
-                lines.extend_from_slice(group);
-            }
-        }
-        // The last of version 9's four has a capability of its own.
-        if self.conversations {
-            lines.push("set-conversation");
-        }
+        let mut lines = service::lines();
+        lines.retain(|line| {
+            (self.serves || service::VERBS.contains(line))
+                && (self.replays || !service::REPLAY_LINES.contains(line))
+                && (self.keeps_points || !service::KEEP_LINES.contains(line))
+        });
         lines
     }
 
@@ -735,8 +655,7 @@ struct Asked {
     /// ask.
     expects: Expect,
     /// **Whose save point its `ok` outcome keeps** (Spec 7.9, 7.12): the
-    /// tables' install, the state's install and its seed; written with the
-    /// outcome by the connection that took the answer, never by the waiter.
+    /// tables' install, the state's install; written with the outcome by the connection that took the answer, never by the waiter.
     keeps: Option<audit::SavePointOf>,
 }
 
@@ -1158,8 +1077,6 @@ pub enum Act {
     Turn(TurnText),
     /// **The agent's wire file, installed from a saved version** (Spec 7.4).
     InstallLoop(LoopInstall),
-    /// **The agent's wire file, read back** (Spec 7.4).
-    ReadLoop,
     /// **Gate-con's key and request made on the box** (Spec 7.4), at the
     /// loop's install.
     GateRequest,
@@ -1176,9 +1093,6 @@ pub enum Act {
     /// **The save point the next load restores, named** (Spec 7.5), by
     /// `restore`.
     RestoreNamed(SaveName),
-    /// **The agent's state, seeded** (Spec 6.4, 7.5): the system prompt and
-    /// every live entry's head in one `seed_state`, by `seed`.
-    SeedState(StateSeed),
     /// **The agent's schema, laid** (Spec 6.4, 7.9): the staged version's
     /// file, its queries proved, in one `lay_schema`, by `lay-schema`.
     LaySchema(SchemaLay),
@@ -1304,19 +1218,13 @@ impl LoopName {
     }
 }
 
-/// **The capability an act needs of its connection beyond its line** (Spec
-/// 7.5, 7.9, 8): version 4's asks need `prompt`, the state's seed `seed`,
-/// the move's two `move`, a held turn's answer `hold`.
+/// **What an act needs of its connection beyond its line** (Spec 7.9, 8): the
+/// prompt's install runs on another line, and a replay and what the agent
+/// keeps need a capability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Needs {
+    /// The line `install-state`, asked as `seed`.
     Prompt,
-    Seed,
-    Move,
-    Hold,
-    /// A loop by name, a cap, the list or a removal (Spec 7.12).
-    Named,
-    /// A channel's conversation (Spec 7.12).
-    Conversation,
     /// A replay (Spec 7.16), and one that plays on.
     Replay,
     PlayOn,
@@ -1585,14 +1493,12 @@ impl Act {
             Act::Verb(_)
             | Act::VerbOfRun { .. }
             | Act::InstallLoop(_)
-            | Act::ReadLoop
             | Act::GateRequest
             | Act::GateAdopt(_)
             | Act::InstallPrompt(_)
             | Act::ReadPrompt
             | Act::SavePoints
             | Act::RestoreNamed(_)
-            | Act::SeedState(_)
             | Act::LaySchema(_)
             | Act::InstallState(_)
             | Act::HeldTurn(..)
@@ -1613,7 +1519,6 @@ impl Act {
         match self {
             Act::InstallTables(_) => Some(audit::SavePointOf::Tables),
             Act::InstallState(_) => Some(audit::SavePointOf::StateInstall),
-            Act::SeedState(_) => Some(audit::SavePointOf::StateSeed),
             _ => None,
         }
     }
@@ -1654,17 +1559,6 @@ impl Act {
             }
             Act::SavePoints => Expect::SavePoints,
             Act::RestoreNamed(name) => Expect::RestoredNamed(name.as_str().to_owned()),
-            Act::SeedState(seed) => {
-                let (_, sha256, bytes) = seed.prompt();
-                Expect::StateSeeded {
-                    prompt: (sha256.to_owned(), bytes),
-                    entries: seed
-                        .entries()
-                        .iter()
-                        .map(|e| (e.key.clone(), e.sha256.clone(), e.bytes))
-                        .collect(),
-                }
-            }
             Act::LaySchema(lay) => Expect::Laid {
                 sha256: lay.sha256.clone(),
                 bytes: lay.bytes.len(),
@@ -1706,22 +1600,10 @@ impl Act {
         matches!(self, Act::Verb(verb) if matches!(verb.as_str(), "seed" | "read-prompt" | "list-save-points" | "lay-schema" | "install-state" | "release-turn" | "refuse-turn" | "install-tables" | "set-conversation" | "remove-loop" | "replay" | "keep-save-points"))
     }
 
-    /// **The capability the act needs** (Spec 7.5, 8): version 4's acts are
-    /// asked only of a connection that stated `prompt`, a named restore
-    /// among them though its line is `restore`'s; the state's seed only of
-    /// one that stated `seed`, though its line is `seed`, as an install's
-    /// is.
+    /// What the act needs of its connection beyond its line.
     fn needs(&self) -> Option<Needs> {
         match self {
-            Act::InstallPrompt(_) | Act::ReadPrompt | Act::SavePoints | Act::RestoreNamed(_) => {
-                Some(Needs::Prompt)
-            }
-            Act::SeedState(_) => Some(Needs::Seed),
-            Act::LaySchema(_) | Act::InstallState(_) => Some(Needs::Move),
-            Act::HeldTurn(..) | Act::InstallTables(_) => Some(Needs::Hold),
-            Act::InstallLoop(install) if install.is_named() => Some(Needs::Named),
-            Act::ReadNamedLoop(_) | Act::ListLoops | Act::RemoveLoop(..) => Some(Needs::Named),
-            Act::SetConversation(_) => Some(Needs::Conversation),
+            Act::InstallPrompt(_) => Some(Needs::Prompt),
             Act::Replay(ask) if ask.plays_on() => Some(Needs::PlayOn),
             Act::Replay(_) => Some(Needs::Replay),
             Act::KeepSavePoints(_) => Some(Needs::Keep),
@@ -1759,13 +1641,6 @@ impl Act {
             Act::RestoreNamed(name) => Some(Beside::Restore {
                 save_point: name.as_str().to_owned(),
             }),
-            Act::SeedState(seed) => {
-                let (version, sha256, bytes) = seed.prompt();
-                Some(Beside::State {
-                    prompt: (version, sha256.to_owned(), bytes),
-                    entries: seed.entries().to_vec(),
-                })
-            }
             Act::LaySchema(lay) => Some(Beside::Lay {
                 version_id: lay.version_id.clone(),
                 version: lay.version,
@@ -1795,14 +1670,12 @@ impl Act {
             Act::Verb(verb) | Act::VerbOfRun { verb, .. } => verb,
             Act::Turn(_) => "turn",
             Act::InstallLoop(_) => "install-loop",
-            Act::ReadLoop => "read-loop",
             Act::GateRequest => "gate-request",
             Act::GateAdopt(_) => "gate-adopt",
             Act::InstallPrompt(_) => "seed",
             Act::ReadPrompt => "read-prompt",
             Act::SavePoints => "list-save-points",
             Act::RestoreNamed(_) => "restore",
-            Act::SeedState(_) => "seed",
             Act::LaySchema(_) => "lay-schema",
             Act::InstallState(_) => "install-state",
             Act::HeldTurn(held, _) => held.line(),
@@ -1846,7 +1719,13 @@ impl Act {
                     person_id: person_id.to_owned(),
                 },
             },
-            Act::Turn(TurnText { text, .. }) => ToClient::Turn { id, text },
+            Act::Turn(TurnText { text, .. }) => ToClient::Turn {
+                id,
+                text,
+                conversation: None,
+                person: None,
+                run: None,
+            },
             Act::InstallLoop(LoopInstall {
                 sha256,
                 bytes,
@@ -1862,13 +1741,6 @@ impl Act {
                 bytes: WireBytes::of(&bytes),
                 name,
                 max_decodes,
-            },
-            Act::ReadLoop => ToClient::ReadLoop {
-                id,
-                principal: Principal::Person {
-                    person_id: person_id.to_owned(),
-                },
-                name: None,
             },
             Act::ReadNamedLoop(name) => ToClient::ReadLoop {
                 id,
@@ -1949,14 +1821,6 @@ impl Act {
                 principal: Principal::Person {
                     person_id: person_id.to_owned(),
                 },
-            },
-            Act::SeedState(StateSeed { sha256, bytes, .. }) => ToClient::SeedState {
-                id,
-                principal: Principal::Person {
-                    person_id: person_id.to_owned(),
-                },
-                sha256,
-                bytes: WireBytes::of(&bytes),
             },
             Act::LaySchema(SchemaLay {
                 version_id,
@@ -2041,10 +1905,6 @@ enum Beside {
     },
     Restore {
         save_point: String,
-    },
-    State {
-        prompt: (i64, String, i32),
-        entries: Vec<crate::store::state::SeedEntry>,
     },
     Lay {
         version_id: String,
@@ -2563,7 +2423,7 @@ type Pause = (AskPoint, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
 /// together, so a later version's lines move it in the same act. A bound
 /// that loosens refuses no hello it admitted before, and no stored row
 /// holds it.
-pub(crate) const CEILING_BOUND: usize = 25;
+pub(crate) const CEILING_BOUND: usize = 24;
 const VERB_NAME_BOUND: usize = 32;
 
 /// What landing a verb's answer did: wrote an observation on the row,
@@ -2609,7 +2469,9 @@ struct Inner {
     /// row while the first is answered is refused `busy`.
     describing: Mutex<HashSet<AgentId>>,
     windows: TraceViews,
-    acknowledged: Mutex<HashMap<AgentId, Position>>,
+    /// **The agents whose admin-con's last hello was older than the server
+    /// takes** (Spec 8), until one that is not is admitted.
+    too_old: Mutex<HashSet<AgentId>>,
     next_ask: AtomicU64,
     next_incarnation: AtomicI64,
     address: SocketAddr,
@@ -2764,6 +2626,9 @@ struct Inner {
     fault_next_land: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     stall_next_land: std::sync::atomic::AtomicBool,
+    /// No frame is written to any peer while it is set, as where none reads.
+    #[cfg(test)]
+    hold_writes: Arc<std::sync::atomic::AtomicBool>,
     /// The same lever on a verb's first record: the next one never
     /// completes, so its bound can be watched.
     #[cfg(test)]
@@ -2867,7 +2732,8 @@ struct Inner {
     /// `CLOSE_REASK`, which a test shortens.
     close_reask_ms: AtomicU64,
     /// **Each agent's held turn, read from its trace** (Spec 6.3, 7.10):
-    /// in memory alone, rebuilt from the backfill at a restart.
+    /// in memory alone, rebuilt at a restart from the lines that the catch
+    /// takes in again.
     holds: crate::link::hold::Holds,
     /// **What each agent last said of a replay** (Spec 7.16), in memory
     /// alone: the admission's `show` says it anew after a restart.
@@ -3241,7 +3107,7 @@ impl Listener {
                 next_ticketed: AtomicU64::new(0),
                 describing: Mutex::new(HashSet::new()),
                 windows: TraceViews::new(),
-                acknowledged: Mutex::new(HashMap::new()),
+                too_old: Mutex::default(),
                 next_ask: AtomicU64::new(1),
                 next_incarnation: AtomicI64::new(1),
                 address,
@@ -3319,6 +3185,8 @@ impl Listener {
                 fault_next_land: std::sync::atomic::AtomicBool::new(false),
                 #[cfg(test)]
                 stall_next_land: std::sync::atomic::AtomicBool::new(false),
+                #[cfg(test)]
+                hold_writes: Arc::default(),
                 #[cfg(test)]
                 stall_next_first: std::sync::atomic::AtomicBool::new(false),
                 #[cfg(test)]
@@ -3659,6 +3527,13 @@ impl Listener {
         Ok(())
     }
 
+    /// **The catch taken from the listener**, in a test of a server that
+    /// opened none.
+    #[cfg(test)]
+    pub(crate) fn catch_nothing(&self) {
+        *self.inner.catch.write().unwrap() = None;
+    }
+
     /// **A `trace_full`'s send to `agent` held** until the returned
     /// notify, in a test of one agent's waiting send.
     #[cfg(test)]
@@ -3783,81 +3658,6 @@ impl Listener {
             .map(|c| c.heard.lock().unwrap().elapsed())
     }
 
-    /// **Whether the agent's admin connection takes the loop's frames**
-    /// (Spec 7.4, 8): its hello stated [`capability::LOOP`], which admin-con
-    /// states only where its service speaks the operator contract's version
-    /// 2. `None` where no admitted admin connection stands; a page reads
-    /// `false` as the loop "not here yet" on that agent.
-    pub fn takes_loops(&self, agent: &AgentId) -> Option<bool> {
-        let live = self.inner.live.lock().unwrap();
-        live.get(&(agent.clone(), Plane::Admin))
-            .filter(|c| c.ready)
-            .map(|c| c.loops)
-    }
-
-    /// **Whether the agent's admin connection takes gate-con's enrollment**
-    /// (Spec 7.4, 8): its hello stated [`capability::GATE`], which admin-con
-    /// states only where its service speaks the operator contract's version
-    /// 3. `None` where no admitted admin connection stands.
-    pub fn takes_gates(&self, agent: &AgentId) -> Option<bool> {
-        let live = self.inner.live.lock().unwrap();
-        live.get(&(agent.clone(), Plane::Admin))
-            .filter(|c| c.ready)
-            .map(|c| c.gates)
-    }
-
-    /// **Whether the agent's admin connection takes the prompt's frames and
-    /// the save points** (Spec 7.5, 8): its hello stated
-    /// [`capability::PROMPT`], which admin-con states only where its service
-    /// opened at the operator contract's version 4. `None` where no admitted
-    /// admin connection stands; the prompt box reads `false` as the service
-    /// at an older version.
-    pub fn takes_prompts(&self, agent: &AgentId) -> Option<bool> {
-        let live = self.inner.live.lock().unwrap();
-        live.get(&(agent.clone(), Plane::Admin))
-            .filter(|c| c.ready)
-            .map(|c| c.prompts)
-    }
-
-    /// **The agent's empty ceiling read again soon while the answer is
-    /// held** (Spec 6.6): a build waits on it.
-    pub(crate) fn look_soon_at(&self, agent: &AgentId) -> super::checks::LookSoon {
-        super::checks::LookSoon::of(&self.inner.soon, agent)
-    }
-
-    /// **Whether the agent's admin connection takes the model's check**
-    /// (Spec 7.6, 8): its hello stated [`capability::CHECK`]. `None` where
-    /// no admitted admin connection stands; the Build step reads `false` as
-    /// the service at an older version.
-    pub fn takes_checks(&self, agent: &AgentId) -> Option<bool> {
-        let live = self.inner.live.lock().unwrap();
-        live.get(&(agent.clone(), Plane::Admin))
-            .filter(|c| c.ready)
-            .map(|c| c.checks)
-    }
-
-    /// **Whether the agent's admin connection takes the state's seed** (Spec
-    /// 7.5, 8): its hello stated [`capability::SEED`]. `None` where no
-    /// admitted admin connection stands; the Prepare state page reads
-    /// `false` as the service at an older version.
-    pub fn takes_seeds(&self, agent: &AgentId) -> Option<bool> {
-        let live = self.inner.live.lock().unwrap();
-        live.get(&(agent.clone(), Plane::Admin))
-            .filter(|c| c.ready)
-            .map(|c| c.seeds)
-    }
-
-    /// **Whether the agent's admin connection takes the move's two frames**
-    /// (Spec 7.9, 8): its hello stated [`capability::MOVE`]. `None` where
-    /// no admitted admin connection stands; the Move pane reads `false`
-    /// as the service at an older version.
-    pub fn takes_moves(&self, agent: &AgentId) -> Option<bool> {
-        let live = self.inner.live.lock().unwrap();
-        live.get(&(agent.clone(), Plane::Admin))
-            .filter(|c| c.ready)
-            .map(|c| c.moves)
-    }
-
     /// **The uid the agent's gate-con runs as** (Spec 6.6, 8): `None` where
     /// no admitted gate connection stands, and `Some(None)` where one does
     /// whose hello stated none.
@@ -3868,15 +3668,20 @@ impl Listener {
             .map(|c| c.uid)
     }
 
-    /// **Whether the agent's admin connection takes a held turn's answer**
-    /// (the contract's section 8.17): its hello stated
-    /// [`capability::HOLD`]. `None` where no admitted admin connection
+    /// **Whether an agent's service stands behind the live admin connection**
+    /// (Spec 7.2, 8): its hello stated the feed. `None` where no admitted one
     /// stands.
-    pub fn takes_holds(&self, agent: &AgentId) -> Option<bool> {
+    pub fn serves(&self, agent: &AgentId) -> Option<bool> {
         let live = self.inner.live.lock().unwrap();
         live.get(&(agent.clone(), Plane::Admin))
             .filter(|c| c.ready)
-            .map(|c| c.holds)
+            .map(|c| c.serves)
+    }
+
+    /// **The agent's empty ceiling read again soon while the answer is
+    /// held** (Spec 6.6): a build waits on it.
+    pub(crate) fn look_soon_at(&self, agent: &AgentId) -> super::checks::LookSoon {
+        super::checks::LookSoon::of(&self.inner.soon, agent)
     }
 
     /// **Whether the agent's admin connection takes a replay** (Spec 7.16):
@@ -4126,25 +3931,18 @@ impl Listener {
         self.inner.asked_transfers.progress_of(agent.as_str())
     }
 
-    /// **Whether a close of the agent's trace door asks `show`** (Spec 7.2,
-    /// 8): the live admin connection's ceiling grants it and its hello
-    /// stated [`capability::CLOSE_SHOW`]; `None` where no admitted admin
-    /// connection stands.
-    pub fn asks_show_at_close(&self, agent: &AgentId) -> Option<bool> {
+    /// **Whether the agent's admin-con stands admitted**, so its trace is
+    /// the catch's (Spec 7.11).
+    pub fn admitted(&self, agent: &AgentId) -> bool {
         let live = self.inner.live.lock().unwrap();
         live.get(&(agent.clone(), Plane::Admin))
-            .filter(|c| c.ready)
-            .map(|c| c.close_shows)
+            .is_some_and(|c| c.ready)
     }
 
-    /// **Whether the agent's live admin connection stated `feed`** (Spec
-    /// 7.11), so its trace is the catch's; `None` where no admin connection
-    /// stands ready.
-    pub fn feeds(&self, agent: &AgentId) -> Option<bool> {
-        let live = self.inner.live.lock().unwrap();
-        live.get(&(agent.clone(), Plane::Admin))
-            .filter(|c| c.ready)
-            .map(|c| c.feeds)
+    /// **Whether the agent's appliance is older than the server takes** (Spec
+    /// 8), by its admin-con's last hello.
+    pub fn too_old(&self, agent: &AgentId) -> bool {
+        self.inner.too_old.lock().unwrap().contains(agent)
     }
 
     /// **The silence bound**, which a caller waiting for a verb's answer
@@ -4183,12 +3981,6 @@ impl Listener {
         &self.inner.windows
     }
 
-    /// The acknowledged position this process holds for an agent's trace
-    /// (Spec 7.2), or none.
-    pub fn acknowledged(&self, agent: &AgentId) -> Option<Position> {
-        self.inner.acknowledged.lock().unwrap().get(agent).cloned()
-    }
-
     /// Whether a connection is installed for the agent's plane.
     pub fn connected(&self, agent: &AgentId, plane: Plane) -> bool {
         self.inner
@@ -4220,6 +4012,23 @@ impl Listener {
         self.inner
             .close_reask_ms
             .store(gap.as_millis() as u64, Ordering::Relaxed);
+    }
+
+    /// **The agent's admin-con stops reading**: no frame more is written, and
+    /// this returns once its write queue is full, which `fill` fills by one
+    /// frame a call.
+    #[cfg(test)]
+    pub(crate) async fn writes_stand(&self, agent: &AgentId, mut fill: impl AsyncFnMut()) {
+        self.inner.hold_writes.store(true, Ordering::Relaxed);
+        let full = || {
+            let live = self.inner.live.lock().unwrap();
+            let conn = live.get(&(agent.clone(), Plane::Admin));
+            conn.expect("it is connected").tx.capacity() == 0
+        };
+        while !full() {
+            fill().await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     }
 
     /// Make the next store write of an observation never complete, once.
@@ -5525,13 +5334,7 @@ impl Inner {
                     agent,
                     TRACE_FULL,
                     audit::Principal::Server,
-                    |conn| {
-                        if conn.feeds {
-                            Ok(())
-                        } else {
-                            Err(AskError::NotConnected)
-                        }
-                    },
+                    |_| Ok(()),
                     |id| ToClient::TraceFull {
                         id,
                         on_full,
@@ -6006,19 +5809,6 @@ impl Inner {
                     )
                     .await
                 }
-                Beside::State { prompt, entries } => {
-                    deadline::before(
-                        self.store.state_seed_record(
-                            first,
-                            agent,
-                            person,
-                            (prompt.0, &prompt.1, prompt.2),
-                            entries,
-                        ),
-                        deadline,
-                    )
-                    .await
-                }
                 Beside::Lay {
                     version_id,
                     version,
@@ -6334,13 +6124,10 @@ impl Inner {
         };
         let ceiling = conn.ceiling.as_deref().cloned().unwrap_or_default();
         // **The prompt's install is judged on the line admin-con runs it
-        // on** (Spec 7.9): `install-state` on a connection that stated
-        // `move`, whose service reads that line's grant for it; `seed`
-        // below.
-        let judged = if conn.moves && needs == Some(Needs::Prompt) && verb == "seed" {
-            "install-state"
-        } else {
-            verb
+        // on** (Spec 7.9), `install-state`.
+        let judged = match needs {
+            Some(Needs::Prompt) => "install-state",
+            _ => verb,
         };
         if !ceiling.contains(judged) {
             return Err((
@@ -6351,125 +6138,9 @@ impl Inner {
                 "outside the connection's ceiling".into(),
             ));
         }
-        // **A loop's line only of a connection that stated `loop`** (Spec
-        // 7.4, 8): one that did not would take its frame as a protocol
-        // fault, so the ask is refused here as outside what it carries.
-        if crate::store::identity::LOOP_LINES.contains(&verb) && !conn.loops {
-            return Err((
-                VerbError::OutsideCeiling {
-                    verb: verb.to_owned(),
-                    ceiling: ceiling.into_iter().collect(),
-                },
-                "admin-con did not state the loop capability".into(),
-            ));
-        }
-        // **An enrollment's line only of a connection that stated `gate`**
-        // (Spec 7.4, 8), on the same ground.
-        if crate::link::admin_service::GATE_LINES.contains(&verb) && !conn.gates {
-            return Err((
-                VerbError::OutsideCeiling {
-                    verb: verb.to_owned(),
-                    ceiling: ceiling.into_iter().collect(),
-                },
-                "admin-con did not state the gate capability".into(),
-            ));
-        }
-        // **Version 4's asks only of a connection that stated `prompt`**
-        // (Spec 7.5, 8), on the same ground: a named restore among them,
-        // which a plain `restore` is not.
-        if needs == Some(Needs::Prompt) && !conn.prompts {
-            return Err((
-                VerbError::OutsideCeiling {
-                    verb: verb.to_owned(),
-                    ceiling: ceiling.into_iter().collect(),
-                },
-                "admin-con did not state the prompt capability".into(),
-            ));
-        }
-        // **The model's check only of a connection that stated `check`**
-        // (Spec 7.6, 8), on the same ground: a service below version 5
-        // has no such line.
-        if crate::store::identity::CHECK_LINES.contains(&verb) && !conn.checks {
-            return Err((
-                VerbError::OutsideCeiling {
-                    verb: verb.to_owned(),
-                    ceiling: ceiling.into_iter().collect(),
-                },
-                "admin-con did not state the check capability".into(),
-            ));
-        }
-        // **The state's seed only of a connection that stated `seed`** (Spec
-        // 7.5, 8), on the same ground: a service below version 6 carries
-        // `seed` for the prompt alone.
-        if needs == Some(Needs::Seed) && !conn.seeds {
-            return Err((
-                VerbError::OutsideCeiling {
-                    verb: verb.to_owned(),
-                    ceiling: ceiling.into_iter().collect(),
-                },
-                "admin-con did not state the seed capability".into(),
-            ));
-        }
-        // **And never of one that stated `move`** (Spec 6.4): it takes
-        // Install state in the seed's place.
-        if needs == Some(Needs::Seed) && conn.moves {
-            return Err((
-                VerbError::OutsideCeiling {
-                    verb: verb.to_owned(),
-                    ceiling: ceiling.into_iter().collect(),
-                },
-                "admin-con takes Install state in the seed's place".into(),
-            ));
-        }
-        // **The move's two only of a connection that stated `move`** (Spec
-        // 7.9, 8), on the same ground: a service below version 8 has no
-        // such lines.
-        if needs == Some(Needs::Move) && !conn.moves {
-            return Err((
-                VerbError::OutsideCeiling {
-                    verb: verb.to_owned(),
-                    ceiling: ceiling.into_iter().collect(),
-                },
-                "admin-con did not state the move capability".into(),
-            ));
-        }
-        // **A held turn's answer only of a connection that stated `hold`**
-        // (the contract's section 8.17), on the same ground: a service
-        // below version 9 has no such lines.
-        if needs == Some(Needs::Hold) && !conn.holds {
-            return Err((
-                VerbError::OutsideCeiling {
-                    verb: verb.to_owned(),
-                    ceiling: ceiling.into_iter().collect(),
-                },
-                "admin-con did not state the hold capability".into(),
-            ));
-        }
-        // **A channel's conversation only of a connection that stated
-        // `conversation`, and a loop by name, a cap, the list or a removal
-        // only of one that stated `named`** (Spec 7.12), on the same
-        // ground: one built before them would refuse the frame or drop the
-        // name.
-        if needs == Some(Needs::Conversation) && !conn.conversations {
-            return Err((
-                VerbError::OutsideCeiling {
-                    verb: verb.to_owned(),
-                    ceiling: ceiling.into_iter().collect(),
-                },
-                "admin-con did not state the conversation capability".into(),
-            ));
-        }
-        if needs == Some(Needs::Named) && !conn.named {
-            return Err((
-                VerbError::OutsideCeiling {
-                    verb: verb.to_owned(),
-                    ceiling: ceiling.into_iter().collect(),
-                },
-                "admin-con did not state the named capability".into(),
-            ));
-        }
         // **A replay only of a connection that stated `replay`** (Spec 7.16),
-        // on the same ground: a service below version 13 has no such line.
+        // whatever the ceiling names: a service below version 13 has no such
+        // line.
         if needs == Some(Needs::Replay) && !conn.replays {
             return Err((
                 VerbError::OutsideCeiling {
@@ -7141,12 +6812,17 @@ impl Inner {
         }
     }
 
-    fn next_arrival(&self) -> i64 {
-        self.arrival.fetch_add(1, Ordering::Relaxed) + 1
+    /// The agent's admin-con is older than the server takes: kept for its
+    /// page, and a gate-con that stands is closed.
+    fn found_too_old(&self, agent: &AgentId) {
+        self.too_old.lock().unwrap().insert(agent.clone());
+        if let Some(gate) = self.live.lock().unwrap().get(&(agent.clone(), Plane::Gate)) {
+            let _ = gate.close.send(true);
+        }
     }
 
-    fn acknowledged(&self, agent: &AgentId) -> Option<Position> {
-        self.acknowledged.lock().unwrap().get(agent).cloned()
+    fn next_arrival(&self) -> i64 {
+        self.arrival.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     /// Remove the connection from the live map if it is still the one
@@ -7378,8 +7054,8 @@ impl LoopAnswer {
                     length: bytes.len() as u64,
                     sha256: laid.sha256.clone(),
                     laid: laid.laid.clone(),
-                    name: None,
-                    max_decodes: None,
+                    name: laid.name.clone().unwrap_or_default(),
+                    max_decodes: laid.max_decodes.unwrap_or_default(),
                 };
                 if header.judge().is_err() {
                     return Err("its laid loop frames nothing the contract admits");
@@ -7394,16 +7070,9 @@ impl LoopAnswer {
                 {
                     return Err("its laid loop names a loop or a cap outside the contract's");
                 }
-                // **The loop asked**: a named read's, or an unnamed read's
-                // `default` (section 8.9), whose answer from an older
-                // service names none.
-                let named_otherwise = match expects {
-                    Expect::ReadNamed(asked) => laid.name.as_deref() != Some(asked.as_str()),
-                    _ => laid
-                        .name
-                        .as_deref()
-                        .is_some_and(|n| n != crate::link::admin_service::DEFAULT_LOOP),
-                };
+                // **The loop asked** (section 8.9).
+                let named_otherwise = !matches!(expects, Expect::ReadNamed(asked)
+                    if laid.name.as_deref() == Some(asked.as_str()));
                 if named_otherwise {
                     return Err("its laid loop is not the loop asked");
                 }
@@ -9717,13 +9386,22 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         0 => write_bound,
         ms => Duration::from_millis(ms),
     };
+    #[cfg(test)]
+    let hold_writes = inner.hold_writes.clone();
     let writer = Writer(tokio::spawn(async move {
         while let Some(frame) = rx.recv().await {
             let Ok(mut line) = serde_json::to_string(&frame) else {
                 continue;
             };
             line.push('\n');
-            match tokio::time::timeout(write_bound, write_half.write_all(line.as_bytes())).await {
+            let write = async {
+                #[cfg(test)]
+                while hold_writes.load(Ordering::Relaxed) {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                write_half.write_all(line.as_bytes()).await
+            };
+            match tokio::time::timeout(write_bound, write).await {
                 Ok(Ok(())) => {}
                 Ok(Err(_)) => return,
                 Err(_) => {
@@ -9817,27 +9495,17 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
             return;
         }
     };
-    let (name, said_plane, tail, ceiling, door, capabilities, no_transfer, uid) = match hello {
+    let (name, said_plane, ceiling, door, capabilities, no_transfer, uid) = match hello {
         Ok(Line::Frame(line)) => match serde_json::from_str::<FromClient>(&line) {
             Ok(FromClient::Hello {
                 agent,
                 plane,
-                tail,
                 ceiling,
                 door,
                 capabilities,
                 no_transfer,
                 uid,
-            }) => (
-                agent,
-                plane,
-                tail,
-                ceiling,
-                door,
-                capabilities,
-                no_transfer,
-                uid,
-            ),
+            }) => (agent, plane, ceiling, door, capabilities, no_transfer, uid),
             Ok(FromClient::Setup {
                 agent: name,
                 plane: said_plane,
@@ -9884,35 +9552,42 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         refuse(tx, writer, Refusal::RosterMismatch).await;
         return;
     }
-    // **The replay boundary is fixed from the hello where the trace door
-    // is open** (Spec 7.2): an open door's hello carries the boundary
-    // admin-con took at the opening, and **a closed door's carries none**,
-    // its replay ended at once, `caught_up` taken as sent, so the server
-    // admits it and serves verbs per the ceiling with their answers landing
-    // at receipt. An admin hello whose door and boundary disagree, or that
-    // names no door, is refused; a gate hello carries no door.
-    let (mut boundary, door) = match (plane, door, tail) {
-        (Plane::Admin, Some(true), Some(tail)) => (Some(tail), Some(true)),
-        (Plane::Admin, Some(false), None) => (None, Some(false)),
-        (Plane::Admin, door, tail) => {
-            tracing::warn!(
-                "link from {peer}: admin-con of {} said hello with door {door:?} and {} boundary, refused",
-                agent.agent_id,
-                if tail.is_some() { "a" } else { "no" }
-            );
-            refuse(tx, writer, Refusal::Malformed).await;
-            return;
-        }
-        (Plane::Gate, None, _) => (None, None),
-        (Plane::Gate, Some(_), _) => {
-            tracing::warn!(
-                "link from {peer}: gate-con of {} said hello with a trace door, refused",
-                agent.agent_id
-            );
-            refuse(tx, writer, Refusal::Malformed).await;
-            return;
-        }
-    };
+    // **The trace rides the feed, which admin-con states** (Spec 7.11, 8).
+    // **One that has an agent and states none is older than the server
+    // takes**: it is refused, the agent's page says that its appliance is to
+    // be updated, and its gate-con is refused with it, so nothing is asked of
+    // such an agent. An appliance that has no agent yet has no trace either:
+    // its admin-con names no line, and may state that it takes a transfer.
+    let stated = capabilities.as_deref().unwrap_or_default();
+    let has_an_agent = door == Some(true)
+        || ceiling.as_ref().is_some_and(|lines| !lines.is_empty())
+        || stated
+            .iter()
+            .any(|name| name != capability::CLOSE_SHOW && name != capability::TRANSFER);
+    let feeds = stated.iter().any(|name| name == capability::FEED);
+    if plane == Plane::Admin && has_an_agent && !feeds {
+        tracing::warn!(
+            "link from {peer}: admin-con of {} states no feed, so it is older than this server takes, refused until its appliance is updated",
+            agent.agent_id
+        );
+        inner.found_too_old(&agent.agent_id);
+        refuse(tx, writer, Refusal::Malformed).await;
+        return;
+    }
+    if plane == Plane::Gate && inner.too_old.lock().unwrap().contains(&agent.agent_id) {
+        refuse(tx, writer, Refusal::AdmissionIncomplete).await;
+        return;
+    }
+    // **A hello says its trace door closed**, since the feed opens it, and a
+    // gate hello carries no door.
+    if door != (plane == Plane::Admin).then_some(false) {
+        tracing::warn!(
+            "link from {peer}: {} ({plane}) said hello with its trace door {door:?}, refused",
+            agent.agent_id
+        );
+        refuse(tx, writer, Refusal::Malformed).await;
+        return;
+    }
     // **The ceiling is the admin plane's and is declared in its hello**
     // (Spec 8): an admin hello without one, a gate hello with one, or a
     // ceiling past its bound is refused as malformed.
@@ -9933,89 +9608,10 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         }
     };
     let ceiling_copy: Option<Vec<String>> = ceiling.as_deref().map(|c| c.iter().cloned().collect());
-    // **The close's `show` is asked only of an admin-con that states it can
-    // take one** (Spec 7.2, 8), and whose ceiling grants `show`. One built
-    // before the capability may take a close's `show` met during an
-    // opening as that opening's hold and wait on its landing for the
-    // connection's life (Codex on #113), so its closes land the door's
-    // state alone, as before the close's `show` existed.
-    let close_shows = ceiling.as_deref().is_some_and(|c| c.contains("show"))
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::CLOSE_SHOW));
-    // **The trace rides the feed where admin-con states `feed`** (Spec
-    // 7.11, 8): its door opens with no boundary and no replay, and only it
-    // sends the feed's frames or is sent `feed_next`.
-    let feeds = plane == Plane::Admin
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::FEED));
-    // **A hello stating `feed` says its door closed, with no boundary**
-    // (Spec 7.11, 8): the trace opens by the feed alone, never by a
-    // boundary's replay.
-    if feeds && door != Some(false) {
-        tracing::warn!(
-            "link from {peer}: admin-con of {} stated feed with its door open, refused",
-            agent.agent_id
-        );
-        refuse(tx, writer, Refusal::Malformed).await;
-        return;
-    }
     // A feed line's parts as they arrive.
     let mut feed_parts = crate::link::feed_parts::Parts::default();
-    // **The loop's frames go only to an admin-con that states `loop`**
-    // (Spec 7.4, 8).
-    let loops = plane == Plane::Admin
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::LOOP));
-    // **gate-con's enrollment frames go only to an admin-con that states
-    // `gate`** (Spec 7.4, 8).
-    let gates = plane == Plane::Admin
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::GATE));
-    // **The prompt's frames go only to an admin-con that states `prompt`**
-    // (Spec 7.5, 8).
-    let prompts = plane == Plane::Admin
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::PROMPT));
-    // **The model's check goes only to an admin-con that states `check`**
-    // (Spec 7.6, 8).
-    let checks = plane == Plane::Admin
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::CHECK));
-    // **The state's seed goes only to an admin-con that states `seed`**
-    // (Spec 7.5, 8).
-    let seeds = plane == Plane::Admin
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::SEED));
-    // **The move goes only to an admin-con that states `move`** (Spec 7.9,
-    // 8).
-    let moves = plane == Plane::Admin
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::MOVE));
-    // **A held turn's answer goes only to an admin-con that states `hold`**
-    // (the contract's section 8.17).
-    let holds = plane == Plane::Admin
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::HOLD));
-    // **A channel's conversation goes only to an admin-con that states
-    // `conversation`, and a loop by name only to one that states `named`**
-    // (Spec 7.12).
-    let conversations = plane == Plane::Admin
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::CONVERSATION));
-    let named = plane == Plane::Admin
-        && capabilities
-            .as_deref()
-            .is_some_and(|c| c.iter().any(|name| name == capability::NAMED));
+    // **A close's `show` is asked where the ceiling grants it** (Spec 7.2, 8).
+    let close_shows = ceiling.as_deref().is_some_and(|c| c.contains("show"));
     // **A replay goes only to an admin-con that states `replay`** (Spec
     // 7.16).
     let replays = plane == Plane::Admin
@@ -10094,21 +9690,11 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         regrant: regrant.clone(),
                         ready: false,
                         ceiling: ceiling.clone(),
-                        close_shows,
-                        loops,
-                        gates,
-                        prompts,
-                        checks,
-                        seeds,
-                        moves,
-                        holds,
-                        conversations,
-                        named,
+                        serves: feeds,
                         replays,
                         plays_on,
                         keeps_points,
                         crossings: crossings.clone(),
-                        feeds,
                         takes_transfer,
                         no_transfer: no_transfer.clone(),
                         uid: uid.filter(|_| plane == Plane::Gate),
@@ -10192,6 +9778,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         agent.agent_id
     );
     inner.alerts.restored(&agent.agent_id, plane.as_str());
+    if plane == Plane::Admin {
+        inner.too_old.lock().unwrap().remove(&agent.agent_id);
+    }
     // **An empty ceiling from a speaking service is read again** (Spec
     // 7.2): a hello that stated any capability came from the service's
     // invoker, so the agent is laid and its rules were read too early, since
@@ -10200,7 +9789,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
     if plane == Plane::Admin
         && let Some(declared) = &ceiling
     {
-        if declared.is_empty() && (loops || gates || prompts || checks || seeds || moves) {
+        if declared.is_empty() && feeds {
             inner.spawn_tied(read_grants_again_later(
                 inner.clone(),
                 agent.agent_id.clone(),
@@ -10220,7 +9809,6 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
 
     // The hello is answered, then on the admin plane `show` is asked
     // before the connection's first event is read (Spec 7.2, 2.12).
-    let acknowledged = inner.acknowledged(&agent.agent_id);
     // Why the connection ended, for the window's mark.
     let mut reason = match plane {
         Plane::Admin => "dropped by admin-con",
@@ -10232,7 +9820,6 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
             ToClient::HelloAnswer {
                 cadence_secs: inner.silence.as_secs() / 4,
                 silence_secs: inner.silence.as_secs(),
-                acknowledged,
             },
             inner.silence,
             &mut close_rx,
@@ -10245,7 +9832,7 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
         // **The feed's next line, at each opening of the plane** (Spec
         // 7.11): the instance the catch last caught and the line after the
         // highest it holds.
-        if feeds {
+        if plane == Plane::Admin {
             match inner.feed_next(&agent.agent_id).await {
                 Ok(Some(next)) => {
                     if let Err(why) = enqueue(&tx, next, inner.silence, &mut close_rx).await {
@@ -10279,8 +9866,8 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     .mark(agent.agent_id.as_str(), crate::traceview::RECONNECTED);
             }
             // **Only where the ceiling grants `show`** (Spec 7.2, 8): where
-            // it does not, nothing is asked, admission completes at
-            // `caught_up`, and the row's state stands on live events.
+            // it does not, nothing is asked, and the row's state stands on
+            // live events.
             if ceiling.as_deref().is_some_and(|c| c.contains("show")) {
                 match ask_show(&inner, &agent.agent_id, &tx, &asks, &mut close_rx).await {
                     Ok(id) => {
@@ -10304,10 +9891,6 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
             conn.ready = true;
         }
 
-        // Whether admin-con's replay has reached the boundary (Spec 7.2): the
-        // frame that decides what is replayed and what is live. **A closed
-        // door's hello has no replay**, so it is taken as sent.
-        let mut caught_up = door == Some(false);
         // **The `show` asked at the door's last close** (Spec 2.12, 7.2),
         // while its answer or a re-ask is owed. Any door frame ends it.
         let mut close_show: Option<CloseShow> = None;
@@ -10457,9 +10040,6 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
             };
             match (plane, frame) {
                 (_, FromClient::Heartbeat) => {}
-                (Plane::Admin, FromClient::CaughtUp) => {
-                    caught_up = true;
-                }
                 // **A transfer's progress and its end** (Spec 8.3), taken
                 // only where they name the agent's running transfer on this
                 // connection; anything else is logged and dropped, never a
@@ -10559,8 +10139,22 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                                 // of it does. As a close's: the server's own
                                 // ask, holding nothing.
                                 Ok(outs) => {
-                                    let Carried { ended, missed } =
-                                        inner.carry_catch(&agent.agent_id, &tx, outs).await;
+                                    // **The close ends a landing that
+                                    // stands** (Spec 2.12), whose own bound is
+                                    // the event's.
+                                    let carrying = inner.carry_catch(&agent.agent_id, &tx, outs);
+                                    let carried = tokio::select! {
+                                        carried = carrying => Some(carried),
+                                        _ = close_rx.changed() => None,
+                                    };
+                                    let Some(Carried { ended, missed }) = carried else {
+                                        reason = if silent.load(Ordering::Relaxed) {
+                                            "silent for the bound: the peer stopped reading"
+                                        } else {
+                                            "closed by revocation, rotation or halt"
+                                        };
+                                        break;
+                                    };
                                     // **An event that changes the row and was
                                     // not written is made good by a `show`**
                                     // (Spec 7.11): no replay brings it again.
@@ -10721,10 +10315,10 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                         "link from {peer}: {} ({plane}) sent {} {}, refused",
                         agent.agent_id,
                         frame_name(&frame),
-                        if feeds {
-                            "naming an instance that is not 16 hex digits"
-                        } else {
-                            "on a connection whose hello stated no feed"
+                        match plane {
+                            Plane::Admin if !feeds => "having stated no feed",
+                            Plane::Admin => "naming an instance that is not 16 hex digits",
+                            Plane::Gate => "on the data plane",
                         }
                     );
                     send(
@@ -11539,43 +11133,10 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                     }
                     resolve(&pending, id, answer.into_frame(id));
                 }
-                (
-                    Plane::Admin,
-                    FromClient::Door {
-                        open,
-                        wall_ms,
-                        tail,
-                    },
-                ) => {
-                    // **Every opening of the door is an admission of the
-                    // trace** (Spec 7.2): it carries its boundary, events
-                    // until the next `caught_up` are its replay, and `show`
-                    // is asked where the ceiling grants it, the opening
-                    // complete only when both have arrived. A closing ends
-                    // any replay: nothing is behind a closed door. A door
-                    // and boundary that disagree are malformed.
-                    let tail = match (open, tail) {
-                        // **The feed's door carries no boundary** (Spec
-                        // 7.11): its replay is the catch's, by line number.
-                        (true, None) if feeds => None,
-                        (true, Some(tail)) if !feeds => Some(tail),
-                        (false, None) => None,
-                        _ => {
-                            tracing::warn!(
-                                "link from {peer}: {} (admin) sent a door frame whose state and boundary disagree, refused",
-                                agent.agent_id
-                            );
-                            send(
-                                &tx,
-                                ToClient::Refusal {
-                                    reason: Refusal::Malformed,
-                                },
-                            )
-                            .await;
-                            reason = "refused as malformed";
-                            break;
-                        }
-                    };
+                (Plane::Admin, FromClient::Door { open, wall_ms }) => {
+                    // **Every opening of the door asks `show` where the
+                    // ceiling grants it** (Spec 7.2): the row stood without
+                    // its events while it was closed.
                     let at = i64::try_from(wall_ms)
                         .ok()
                         .and_then(DateTime::<Utc>::from_timestamp_millis)
@@ -11643,8 +11204,6 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                             break;
                         }
                     }
-                    caught_up = !open || feeds;
-                    boundary = tail;
                     close_show = None;
                     missed_show = None;
                     // An opening asks where the ceiling grants `show`; a
@@ -11680,105 +11239,6 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
                                 break;
                             }
                         }
-                    }
-                }
-                (
-                    Plane::Admin,
-                    FromClient::Event {
-                        position,
-                        replayed,
-                        event,
-                    },
-                ) => {
-                    // **Acknowledged only once every write the event owed the
-                    // register landed** (Spec 7.2): an ack is the server's word
-                    // that it holds the event, and a reconnection resumes past
-                    // it. An observation the store refused is not acknowledged;
-                    // admin-con resends from its last acknowledged position,
-                    // which is the replay doing its job.
-                    let landed = match bounded(
-                        inner.land_event(
-                            &agent.agent_id,
-                            boundary.as_ref(),
-                            caught_up,
-                            &position,
-                            replayed,
-                            event,
-                        ),
-                        inner.silence,
-                        &mut close_rx,
-                    )
-                    .await
-                    {
-                        Bounded::Done(Ok(landed)) => landed,
-                        Bounded::TimedOut => {
-                            tracing::error!(
-                                "{}: the event at {}:{} was not landed within the bound",
-                                agent.agent_id,
-                                position.generation,
-                                position.offset
-                            );
-                            false
-                        }
-                        Bounded::Closed => {
-                            reason = if silent.load(Ordering::Relaxed) {
-                                "silent for the bound: the peer stopped reading"
-                            } else {
-                                "closed by revocation, rotation or halt"
-                            };
-                            break;
-                        }
-                        Bounded::Done(Err(refusal)) => {
-                            tracing::warn!(
-                                "{}: an event beyond the boundary arrived before the replay was caught up, refused",
-                                agent.agent_id
-                            );
-                            send(&tx, ToClient::Refusal { reason: refusal }).await;
-                            break;
-                        }
-                    };
-                    if landed {
-                        inner
-                            .acknowledged
-                            .lock()
-                            .unwrap()
-                            .insert(agent.agent_id.clone(), position.clone());
-                        // **An ack never blocks the read loop** (Spec 7.2):
-                        // admin-con reads acks only between its replay steps,
-                        // so a backfill of many small records fills the write
-                        // queue with acks while it is still sending, and an
-                        // enqueue that waited would stop this loop reading
-                        // the events that would let it drain: both ends
-                        // blocked until the silence bound. An ack is dropped
-                        // where the queue is full. Nothing is lost by it:
-                        // each ack names a later position than the last, the
-                        // position the hello's answer resumes from is the one
-                        // recorded above and not the frames sent, and
-                        // admin-con keeps no state from acks.
-                        if let Err(mpsc::error::TrySendError::Closed(_)) =
-                            tx.try_send(ToClient::Ack { position })
-                        {
-                            reason = "the write path is gone";
-                            break;
-                        }
-                    } else {
-                        // Closed rather than skipped: a later ack would name a
-                        // position past the event the store does not hold.
-                        tracing::error!(
-                            "{}: the event at {}:{} was not landed on the row, closing the connection at the last acknowledged position",
-                            agent.agent_id,
-                            position.generation,
-                            position.offset
-                        );
-                        send(
-                            &tx,
-                            ToClient::Refusal {
-                                reason: Refusal::StoreUnavailable,
-                            },
-                        )
-                        .await;
-                        reason = "the store was unavailable";
-                        break;
                     }
                 }
                 (
@@ -12126,7 +11586,9 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream, accepted: Accept
     }
     pending.lock().unwrap().clear();
     // **The catch no longer acknowledges by this connection.**
-    if feeds && let Some(catch) = inner.catch() {
+    if plane == Plane::Admin
+        && let Some(catch) = inner.catch()
+    {
         catch.unlink(&agent.agent_id, &tx);
     }
     drop(tx);
@@ -12159,14 +11621,12 @@ fn frame_name(frame: &FromClient) -> &'static str {
     match frame {
         FromClient::Hello { .. } => "hello",
         FromClient::Heartbeat => "heartbeat",
-        FromClient::CaughtUp => "caught_up",
         FromClient::TraceFull { .. } => "trace_full",
         FromClient::Turn { .. } => "turn",
         FromClient::Verb { .. } => "verb",
         FromClient::Loop { .. } => "loop",
         FromClient::Prompt { .. } => "prompt",
         FromClient::Door { .. } => "door",
-        FromClient::Event { .. } => "event",
         FromClient::Entry { .. } => "entry",
         FromClient::Setup { .. } => "setup",
         FromClient::TransferProgress { .. } => "transfer_progress",
@@ -12253,8 +11713,8 @@ impl Inner {
             at: Utc::now(),
             source: "show",
             // **The run's constituents, as this answer names them** (Spec
-            // 2.12): admin's pids of the worker, the state member and the
-            // relay where a run holds the lock, absent otherwise. A pid that
+            // 2.12): admin's pids of the worker, the state member
+            // where a run holds the lock, absent otherwise. A pid that
             // does not fit the column is not a pid, and the answer's
             // constituents are then recorded as none rather than guessed.
             constituents: ConstituentsWrite::Write(Self::constituents_of(&summary)),
@@ -12389,75 +11849,10 @@ impl Inner {
             .collect()
     }
 
-    /// **An event feeds the window, and only a live load or unload writes
-    /// the row** (Spec 7.2, 2.12). **The `caught_up` frame classifies, and
-    /// the client's flag is a check**: an event before it is the replay's,
-    /// in whatever generation, and one after it is live. In the boundary's
-    /// generation the offset rule checks the frame, and a disagreement
-    /// with the flag is logged.
-    async fn land_event(
-        &self,
-        agent: &AgentId,
-        boundary: Option<&Position>,
-        caught_up: bool,
-        position: &Position,
-        replayed: bool,
-        mut event: TraceEvent,
-    ) -> Result<bool, Refusal> {
-        // **The frame decides** (Spec 7.2): before `caught_up` an event is
-        // the replay's, after it live. The boundary's offset rule and the
-        // client's flag are checks: an event beyond the boundary in its
-        // generation before the frame is a protocol fault and refused,
-        // and any other disagreement is logged. The stream's order alone
-        // could not decide, since a file rotated after the hello before
-        // any event of the boundary's generation reached the boundary would
-        // leave every live event of the new generation looking like an
-        // older generation's tail.
-        let behind = !caught_up;
-        // **The window carries the verdict**, this one and no other: a mark
-        // rides the same frame and is the replay's where a record would be,
-        // and the event's own member, as admin-con sent it, is overwritten.
-        event.replayed = behind;
-        // **Marks are held to the offset rule as records are**: a mark
-        // carries the position relaying resumes at, never past the
-        // boundary before `caught_up`.
-        if let Some(b) = boundary
-            && b.generation == position.generation
-        {
-            // **A position is the byte after its record** (Spec 7.2), so the
-            // event whose position equals the boundary is the last one
-            // behind it, and one beyond the boundary is one whose position
-            // is past it.
-            let offset_says_behind = position.offset <= b.offset;
-            if !caught_up && !offset_says_behind {
-                return Err(Refusal::Malformed);
-            }
-            if caught_up && offset_says_behind {
-                tracing::warn!(
-                    "{agent}: an event at {}:{} is behind the boundary but arrived after caught_up, taken as live",
-                    position.generation,
-                    position.offset
-                );
-            }
-        }
-        if behind != replayed {
-            tracing::warn!(
-                "{agent}: admin-con flagged an event at {}:{} as {}, the boundary says {}",
-                position.generation,
-                position.offset,
-                if replayed { "replayed" } else { "live" },
-                if behind { "replayed" } else { "live" }
-            );
-        }
-        Ok(self.take_event(agent, event).await.is_ok())
-    }
-
-    /// **An event, its position settled**: a loss it names raised, a hold
-    /// it sets or ends observed, a live load, unload or turn landed on the
-    /// row, and the event given to the window. The relay's events (above)
-    /// and the catch's (Spec 7.11) take this path alike, `replayed` set on
-    /// the event by the caller. A landing that failed gives the event back,
-    /// not in the window.
+    /// **An event of the feed, its line caught** (Spec 7.11): a loss it
+    /// names raised, a hold it sets or ends observed, a live load, unload or
+    /// turn landed on the row, and the event given to the window. A landing
+    /// that failed gives the event back, not in the window.
     async fn take_event(&self, agent: &AgentId, event: TraceEvent) -> Result<(), TraceEvent> {
         let behind = event.replayed;
         let kind = event.kind.clone();
@@ -12467,8 +11862,8 @@ impl Inner {
         // agent's last run did not end in a clean unload, the load having
         // reset it to its latest save point (`weaver-trace` `event.rs` at
         // `toddwbucy/WeaverAgent` `ba3eb4e`). Read by allow-list, live or
-        // replayed, and raised **once ever per prior run**, so a replay or a
-        // backfill of the same event raises nothing again. **The `load` of a
+        // replayed, and raised **once ever per prior run**, so the
+        // same event read again raises nothing. **The `load` of a
         // recorded run that is fed again or played on loses nothing** (Spec
         // 7.13): the agent's own next load lands what still waits.
         let own = event.run.as_deref().and_then(ReplayKind::named).is_none();
@@ -12567,7 +11962,7 @@ impl Inner {
         }
         // **A held turn, read from its trace** (Spec 6.3, 7.10): a `held`
         // record sets the agent's one hold, live or replayed, so a restart
-        // rebuilds it from the backfill; its `released` or `refused`, or any
+        // rebuilds it from the lines the catch takes in again; its `released` or `refused`, or any
         // record of another run, clears it. Nothing of it is stored.
         let seen = crate::link::hold::read(&event, Utc::now());
         if let crate::link::hold::Seen::Malformed { why, .. } = &seen {
@@ -12637,9 +12032,16 @@ impl Inner {
         // succeeds**: landed first and then ingested, a failed write that
         // closes the connection would leave the event in the window and the
         // replay would ingest it a second time around the reconnect mark.
-        // Every other event enters as it arrives.
+        // Every other event enters as it arrives. **A landing that the store
+        // does not answer within the silence bound has failed** (Spec 2.12):
+        // its write may or may not have reached the row, which a `show` settles.
         if let Some(observation) = observation
-            && !self.land(agent, observation).await
+            && !deadline::before(
+                self.land(agent, observation),
+                tokio::time::Instant::now() + self.silence,
+            )
+            .await
+            .unwrap_or(false)
         {
             return Err(event);
         }
@@ -12648,7 +12050,7 @@ impl Inner {
     }
 
     /// **What the catch answers for a line or a report** (Spec 7.11): an
-    /// event taken as the relay's are, and a frame for admin-con. The
+    /// event taken, and a frame for admin-con. The
     /// catch holds the line already, and no replay brings it again, so an
     /// event whose landing failed still enters the window, and is told of.
     async fn carry_catch(

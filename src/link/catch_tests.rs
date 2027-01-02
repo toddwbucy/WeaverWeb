@@ -65,7 +65,6 @@ fn hello(agent: &str) -> FromClient {
     FromClient::Hello {
         agent: agent.into(),
         plane: Plane::Admin,
-        tail: None,
         ceiling: Some(Vec::new()),
         door: Some(false),
         no_transfer: None,
@@ -91,7 +90,10 @@ async fn rig_with(agent_bytes: u64) -> Option<Rig> {
 }
 
 async fn rig_bounded(agent_bytes: u64, total_bytes: u64) -> Option<Rig> {
-    let lab = Lab::open().await?;
+    Some(rig_over(Lab::open().await?, agent_bytes, total_bytes).await)
+}
+
+async fn rig_over(lab: Lab, agent_bytes: u64, total_bytes: u64) -> Rig {
     let dir = crate::test_dir::tempdir().unwrap();
     lab.listener
         .catch_into_with(
@@ -111,12 +113,12 @@ async fn rig_bounded(agent_bytes: u64, total_bytes: u64) -> Option<Rig> {
         ToClient::FeedNext { instance, next } => assert_eq!((instance, next), (None, 1)),
         other => panic!("expected the feed's next line, got {other:?}"),
     }
-    Some(Rig {
+    Rig {
         lab,
         karl,
         fake,
         dir,
-    })
+    }
 }
 
 async fn rig() -> Option<Rig> {
@@ -1108,6 +1110,7 @@ async fn at_start_the_lines_synced_past_the_catalog_are_named_and_the_rest_cut()
 #[tokio::test]
 async fn a_listener_whose_catch_is_not_open_sends_no_next_line_and_says_so() {
     let Some(lab) = Lab::open().await else { return };
+    lab.listener.catch_nothing();
     let karl = lab.register("karl").await;
     let mut fake = lab.connect(&karl.admin).await;
     fake.send(hello("karl")).await;
@@ -1376,14 +1379,13 @@ async fn admin_con_reports_taken_for_what_the_catch_stored() {
     // The drain before the opening's `show` waits for an `idle`: one each
     // 200 ms, not the fake's 5 s.
     fake.with(|s| {
-        s.speaks = 11;
         s.feed_idle = Duration::from_millis(200);
     });
-    let served = super::fake_feed::load("I01-event_bytes_verbatim.ndjson").served("c2");
+    let (served, _) = super::feed_tests::i01();
     let want: Vec<Vec<u8>> = served.lines.clone();
     fake.with(|s| s.feeds.push_back(served));
     let out = crate::test_dir::tempdir().unwrap();
-    let (id, path) = installed(&lab, &fake.socket, out.path(), None).await;
+    let (id, path) = installed(&lab, &fake.socket, out.path()).await;
     let invoker = std::sync::Arc::new(super::service_invoker::ServiceInvoker::new(
         &fake.socket,
         "karl",
@@ -1470,10 +1472,9 @@ async fn after_an_admin_con_restart_the_lines_stored_and_not_taken_are_taken() {
         .unwrap();
     let fake = super::fake_service::FakeService::start(&["show"], "idle");
     fake.with(|s| {
-        s.speaks = 11;
         s.feed_idle = Duration::from_millis(200);
     });
-    let served = super::fake_feed::load("I01-event_bytes_verbatim.ndjson").served("c2");
+    let (served, _) = super::feed_tests::i01();
     let want: Vec<Vec<u8>> = served.lines.clone();
     let last = want.len() as u64;
     let again = super::fake_feed::Served {
@@ -1486,7 +1487,7 @@ async fn after_an_admin_con_restart_the_lines_stored_and_not_taken_are_taken() {
     // acknowledged while the first admin-con stands.
     std::fs::set_permissions(store.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
     let out = crate::test_dir::tempdir().unwrap();
-    let (id, path) = installed(&lab, &fake.socket, out.path(), None).await;
+    let (id, path) = installed(&lab, &fake.socket, out.path()).await;
     let invoker = || {
         std::sync::Arc::new(super::service_invoker::ServiceInvoker::new(
             &fake.socket,
@@ -3470,7 +3471,7 @@ async fn at_start_a_feed_at_both_places_refuses_the_start_naming_both() {
 async fn the_transcripts_feed_is_caught_whole() {
     let Some(mut rig) = rig().await else { return };
     let instance = weaver_connectors::link::service_transcript::INSTANCE;
-    let lines = weaver_connectors::link::service_transcript::numbered();
+    let lines = super::service_transcript_tests::numbered();
     rig.instance(instance).await;
     for (i, bytes) in lines.iter().enumerate() {
         rig.send(instance, i as u64 + 1, bytes).await;
@@ -3545,14 +3546,14 @@ async fn said_state(r: &mut Rig, id: u64, state: &str) {
 
 /// **A run that ends with no `unload` landed is read by `show`** (Spec
 /// 7.11): the feed's door outlives the run, so the run's `end` line asks,
-/// once, as a door's close asks below version 11, and the row reads what
-/// admin says. After an `unload` event the row is true already and nothing
-/// is asked, nor of an admin-con that states no `close_show`.
+/// once, and the row reads what admin
+/// says. After an `unload` event the row is true already and nothing
+/// is asked, nor of one whose ceiling does not grant `show`.
 ///
 /// Perturbations (each measured 2026-12-28): ask nothing at an `end`, and
 /// the row reads `active` of an agent that is gone; ask at every `end`, and
-/// a clean unload is asked after; ask whatever the hello stated, and the
-/// older admin-con is asked. Measured 2026-12-30: ask nothing at a clean
+/// a clean unload is asked after; ask whatever the ceiling grants, and
+/// the one without `show` is asked. Measured 2026-12-30: ask nothing at a clean
 /// `end` under an open `load`, and the agent is never known to be at rest.
 #[tokio::test]
 async fn a_run_that_ends_with_no_unload_is_read_by_show() {
@@ -3570,27 +3571,23 @@ async fn a_run_that_ends_with_no_unload_is_read_by_show() {
         let asked = |f: &&ToClient| matches!(f, ToClient::Verb { verb, .. } if verb == "show");
         seen.iter().filter(asked).count()
     };
-    let said = |capabilities: &[&str]| {
+    let said = |line: &str| {
         let FromClient::Hello { agent, plane, .. } = hello("karl") else {
             unreachable!()
         };
         FromClient::Hello {
             agent,
             plane,
-            tail: None,
-            ceiling: Some(vec!["show".into()]),
+            ceiling: Some(vec![line.into()]),
             door: Some(false),
             no_transfer: None,
             uid: None,
-            capabilities: Some(capabilities.iter().map(|c| c.to_string()).collect()),
+            capabilities: Some(vec![capability::FEED.into()]),
         }
     };
-    // An older admin-con, granted `show` and stating no `close_show`, is
-    // asked its admission's `show` alone.
+    // One whose ceiling does not grant `show` is asked none.
     dialled_again(&mut r).await;
-    r.fake.send(said(&[capability::FEED])).await;
-    let id = shown_asked(&mut r).await;
-    said_state(&mut r, id, "idle").await;
+    r.fake.send(said("load")).await;
     let mut bodies = vec![feed(I01), RUN.to_owned(), told(1, "r1", "turn.started")];
     bodies.push(END.to_owned());
     let lines = chain(1, ZEROS, &bodies);
@@ -3603,11 +3600,9 @@ async fn a_run_that_ends_with_no_unload_is_read_by_show() {
     assert_eq!(shows(&seen), 0, "{seen:?}");
     r.lab.wait_for(&r.karl.id, "active", row("active")).await;
 
-    // One that states it: a new connection, the feed where it was.
+    // One that is granted it: a new connection, the feed where it was.
     dialled_again(&mut r).await;
-    r.fake
-        .send(said(&[capability::FEED, capability::CLOSE_SHOW]))
-        .await;
+    r.fake.send(said("show")).await;
     let id = shown_asked(&mut r).await;
     said_state(&mut r, id, "active").await;
     r.instance(I01).await;
@@ -3685,7 +3680,6 @@ async fn an_event_whose_row_was_not_written_is_read_by_show() {
         .send(FromClient::Hello {
             agent,
             plane,
-            tail: None,
             ceiling: Some(vec!["show".into()]),
             door: Some(false),
             no_transfer: None,
@@ -3774,6 +3768,83 @@ async fn a_revocation_while_a_runs_end_is_read_closes_the_connection() {
         let show = matches!(&frame, ToClient::Verb { verb, .. } if verb == "show");
         assert!(!show, "a revoked connection is asked: {frame:?}");
     }
+}
+
+/// **A caught event's landing is bounded, and a close ends it** (Spec 7.11,
+/// 2.12): a write of the row that the store never answers is given up at the
+/// silence bound and made good by a `show`, the line stored whatever became of
+/// it; and a connection closed while one stands ends at once, never at the
+/// bound.
+///
+/// Perturbations: leave the landing without its bound, and no `show` comes;
+/// leave it deaf to the close, and the connection stands to the bound.
+#[tokio::test]
+async fn a_caught_landing_that_stalls_is_given_up_and_a_close_ends_it() {
+    let silence = Duration::from_secs(4);
+    let Some(lab) = Lab::open_with(silence).await else {
+        return;
+    };
+    let mut r = rig_over(lab, super::catch::AGENT_BYTES, 1 << 30).await;
+    r.lab.listener.set_close_reask(Duration::from_millis(100));
+    dialled_again(&mut r).await;
+    let mut said = hello("karl");
+    if let FromClient::Hello {
+        ceiling,
+        capabilities,
+        ..
+    } = &mut said
+    {
+        *ceiling = Some(vec!["show".into()]);
+        *capabilities = Some(vec![capability::FEED.into(), capability::CLOSE_SHOW.into()]);
+    }
+    r.fake.send(said).await;
+    let id = shown_asked(&mut r).await;
+    said_state(&mut r, id, "idle").await;
+    let turn = |seq: u64| {
+        format!(
+            r#""event":{{"kind":"turn.started","run":"r1","turn":"t-{seq}","sequence":{seq},"wall_ms":{},"payload":{{}}}}"#,
+            1_798_480_800_000_u64 + seq
+        )
+    };
+    let lines = chain(1, ZEROS, &[feed(I01), RUN.to_owned(), turn(1), turn(2)]);
+    r.instance(I01).await;
+    for (n, bytes) in (1..3).zip(&lines) {
+        r.send(I01, n, bytes).await;
+    }
+    r.stored(I01, 2).await;
+
+    let stalled = tokio::time::Instant::now();
+    r.lab.listener.stall_next_land();
+    r.send(I01, 3, &lines[2]).await;
+    let id = tokio::time::timeout(silence * 2, shown_asked(&mut r))
+        .await
+        .expect("the row that was not written is read by a show");
+    assert!(stalled.elapsed() >= silence - Duration::from_secs(1));
+    said_state(&mut r, id, "active").await;
+    r.lab
+        .wait_for(&r.karl.id, "active", |a| {
+            a.load_state.as_deref() == Some("active")
+        })
+        .await;
+    assert_eq!(r.feed().await.last_n, 3);
+
+    r.lab.listener.stall_next_land();
+    r.send(I01, 4, &lines[3]).await;
+    r.wait_feed("its fourth line", |f| f.last_n == 4).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let row = r.lab.agent(&r.karl.id).await;
+    let asked = tokio::time::Instant::now();
+    r.lab
+        .store
+        .revoke_credential(&row, Plane::Admin, Some("lab"))
+        .await
+        .unwrap();
+    while r.recv().await.is_some() {}
+    assert!(
+        asked.elapsed() < silence / 2,
+        "closed at once, not at the bound: {:?}",
+        asked.elapsed()
+    );
 }
 
 /// **A run keeps the first line that says its agent's state stopped** (Spec

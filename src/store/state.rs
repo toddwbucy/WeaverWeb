@@ -183,17 +183,6 @@ pub enum FromClaude {
     Misfit,
 }
 
-/// **One entry a seed sent**, in the order sent.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SeedEntry {
-    pub entry_id: String,
-    pub entry_version: i64,
-    pub draft_version: i64,
-    pub key: String,
-    pub sha256: String,
-    pub bytes: i32,
-}
-
 /// The agent's state lock, held to the transaction's end.
 pub(crate) async fn lock_state(
     tx: &mut Transaction<'_, Postgres>,
@@ -731,55 +720,6 @@ impl Store {
         act_on_held(&mut tx, held_id, "discarded", person, first).await?;
         commit_with_outcome(tx, DISCARD, self, first).await?;
         Ok(Wrote::Done(0))
-    }
-
-    /// **A seed's record**, written after its first record and before its
-    /// frame (Spec 6.4, 7.5): the prompt's saved version, digest and length,
-    /// and each entry sent, in the order sent. Never the prompt or a value.
-    pub async fn state_seed_record(
-        &self,
-        first: &str,
-        agent: &AgentId,
-        person: &str,
-        prompt: (i64, &str, i32),
-        entries: &[SeedEntry],
-    ) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            entries.len() <= ENTRIES_MOST,
-            "a seed sends at most {ENTRIES_MOST} entries"
-        );
-        let mut tx = self.begin().await?;
-        sqlx::query(
-            "INSERT INTO state_seed (first_record, agent_id, person_id, prompt_version, \
-             prompt_sha256, prompt_bytes, entries) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-        )
-        .bind(first)
-        .bind(agent.as_str())
-        .bind(person)
-        .bind(prompt.0)
-        .bind(prompt.1)
-        .bind(prompt.2)
-        .bind(entries.len() as i32)
-        .execute(&mut *tx)
-        .await?;
-        for (ordinal, e) in entries.iter().enumerate() {
-            sqlx::query(
-                "INSERT INTO state_seed_entry (first_record, ordinal, entry_id, entry_version, \
-                 draft_version, key, sha256, bytes) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-            )
-            .bind(first)
-            .bind(ordinal as i32)
-            .bind(&e.entry_id)
-            .bind(e.entry_version)
-            .bind(e.draft_version)
-            .bind(&e.key)
-            .bind(&e.sha256)
-            .bind(e.bytes)
-            .execute(&mut *tx)
-            .await?;
-        }
-        tx.commit().await?;
-        Ok(())
     }
 }
 

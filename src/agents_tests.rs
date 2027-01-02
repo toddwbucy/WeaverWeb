@@ -17,10 +17,9 @@ use tokio::net::TcpStream;
 use crate::admin_tests::{admin, form, hold, send_as, signed_in};
 use crate::host;
 use crate::link::authority::{Authority, client_tls};
-use crate::link::frames::{
-    FromClient, Plane, Position, Refusal as LinkRefusal, ToClient, capability,
-};
+use crate::link::frames::{FromClient, Plane, Refusal as LinkRefusal, ToClient, capability};
 use crate::link::listener::Listener;
+use crate::link::test_feed::{Feeding, is_of_the_feed, stating};
 use crate::passkeys_tests::{ORIGIN, app, authenticator, passkeys};
 use crate::sign_in_tests::rows;
 use crate::store::Store;
@@ -29,6 +28,7 @@ use crate::surfaces::admin::READ_HOLD;
 use crate::surfaces::agents::{HANDOVER_LIFETIME, HANDOVERS_HELD, Handover, Seams, routes};
 use crate::surfaces::gate;
 use crate::test_log::Captured;
+use crate::traceview::TraceEvent;
 
 /// A store of its own, an authority minted for the test, a listener over
 /// both, and the app with the agents surface mounted as the server mounts
@@ -152,6 +152,13 @@ async fn rig_on(handover: Handover, silence: Duration, two_doors: bool) -> Optio
     .await
     .unwrap();
     let mut cfg = server_config(dir.path(), listener.address());
+    std::fs::create_dir(&cfg.trace_store).unwrap();
+    let catching = crate::link::catch::Config {
+        dir: cfg.trace_store.clone(),
+        agent_bytes: crate::link::catch::AGENT_BYTES,
+        total_bytes: crate::link::catch::TOTAL_BYTES,
+    };
+    listener.catch_into(catching).await.unwrap();
     cfg.gate_listen = listener.data_address().map(|data| data.to_string());
     let cfg = Arc::new(cfg);
     let policy = gate::Policy {
@@ -507,6 +514,7 @@ pub(crate) struct Heartbeating {
     pub(crate) out: tokio::sync::mpsc::UnboundedSender<FromClient>,
     pub(crate) inbox: tokio::sync::mpsc::UnboundedReceiver<ToClient>,
     tasks: [tokio::task::JoinHandle<()>; 2],
+    feeding: Option<Feeding>,
 }
 
 impl Heartbeating {
@@ -516,10 +524,15 @@ impl Heartbeating {
 
     /// The next frame read, within five seconds.
     pub(crate) async fn recv(&mut self) -> Option<ToClient> {
-        tokio::time::timeout(Duration::from_secs(5), self.inbox.recv())
-            .await
-            .ok()
-            .flatten()
+        loop {
+            let frame = tokio::time::timeout(Duration::from_secs(5), self.inbox.recv())
+                .await
+                .ok()
+                .flatten()?;
+            if self.feeding.is_none() || !is_of_the_feed(&frame) {
+                return Some(frame);
+            }
+        }
     }
 }
 
@@ -536,6 +549,9 @@ impl Drop for Heartbeating {
 pub(crate) struct Connector {
     reader: BufReader<tokio::io::ReadHalf<tokio_rustls::client::TlsStream<TcpStream>>>,
     writer: tokio::io::WriteHalf<tokio_rustls::client::TlsStream<TcpStream>>,
+    /// Its feed, where its hello states one: the feed's own frames are then
+    /// passed over by every read.
+    feeding: Option<Feeding>,
 }
 
 impl Connector {
@@ -546,7 +562,8 @@ impl Connector {
     /// Dial on a client config, an admin plane declaring `ceiling`, as an
     /// admin-con of this build.
     pub(crate) async fn dial_with(config: &str, ceiling: &[&str]) -> Self {
-        Self::dial_stating(config, ceiling, false).await
+        let stated = Some(vec![capability::CLOSE_SHOW.to_owned()]);
+        Self::dial_saying(config, ceiling, stated, None).await
     }
 
     /// **Dial again until the listener admits**, past the teardown of a
@@ -555,9 +572,9 @@ impl Connector {
     /// `already_connected` (Spec 8), so a fixed wait before the dial races
     /// that teardown. Each such refusal is dialed again, for at most five
     /// seconds; the hello's answer is taken here.
-    pub(crate) async fn redial(config: &str, ceiling: &[&str], older: bool) -> Self {
-        let capabilities = (!older).then(|| vec![capability::CLOSE_SHOW.to_owned()]);
-        Self::redial_saying(config, ceiling, capabilities, None).await
+    pub(crate) async fn redial(config: &str, ceiling: &[&str]) -> Self {
+        let stated = Some(vec![capability::CLOSE_SHOW.to_owned()]);
+        Self::redial_saying(config, ceiling, stated, None).await
     }
 
     /// `redial`, with the hello's capabilities and `no_transfer` as given.
@@ -583,16 +600,12 @@ impl Connector {
         }
     }
 
-    async fn dial_stating(config: &str, ceiling: &[&str], older: bool) -> Self {
-        let capabilities = (!older).then(|| vec![capability::CLOSE_SHOW.to_owned()]);
-        Self::dial_saying(config, ceiling, capabilities, None).await
-    }
-
-    /// **Dial as an admin-con whose service speaks version 11** (Spec
-    /// 7.11, 8): its hello states `feed` beside `close_show`, its door
-    /// closed and no position, since the feed is the trace's way.
+    /// **Dial for a test of the feed itself** (Spec 7.11, 8): every frame the
+    /// server sends is read, the feed's own among them.
     pub(crate) async fn dial_feeding(config: &str, ceiling: &[&str]) -> Self {
-        Self::dial_hello(config, ceiling, true, None, None, None).await
+        let mut connector = Self::dial_with(config, ceiling).await;
+        connector.feeding = None;
+        connector
     }
 
     /// **Dial with the hello's capabilities and `no_transfer` as given**, an
@@ -603,18 +616,17 @@ impl Connector {
         capabilities: Option<Vec<String>>,
         no_transfer: Option<String>,
     ) -> Self {
-        Self::dial_hello(config, ceiling, false, capabilities, no_transfer, None).await
+        Self::dial_hello(config, ceiling, capabilities, no_transfer, None).await
     }
 
     /// **Dial as a gate-con that states the uid it runs as** (Spec 6.6, 8).
     pub(crate) async fn dial_gate_as(config: &str, uid: u32) -> Self {
-        Self::dial_hello(config, &[], false, None, None, Some(uid)).await
+        Self::dial_hello(config, &[], None, None, Some(uid)).await
     }
 
     async fn dial_hello(
         config: &str,
         ceiling: &[&str],
-        feeding: bool,
         capabilities: Option<Vec<String>>,
         no_transfer: Option<String>,
         uid: Option<u32>,
@@ -634,36 +646,31 @@ impl Connector {
             .await
             .expect("the handshake completes against the server the config pins");
         let (read, writer) = tokio::io::split(stream);
-        let mut connector = Self {
-            reader: BufReader::new(read),
-            writer,
-        };
         let plane = match field("plane").as_str() {
             "gate" => Plane::Gate,
             _ => Plane::Admin,
+        };
+        // **An admin-con that states anything states the feed**; one that
+        // states nothing is older than the server takes (Spec 8).
+        let capabilities = capabilities.filter(|_| plane == Plane::Admin).map(|c| {
+            let stated: Vec<&str> = c.iter().map(String::as_str).collect();
+            stating(&stated)
+        });
+        let mut connector = Self {
+            reader: BufReader::new(read),
+            writer,
+            feeding: capabilities.as_ref().map(|_| Feeding::of(&field("agent"))),
         };
         connector
             .send(FromClient::Hello {
                 agent: field("agent"),
                 plane,
-                tail: (!feeding).then(|| Position {
-                    generation: "g".into(),
-                    offset: 0,
-                    digest: "d".into(),
-                }),
                 ceiling: (plane == Plane::Admin)
                     .then(|| ceiling.iter().map(|v| (*v).to_owned()).collect()),
-                door: (plane == Plane::Admin).then_some(!feeding),
+                door: (plane == Plane::Admin).then_some(false),
                 no_transfer: no_transfer.filter(|_| plane == Plane::Admin),
                 uid,
-                capabilities: if feeding {
-                    Some(vec![
-                        capability::CLOSE_SHOW.to_owned(),
-                        capability::FEED.to_owned(),
-                    ])
-                } else {
-                    capabilities.filter(|_| plane == Plane::Admin)
-                },
+                capabilities,
             })
             .await;
         connector
@@ -677,6 +684,7 @@ impl Connector {
         let Self {
             mut reader,
             mut writer,
+            feeding,
         } = self;
         let (out, mut frames) = tokio::sync::mpsc::unbounded_channel::<FromClient>();
         let (read_tx, inbox) = tokio::sync::mpsc::unbounded_channel::<ToClient>();
@@ -718,6 +726,7 @@ impl Connector {
             out,
             inbox,
             tasks: [writing, reading],
+            feeding,
         }
     }
 
@@ -728,10 +737,53 @@ impl Connector {
         let _ = self.writer.flush().await;
     }
 
+    /// **An event of the agent's trace, sent as its feed sends it and
+    /// stored** (Spec 7.11). A frame of another matter read meanwhile stays
+    /// for the next read.
+    pub(crate) async fn trace(&mut self, event: &TraceEvent) {
+        self.trace_unread(event).await;
+        self.stored().await;
+    }
+
+    /// Until the last event sent is stored.
+    pub(crate) async fn stored(&mut self) {
+        loop {
+            let frame = tokio::time::timeout(Duration::from_secs(5), self.read_frame());
+            let frame = frame.await.ok().flatten().expect("the line is stored");
+            let feeding = self.feeding.as_mut().expect("the connector feeds");
+            if feeding.stored(&frame) {
+                return;
+            }
+            if !is_of_the_feed(&frame) {
+                feeding.kept.push_back(frame);
+            }
+        }
+    }
+
+    /// As [`trace`](Self::trace), nothing read after it.
+    pub(crate) async fn trace_unread(&mut self, event: &TraceEvent) {
+        let feeding = self.feeding.as_mut().expect("the connector feeds");
+        for frame in feeding.frames(event) {
+            self.send(frame).await;
+        }
+    }
+
     /// **The next frame, on no clock of the test's**, or `None` where the
     /// server closed the connection: for a caller that waits on a signal of
     /// its own beside it.
     pub(crate) async fn read(&mut self) -> Option<ToClient> {
+        loop {
+            if let Some(kept) = self.feeding.as_mut().and_then(|f| f.kept.pop_front()) {
+                return Some(kept);
+            }
+            match self.read_frame().await {
+                Some(frame) if self.feeding.is_some() && is_of_the_feed(&frame) => {}
+                other => return other,
+            }
+        }
+    }
+
+    async fn read_frame(&mut self) -> Option<ToClient> {
         let mut line = String::new();
         match self.reader.read_line(&mut line).await {
             Ok(0) | Err(_) => None,
@@ -745,11 +797,8 @@ impl Connector {
     }
 
     pub(crate) async fn recv(&mut self) -> Option<ToClient> {
-        let mut line = String::new();
-        match tokio::time::timeout(Duration::from_secs(5), self.reader.read_line(&mut line)).await {
-            Ok(Ok(0)) | Err(_) | Ok(Err(_)) => None,
-            Ok(Ok(_)) => serde_json::from_str(line.trim_end()).ok(),
-        }
+        let read = tokio::time::timeout(Duration::from_secs(5), self.read());
+        read.await.ok().flatten()
     }
 
     /// **Every frame the server sends within `within`, and whether it closed
@@ -765,7 +814,9 @@ impl Connector {
                 Err(_) => return (frames, false),
                 Ok(Ok(0)) | Ok(Err(_)) => return (frames, true),
                 Ok(Ok(_)) => {
-                    if let Ok(frame) = serde_json::from_str(line.trim_end()) {
+                    if let Ok(frame) = serde_json::from_str(line.trim_end())
+                        && (self.feeding.is_none() || !is_of_the_feed(&frame))
+                    {
                         frames.push(frame);
                     }
                 }
@@ -2709,23 +2760,16 @@ async fn a_register_asked_before_a_revocation_landed_is_refused() {
     rig.register(&session, "box-a", "karl").await;
 }
 
-/// The next frame admin-con receives, past any acknowledgement.
+/// The next frame admin-con receives.
 pub(crate) async fn next_frame(c: &mut Connector) -> ToClient {
-    loop {
-        match c.recv().await {
-            Some(ToClient::Ack { .. }) => {}
-            Some(frame) => return frame,
-            None => panic!("no frame reached admin-con"),
-        }
+    match c.recv().await {
+        Some(frame) => frame,
+        None => panic!("no frame reached admin-con"),
     }
 }
 
-/// No frame but acknowledgements reaches admin-con within its bound.
+/// No frame reaches admin-con within its bound.
 pub(crate) async fn nothing_asked(c: &mut Connector) {
-    while let Some(frame) = c.recv().await {
-        assert!(
-            matches!(frame, ToClient::Ack { .. }),
-            "a frame left the server: {frame:?}"
-        );
-    }
+    let frame = c.recv().await;
+    assert!(frame.is_none(), "{frame:?}");
 }

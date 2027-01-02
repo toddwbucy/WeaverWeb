@@ -50,7 +50,7 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use tokio_stream::StreamExt;
 
-use crate::adapters::gate::request_line;
+use crate::adapters::gate::{Request, request_line};
 use crate::fault::Fault;
 use crate::link::listener::{Act, Asker, Enqueued, Listener, TurnError, TurnText, VerbError};
 use crate::link::register::{Agent, CredentialState};
@@ -893,20 +893,12 @@ impl RunView {
     /// everything again. **An offered verb that admin's state table refuses
     /// in the row's last reading carries a warning** and stays offered
     /// ("warn, do not refuse").
-    /// `asks_show_at_close` is the listener's word on the live admin
-    /// connection ([`Listener::asks_show_at_close`]).
-    fn of(
-        row: &Agent,
-        granted: &std::collections::BTreeSet<String>,
-        asks_show_at_close: Option<bool>,
-    ) -> RunView {
+    fn of(row: &Agent, granted: &std::collections::BTreeSet<String>) -> RunView {
         let ceiling = live_ceiling(row);
         let read = if !ceiling.iter().any(|c| c == "show") {
             CloseRead::OutsideCeiling
-        } else if asks_show_at_close == Some(true) {
-            CloseRead::Show
         } else {
-            CloseRead::NotAsked
+            CloseRead::Show
         };
         // **A state by event under a door that closed after it** (Spec
         // 2.12): the load state, the warnings and the constituents read
@@ -1056,6 +1048,9 @@ pub(crate) struct PlaneView {
     pub(crate) detail: String,
 }
 
+/// An appliance that the server does not take any more (Spec 8).
+pub(crate) const TOO_OLD: &str = "its appliance is older than this server takes: update the appliance, and the agent connects again";
+
 /// **An agent's two connectors** (Spec 2.14): a live connection's last
 /// frame read, any frame, heartbeats included, from the listener's memory;
 /// a plane down since its link state last changed, where the row knows it;
@@ -1093,6 +1088,8 @@ pub(crate) fn planes_of(listener: &Listener, row: &Agent) -> Vec<PlaneView> {
             .flatten();
         let detail = if credential.state != CredentialState::Live {
             "its credential is not live".to_owned()
+        } else if plane == Plane::Admin && listener.too_old(&row.agent_id) {
+            TOO_OLD.to_owned()
         } else if let Some(heard) = heard {
             format!("last heard {} s ago", heard.as_secs())
         } else {
@@ -1303,7 +1300,7 @@ async fn agent_run(store: Store, seams: &Seams, headers: HeaderMap, agent: Strin
         Ok(granted) => granted,
         Err(e) => return fault(e),
     };
-    let mut run = RunView::of(&row, &granted, seams.asker.asks_show_at_close(&id));
+    let mut run = RunView::of(&row, &granted);
     run.loaded = seams.asker.run_loaded(&id).unwrap_or_default();
     run.parts = match parts_said(&store, &id).await {
         Ok(parts) => parts,
@@ -1487,11 +1484,7 @@ async fn page(store: Store, seams: &Seams, headers: HeaderMap, agent: String) ->
             version: a.version,
         })
         .collect();
-    let mut run = RunView::of(
-        &row,
-        &granted,
-        seams.asker.asks_show_at_close(&row.agent_id),
-    );
+    let mut run = RunView::of(&row, &granted);
     run.loaded = seams.asker.run_loaded(&id).unwrap_or_default();
     run.parts = match parts_said(&store, &id).await {
         Ok(parts) => parts,
@@ -1755,6 +1748,15 @@ pub(super) fn refusal_status(refused: &VerbError) -> StatusCode {
     }
 }
 
+/// Whether the gate's line cannot hold a message of this text.
+pub(super) fn past_the_line(text: &str) -> bool {
+    let request = Request {
+        text: text.to_owned(),
+        ..Request::default()
+    };
+    request_line(&request).is_err()
+}
+
 fn refusal_words(refused: &VerbError, turn: bool) -> String {
     match (refused, turn) {
         (VerbError::NotConnected, true) => {
@@ -1962,7 +1964,7 @@ pub(super) async fn asked(
                 "a turn needs its text".to_owned(),
             ));
         }
-        Asking::Turn(text) if request_line(text).is_err() => {
+        Asking::Turn(text) if past_the_line(text) => {
             return Err(refusal_of(
                 StatusCode::BAD_REQUEST,
                 "the turn is longer than the gate's line bound".to_owned(),

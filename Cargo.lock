@@ -3078,7 +3078,7 @@ dependencies = [
 [[package]]
 name = "weaver-connectors"
 version = "0.1.0"
-source = "git+https://github.com/toddwbucy/WeaverAgent?rev=f79b1f26ce4d5a541bd97f6f5f92ec8849978690#f79b1f26ce4d5a541bd97f6f5f92ec8849978690"
+source = "git+https://github.com/toddwbucy/WeaverAgent?rev=37bf705119f9a886c1ef2bc223c3284a1a0150a9#37bf705119f9a886c1ef2bc223c3284a1a0150a9"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3109,7 +3109,7 @@ dependencies = [
 [[package]]
 name = "weaver-link"
 version = "0.1.0"
-source = "git+https://github.com/toddwbucy/WeaverAgent?rev=f79b1f26ce4d5a541bd97f6f5f92ec8849978690#f79b1f26ce4d5a541bd97f6f5f92ec8849978690"
+source = "git+https://github.com/toddwbucy/WeaverAgent?rev=37bf705119f9a886c1ef2bc223c3284a1a0150a9#37bf705119f9a886c1ef2bc223c3284a1a0150a9"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

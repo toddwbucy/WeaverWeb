@@ -13,7 +13,7 @@ use crate::analysis_plan_tests::THIRD;
 use crate::analysis_press_tests::{answered, form_of};
 use crate::analysis_tab_tests::{holds, lacks, page, turn};
 use crate::host;
-use crate::link::frames::{FromClient, Position, ToClient};
+use crate::link::frames::ToClient;
 use crate::passkeys_tests::authenticator;
 use crate::replay_ask::Named;
 use crate::replay_ask_tests::{
@@ -179,17 +179,7 @@ async fn line(o: &mut Operated, seq: u64, session: &str, kind: &str, payload: Va
         raw: json!({"kind": kind, "session": session, "run": run, "turn": turn, "wall_ms": 1, "payload": payload}),
         replayed: false,
     };
-    let position = Position {
-        generation: "g-1".into(),
-        offset: 100 * seq,
-        digest: "d".into(),
-    };
-    let frame = FromClient::Event {
-        position,
-        replayed: false,
-        event,
-    };
-    o.admin_con.send(frame).await;
+    o.admin_con.trace_unread(&event).await;
 }
 
 /// **The page asks before it unloads, tells each step once it happened, and
@@ -422,6 +412,8 @@ async fn the_conversation_in_progress_can_be_replayed() {
         }
     }
     stands_as(&o, &whole).await;
+    // A replay refused meanwhile says why in this wait.
+    until(&o, "The model moves into the graphics cards.").await;
     let (ask, session, _) = ask_of(&mut o).await;
     says(
         &mut o,
@@ -452,14 +444,24 @@ async fn the_conversation_in_progress_can_be_replayed() {
     asks_nothing(&mut o).await;
 }
 
-/// The marked conversation's trace is `text`, committed.
+/// **The marked conversation's trace is `text`, committed**, and a reader at
+/// work meanwhile finds the old file whole or the new one, as it does over the
+/// server's own writer, which only adds to a trace. A file emptied and written
+/// again holds less than its row says for a moment, and a replay that waits for
+/// the trace's end is refused for good where it reads it then.
+///
+/// Perturbation: empty the file and write it again 300 ms later, and
+/// `the_conversation_in_progress_can_be_replayed` turns red (measured
+/// 2027-01-02).
 async fn stands_as(o: &Operated, text: &str) {
     let folder = o
         .rig
         .trace_store()
         .join(&o.karl)
         .join("tf-00000000000000f1");
-    std::fs::write(folder.join("run-3.ndjson"), text).unwrap();
+    let next = folder.join("run-3.next");
+    std::fs::write(&next, text).unwrap();
+    std::fs::rename(&next, folder.join("run-3.ndjson")).unwrap();
     sqlx::query("UPDATE trace.run SET file_bytes = $1 WHERE run_id = $2")
         .bind(text.len() as i64)
         .bind(THIRD)

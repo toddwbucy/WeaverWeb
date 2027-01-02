@@ -45,8 +45,8 @@ Weaver-Web has three inputs and no others:
   page where the person's grants and the connection's ceiling carry it) and the agent's
   trace. Contract: `weaver-admin-operator-contract`. Reached only through **admin-con**,
   which asks the weaver-admin service on the box's local socket for the grants, the verbs, the
-  trace and the admin log (Spec 7.2). From the contract's version 11 the trace is the
-  service's feed, which this server keeps (Spec 7.11); below it, the relay's.
+  trace and the admin log (Spec 7.2). The trace is the service's feed, which this server keeps (Spec
+  7.11). An appliance below the contract's version 11 is refused, and its page says to update it.
 - **weaver-analysis** reads the diagnostic record and sends finished records here: a
   per-position series (turn, ordinal, token, entropy, surprisal) and a per-generation summary.
   Contract: `weaver-analysis-web-contract`. They land in this repository's own Postgres store.
@@ -224,8 +224,8 @@ cargo run -- --config <config.toml> role set <observer|operator> [<verb>...]
   `analysis_plan.rs` says whether a turn marked Replay can be replayed, and nothing starts one.
 - **Single test:** `cargo test --lib store::read::tests::<name>`. Add `-- --nocapture` to see
   skip notices.
-- **Compile-fail pins** are doctests in `src/store/key.rs` and `src/store/experiment.rs`. Run
-  them with `cargo test --doc`.
+- **Compile-fail pins** are doctests, in `src/store/key.rs`, `src/link/listener.rs` and
+  `src/hugging_face/pull.rs`. Run them with `cargo test --doc`.
 - **Startup acceptance** (`tests/startup.rs`) is `#[ignore]`d. It spawns the real binary and
   needs `curl` plus a **never-migrated** disposable database:
   `DATABASE_URL=... cargo test --test startup -- --ignored`.
@@ -289,40 +289,22 @@ cargo run -- --config <config.toml> role set <observer|operator> [<verb>...]
 - **admin-con** reads the file `register` wrote plus `key_file` and one box fact with no
   default, `admin_socket` (the weaver-admin service's socket, absolute; absent with no agent
   laid, when the ceiling is empty, nothing is asked and no admin log is read), and optional
-  `models_dir` (where a model transfer lays files), `local_address`, `backfill_bytes` (1 MiB,
-  at most 256 MiB, the tail relayed after a server restart and what an opening holds to replay
-  without reading again), `verb_bound_secs` (960, set above the box's load bound),
-  `check_bound_secs` (7200, the model's check) and `stop_grace_secs` (1080, the load bound,
-  the unload bound and a margin). A config naming the retired `trace_socket`, `weaver_admin`
-  or `admin_log` is refused. Same trust rule as gate-con's. It reads `admin.log` through the
-  service (`link::admin_log`). It reads the trace through the service too: at the contract's
-  version 11 as the feed (`link::feed`, `link::feed_door`), and below it through the relay
-  (`link::relay`: one request line, the header's identity, the whole-record digest). On the
-  relay it reports the trace door in its hello and in `door` frames, takes every opening as an
-  admission of the trace (boundary at the first position at or past the header's `length`, or
-  at the relay's first heartbeat under a header naming none, an earlier heartbeat or the
-  read's deadline ending it sooner; then replay, `show`, `caught_up`; only while no invocation
-  is in flight), drains to a heartbeat before a verb, and relays with replay and marked
-  discontinuities. It asks verbs through `link::service_invoker` (over `link::admin_service`),
-  one control connection per ask, the hello's ceiling from the service's `grants`; after a
-  verb's connection drops, but for a `show`, it asks the service `run` for what came of it,
-  holding admin-con's one invocation slot, across reconnections, until the run is settled or
-  can no longer be read. **A conduit** (Spec 2.14,
-  ruling 3, of 2026-10-14): an orderly stop waits for that slot within the grace and invokes
-  nothing, `unload` granted or not, and admin-con parses no refusal class of admin's. **The
-  trace header's `length`** (`toddwbucy/WeaverAgent#174`, read as optional so one admin-con
-  serves an older relay too) is the measure of an opening's boundary, from which the
-  backfill's start is taken (the first record boundary within `backfill_bytes` of it); the
-  drain before a verb stays on the heartbeat, since the contract places a reader's own act by
-  the trace's events and never by the length. A writer that never idles gives the relay no
-  heartbeat, so under a header naming no length an opening takes its boundary when its read's
-  deadline passes, 25 s after its start (the 30 s opening bound less the 5 s reserved for
-  verifying the server's position), and a
-  drain invokes at 10 s (`BOUNDARY_BOUND`, `VERIFY_RESERVE`, `DRAIN_BOUND`;
-  `toddwbucy/WeaverAgent#88`). Its tests run it against the real listener, a fake relay
-  (`link::fake_relay`) serving a temporary trace file and a fake service (`link::fake_service`)
-  (`link::admin_con_tests`, `link::service_invoker_tests`, `link::feed_tests`); no test reaches
-  an agent or a real service.
+  `models_dir` (where a model transfer lays files), `local_address`, `verb_bound_secs` (1080, set
+  above the box's load bound), `check_bound_secs` (7200, the model's check) and `stop_grace_secs`
+  (1200, the load bound, the unload bound and a margin). A config naming the retired `trace_socket`,
+  `weaver_admin` or `admin_log` is refused. Same trust rule as gate-con's. It reads `admin.log`
+  through the service (`link::admin_log`). It reads the trace through the service too, as the feed
+  (`link::feed`, `link::feed_door`), and reports the feed's door in `door` frames. Its hello always
+  says the door is closed. Before a verb it drains the feed until the service says it is idle, for
+  10 s at most (`DRAIN_BOUND`). It asks verbs through `link::service_invoker` (over
+  `link::admin_service`), one control connection per ask, the hello's ceiling from the service's
+  `grants`; after a verb's connection drops, but for a `show`, it asks the service `run` for what
+  came of it, holding admin-con's one invocation slot, across reconnections, until the run is
+  settled or can no longer be read. **A conduit** (Spec 2.14, ruling 3, of 2026-10-14): an orderly
+  stop waits for that slot within the grace and invokes nothing, `unload` granted or not, and
+  admin-con parses no refusal class of admin's. Its tests run it against the real listener, a fake
+  service (`link::fake_service`) (`link::admin_con_tests`, `link::service_invoker_tests`,
+  `link::feed_tests`); no test reaches an agent or a real service.
 - **Register verbs** answer one JSON object on stdout with the exit status agreeing, the shape
   `weaver-admin` uses. `revoke` closes a live connection in a running server through the
   store's notification channel; nothing else links the verb's process to the server's.
@@ -446,9 +428,7 @@ cargo run -- --config <config.toml> role set <observer|operator> [<verb>...]
 - `src/store/` is Postgres through `sqlx` runtime queries, not compile-time macros.
   `Store::connect` applies `migrations/` at startup. sqlx checksums every applied migration, so
   editing a migration that has already run makes the server refuse to start on that database.
-  `read.rs` and `plan.rs` hold the six reads. `key.rs` holds typed identities (`RunId`,
-  `TurnId`, `PositionKey`, `ArmId`, `PlanId`). `experiment.rs` holds staged and registered
-  experiments; a registered one is immutable by type.
+  `read.rs` holds the Record page's read. `key.rs` holds typed identities (`AgentId`, `RunId`).
 - `src/surfaces/` holds the browser surfaces: Record, enrollment, sign-in, one's own
   passkeys, reading an agent and its pages, a setup's Pair and Adapter pages, the Workbench, and the
   admin's
@@ -489,25 +469,22 @@ connectors build against (`frames.rs`). The seed's one dialed link, `wire.rs` an
 the program over `link::gate_con`, relaying through `adapters/gate.rs`, on the
 shared client half `link::client` (dial, verify, hello, heartbeat, bounded reads and writes,
 the reconnect policy of Spec 8). **admin-con landed on 2026-10-02** (act 6):
-the program over `link::admin_con`: the replay and `caught_up`, and the verb
-plane, one verb at a time with its answer placed at the invocation, behind an `Invoker`.
-**The sudo invoker landed in act 9a** (#17): `link::sudo_invoker` and the process-wide
-slot; act 12 made the orderly stop invoke nothing. On the operator's rulings of 2026-11-26
-that invoker left for the client of the weaver-admin service (`link::service_invoker`), and
-the slot stands. **The relay client replaced the file tailer in act 9b**
-(#17): `link::relay`, the door and its openings. The listener holds each connection's
-ceiling, asks `show` only where it is granted and at every opening of the door,
-each `show` audited as the server's (its first record committed before the frame, the
-outcome naming it at the answer; the server asks `show` only, PR 6b1); every frame on
-either plane, verb or turn, now has its first record before it (6b2, 6c), and records
-the ceiling and the load state's source on the row (migration `0011`), the tuple's own source
-(`0012`, since a turn moves the state and not the tuple), and the run's constituents from
-`show` and the trace door's state (`0013`); `0010` through `0013` are frozen. A `show`
-answering `in_transition` claims no state: the row keeps its last state and tuple and
-records the transition beside them (`in_transition_at`, migration `0021`, its constituents
-in `constituents`), ended only by a `show` answering `state` or a live load or unload, a
-turn's events keeping it. `traceview.rs` keeps the rings, the listener's live window; its seed
-tailer and `lifecycle.rs` (which ran the verbs through sudo) left the tree.
+the program over `link::admin_con`: the feed and the verb plane, one verb at a time with its answer
+placed at the invocation, behind an `Invoker`. **The sudo invoker landed in act 9a** (#17):
+`link::sudo_invoker` and the process-wide slot; act 12 made the orderly stop invoke nothing. On the
+operator's rulings of 2026-11-26 that invoker left for the client of the weaver-admin service
+(`link::service_invoker`), and the slot stands. The listener holds each connection's ceiling, asks
+`show` only where it is granted and at every opening of the door, each `show` audited as the
+server's (its first record committed before the frame, the outcome naming it at the answer; the
+server asks `show` only, PR 6b1); every frame on either plane, verb or turn, now has its first
+record before it (6b2, 6c), and records the ceiling and the load state's source on the row
+(migration `0011`), the tuple's own source (`0012`, since a turn moves the state and not the tuple),
+and the run's constituents from `show` and the trace door's state (`0013`); `0010` through `0013`
+are frozen. A `show` answering `in_transition` claims no state: the row keeps its last state and
+tuple and records the transition beside them (`in_transition_at`, migration `0021`, its constituents
+in `constituents`), ended only by a `show` answering `state` or a live load or unload, a turn's
+events keeping it. `traceview.rs` keeps the rings, the listener's live window; its seed tailer and
+`lifecycle.rs` (which ran the verbs through sudo) left the tree.
 
 `deploy/` was left out of the fresh root because it held box paths and a sudoers rule, both
 of which the hard boundaries forbid.

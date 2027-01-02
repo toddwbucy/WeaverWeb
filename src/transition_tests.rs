@@ -8,13 +8,11 @@ use serde_json::json;
 
 use crate::admin_tests::send_as;
 use crate::agents_tests::Connector;
-use crate::link::frames::{FromClient, Position, Principal, Refusal, ToClient};
+use crate::link::frames::{FromClient, Principal, Refusal, ToClient};
 use crate::link::register::Agent;
 use crate::store::AgentId;
 use crate::traceview::TraceEvent;
-use crate::verbs_tests::{
-    Operated, answer, operated, operated_with, readmitted_older_admin, take_verb,
-};
+use crate::verbs_tests::{Operated, answer, operated, operated_with, take_verb};
 
 /// The server asks `show` of karl, and admin-con answers it with `object`
 /// and `exit`; the row as it stands after.
@@ -131,15 +129,7 @@ async fn a_live_unload_ends_a_transition() {
     };
     let row = shown(&mut o, json!({"kind": "in_transition"}), 0).await;
     assert!(row.in_transition_at.is_some());
-    o.admin_con
-        .send(FromClient::Event {
-            position: Position {
-                generation: "g-1".into(),
-                offset: 100,
-                digest: "d".into(),
-            },
-            replayed: false,
-            event: TraceEvent {
+    o.admin_con.trace_unread(&TraceEvent {
                 seq: 1,
                 mark: None,
                 run: Some("run-1".into()),
@@ -147,9 +137,7 @@ async fn a_live_unload_ends_a_transition() {
                 kind: Some("unload".into()),
                 raw: json!({"kind": "unload", "run": "run-1", "wall_ms": 1, "payload": {"forced": false}}),
                 replayed: false,
-            },
-        })
-        .await;
+            }).await;
     let id: AgentId = o.karl.parse().unwrap();
     let until = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
@@ -200,7 +188,7 @@ async fn an_admission_meeting_a_transition_completes() {
         ..
     } = o;
     drop(admin_con);
-    let mut c = Connector::redial(&admin_config, &["show"], false).await;
+    let mut c = Connector::redial(&admin_config, &["show"]).await;
     let ask = match c.recv().await {
         Some(ToClient::Verb { id, verb, .. }) if verb == "show" => id,
         other => panic!("expected the admission's show, got {other:?}"),
@@ -241,23 +229,15 @@ async fn an_admission_meeting_a_transition_completes() {
 }
 
 /// A live trace event of `kind` at `seq`.
-fn live(seq: u64, kind: &str) -> FromClient {
-    FromClient::Event {
-        position: Position {
-            generation: "g-1".into(),
-            offset: seq * 100,
-            digest: format!("d{seq}"),
-        },
+fn live(seq: u64, kind: &str) -> TraceEvent {
+    TraceEvent {
+        seq,
+        mark: None,
+        run: Some("run-1".into()),
+        turn: Some("t-1".into()),
+        kind: Some(kind.into()),
+        raw: json!({"kind": kind, "run": "run-1", "wall_ms": seq, "payload": {}}),
         replayed: false,
-        event: TraceEvent {
-            seq,
-            mark: None,
-            run: Some("run-1".into()),
-            turn: Some("t-1".into()),
-            kind: Some(kind.into()),
-            raw: json!({"kind": kind, "run": "run-1", "wall_ms": seq, "payload": {}}),
-            replayed: false,
-        },
     }
 }
 
@@ -292,9 +272,9 @@ async fn a_turns_close_keeps_the_transition_and_the_unload_ends_it() {
     };
     let row = shown(&mut o, json!({"kind": "in_transition"}), 0).await;
     let since = row.in_transition_at.expect("a transition stands");
-    o.admin_con.send(live(1, "turn.started")).await;
+    o.admin_con.trace_unread(&live(1, "turn.started")).await;
     wait_row(&o, "active", |r| r.load_state.as_deref() == Some("active")).await;
-    o.admin_con.send(live(2, "turn.closed")).await;
+    o.admin_con.trace_unread(&live(2, "turn.closed")).await;
     let row = wait_row(&o, "idle", |r| {
         r.load_state.as_deref() == Some("idle") && r.state_source.as_deref() == Some("event")
     })
@@ -305,7 +285,7 @@ async fn a_turns_close_keeps_the_transition_and_the_unload_ends_it() {
         "the turn keeps the transition"
     );
     assert!(page(&o).await.contains("another command is in progress"));
-    o.admin_con.send(live(3, "unload")).await;
+    o.admin_con.trace_unread(&live(3, "unload")).await;
     let row = wait_row(&o, "unloaded", |r| {
         r.load_state.as_deref() == Some("unloaded")
     })
@@ -507,11 +487,9 @@ async fn the_run_panes_re_read_by_themselves() {
 }
 
 /// A live trace event of `kind` at `seq`, dated `wall_ms`.
-fn live_at(seq: u64, kind: &str, wall_ms: i64) -> FromClient {
+fn live_at(seq: u64, kind: &str, wall_ms: i64) -> TraceEvent {
     let mut event = live(seq, kind);
-    if let FromClient::Event { event, .. } = &mut event {
-        event.raw["wall_ms"] = json!(wall_ms);
-    }
+    event.raw["wall_ms"] = json!(wall_ms);
     event
 }
 
@@ -544,7 +522,9 @@ async fn a_state_by_event_under_a_closed_door_says_so() {
     )
     .await;
     let state_ms = chrono::Utc::now().timestamp_millis();
-    o.admin_con.send(live_at(1, "turn.closed", state_ms)).await;
+    o.admin_con
+        .trace_unread(&live_at(1, "turn.closed", state_ms))
+        .await;
     wait_row(&o, "idle by the turn's close", |r| {
         r.state_source.as_deref() == Some("event")
     })
@@ -554,7 +534,6 @@ async fn a_state_by_event_under_a_closed_door_says_so() {
         .send(FromClient::Door {
             open: false,
             wall_ms: door_ms as u64,
-            tail: None,
         })
         .await;
     let row = wait_row(&o, "the door closed", |r| r.trace_door == Some(false)).await;
@@ -615,7 +594,7 @@ async fn a_state_by_event_under_a_closed_door_without_show_says_nothing_reads_it
         return;
     };
     // admin-con reconnects declaring a ceiling without `show`: its
-    // admission asks nothing and completes at `caught_up`.
+    // admission asks nothing and completes at its hello.
     let Operated {
         rig,
         karl,
@@ -628,8 +607,7 @@ async fn a_state_by_event_under_a_closed_door_without_show_says_nothing_reads_it
         admin_con,
     } = o;
     drop(admin_con);
-    let mut c = Connector::redial(&admin_config, &["load", "save-point"], false).await;
-    c.send(FromClient::CaughtUp).await;
+    let c = Connector::redial(&admin_config, &["load", "save-point"]).await;
     let mut o = Operated {
         rig,
         karl,
@@ -647,7 +625,9 @@ async fn a_state_by_event_under_a_closed_door_without_show_says_nothing_reads_it
     })
     .await;
     let state_ms = chrono::Utc::now().timestamp_millis();
-    o.admin_con.send(live_at(1, "turn.closed", state_ms)).await;
+    o.admin_con
+        .trace_unread(&live_at(1, "turn.closed", state_ms))
+        .await;
     wait_row(&o, "idle by the turn's close", |r| {
         r.state_source.as_deref() == Some("event")
     })
@@ -656,10 +636,13 @@ async fn a_state_by_event_under_a_closed_door_without_show_says_nothing_reads_it
         .send(FromClient::Door {
             open: false,
             wall_ms: (state_ms + 40) as u64,
-            tail: None,
         })
         .await;
-    let row = wait_row(&o, "the door closed", |r| r.trace_door == Some(false)).await;
+    let row = wait_row(&o, "the door closed", |r| {
+        // The hello said its door closed before the turn.
+        r.trace_door == Some(false) && r.trace_door_at.unwrap().timestamp_millis() == state_ms + 40
+    })
+    .await;
     let state_at = to_the_ms(row.load_state_at.unwrap());
     let door_at = to_the_ms(row.trace_door_at.unwrap());
     let shown_page = page(&o).await;
@@ -687,16 +670,13 @@ async fn read_unhurried(c: &mut Connector, what: &str) -> Option<ToClient> {
 /// have bounds of the server's, whose sum may pass any short wait, and the
 /// server closes a connection that it leaves without a frame.
 async fn take_verb_unhurried(c: &mut Connector) -> (u64, String, Principal) {
-    loop {
-        match read_unhurried(c, "a verb").await {
-            Some(ToClient::Verb {
-                id,
-                verb,
-                principal,
-            }) => return (id, verb, principal),
-            Some(ToClient::Ack { .. }) => {}
-            other => panic!("expected a verb frame, got {other:?}"),
-        }
+    match read_unhurried(c, "a verb").await {
+        Some(ToClient::Verb {
+            id,
+            verb,
+            principal,
+        }) => (id, verb, principal),
+        other => panic!("expected a verb frame, got {other:?}"),
     }
 }
 
@@ -723,7 +703,6 @@ async fn a_close_re_ask_never_stretches_the_silence_bound() {
         .send(FromClient::Door {
             open: false,
             wall_ms: chrono::Utc::now().timestamp_millis() as u64,
-            tail: None,
         })
         .await;
     let (ask, verb, _) = take_verb_unhurried(&mut o.admin_con).await;
@@ -773,7 +752,9 @@ async fn a_transition_read_after_the_close_takes_no_line_on_the_warning_or_the_c
         return;
     };
     let state_ms = chrono::Utc::now().timestamp_millis();
-    o.admin_con.send(live_at(1, "turn.closed", state_ms)).await;
+    o.admin_con
+        .trace_unread(&live_at(1, "turn.closed", state_ms))
+        .await;
     wait_row(&o, "idle by the turn's close", |r| {
         r.state_source.as_deref() == Some("event")
     })
@@ -782,7 +763,6 @@ async fn a_transition_read_after_the_close_takes_no_line_on_the_warning_or_the_c
         .send(FromClient::Door {
             open: false,
             wall_ms: (state_ms + 40) as u64,
-            tail: None,
         })
         .await;
     let (ask, verb, _) = take_verb(&mut o.admin_con).await;
@@ -839,120 +819,4 @@ async fn a_transition_read_after_the_close_takes_no_line_on_the_warning_or_the_c
         )),
         "{shown_page}"
     );
-}
-
-/// karl's admin-con admitted again as one older than the first capability
-/// (Spec 8): its hello states none, its ceiling `ceiling`.
-async fn readmitted_older(o: Operated, ceiling: &[&str]) -> Operated {
-    let Operated {
-        rig,
-        karl,
-        gate_config,
-        admin_config,
-        ada,
-        ada_session,
-        bea,
-        bea_session,
-        admin_con,
-    } = o;
-    drop(admin_con);
-    let admin_con = readmitted_older_admin(&admin_config, ceiling).await;
-    let o = Operated {
-        rig,
-        karl,
-        gate_config,
-        admin_config,
-        ada,
-        ada_session,
-        bea,
-        bea_session,
-        admin_con,
-    };
-    wait_row(&o, "the older admin-con admitted", |r| {
-        r.admin.connected && r.state_source.as_deref() == Some("show")
-    })
-    .await;
-    o
-}
-
-/// **An admin-con older than the first capability is asked no `show` at a
-/// close** (Spec 7.2, 8; Codex on #113): its hello states no `close_show`,
-/// so its opening hold may take a close's `show` and never end. The close
-/// lands the door's state alone, as before the close's `show` existed, and
-/// the connection stands: read for two seconds, far under the rig's silence
-/// bound, with no verb and no close.
-///
-/// Perturbations: ask the close's `show` whatever the hello says, and a
-/// `show` reaches the older admin-con at the close; close the older
-/// admin-con's connection at the close, and the read finds it closed.
-#[tokio::test]
-async fn an_admin_con_stating_no_capability_is_asked_no_show_at_a_close() {
-    let Some(o) = operated(&["show", "load", "save-point"]).await else {
-        return;
-    };
-    let mut o = readmitted_older(o, &["show", "load", "save-point"]).await;
-    o.admin_con
-        .send(FromClient::Door {
-            open: false,
-            wall_ms: chrono::Utc::now().timestamp_millis() as u64,
-            tail: None,
-        })
-        .await;
-    wait_row(&o, "the door closed", |r| r.trace_door == Some(false)).await;
-    let (frames, closed) = o
-        .admin_con
-        .frames_within(std::time::Duration::from_secs(2))
-        .await;
-    assert!(
-        !closed,
-        "the close ended the older admin-con's connection: {frames:?}"
-    );
-    assert!(
-        !frames.iter().any(|f| matches!(f, ToClient::Verb { .. })),
-        "a verb reached the older admin-con at the close: {frames:?}"
-    );
-}
-
-/// **Where the live admin-con is asked no `show` at a close, the line says
-/// nothing reads the state** (Spec 2.13): an admin-con older than the
-/// first capability, its ceiling granting `show`, leaves a state by event
-/// under the closed door standing until the door opens or admin-con is
-/// admitted again, and the page says so rather than claim a read.
-///
-/// Perturbation: drop the third wording, and the page says `show` reads a
-/// state nothing will read.
-#[tokio::test]
-async fn a_state_by_event_under_a_door_an_older_admin_con_closed_says_nothing_reads_it() {
-    let Some(o) = operated(&["show", "load", "save-point"]).await else {
-        return;
-    };
-    let o = readmitted_older(o, &["show", "load", "save-point"]).await;
-    let mut o = o;
-    let state_ms = chrono::Utc::now().timestamp_millis();
-    o.admin_con.send(live_at(1, "turn.closed", state_ms)).await;
-    wait_row(&o, "idle by the turn's close", |r| {
-        r.state_source.as_deref() == Some("event")
-    })
-    .await;
-    o.admin_con
-        .send(FromClient::Door {
-            open: false,
-            wall_ms: (state_ms + 40) as u64,
-            tail: None,
-        })
-        .await;
-    let row = wait_row(&o, "the door closed", |r| r.trace_door == Some(false)).await;
-    let state_at = to_the_ms(row.load_state_at.unwrap());
-    let door_at = to_the_ms(row.trace_door_at.unwrap());
-    let shown_page = page(&o).await;
-    let said = format!(
-        "<tr><th>Load state</th><td>idle, by event at {state_at}. The trace door closed after it, at {door_at}: no event has moved it since, and this admin-con is asked no show at a close, so nothing reads it until the door opens or admin-con is admitted again.</td></tr>"
-    );
-    assert!(shown_page.contains(&said), "{said}: {shown_page}");
-    let warning = warning_beside(&shown_page, &o.karl, "load").expect("load is warned");
-    assert!(
-        warning.contains("no event has moved it since, and this admin-con is asked no show at a close, so nothing reads it until the door opens or admin-con is admitted again."),
-        "{warning}"
-    );
-    assert!(!shown_page.contains("show reads it"), "{shown_page}");
 }

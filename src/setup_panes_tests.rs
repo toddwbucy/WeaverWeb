@@ -86,9 +86,9 @@ async fn the_pairing_pages_report_is_served_waiting_refused_and_read() {
     };
     let (ada, setup) = setup_of(&rig, "karl").await;
     let uri = format!("/pair/{setup}");
-    let (_, _, unpaired) = crate::setup_tests::begin(rig.store(), &ada, "otto").await;
+    let unpaired = crate::setup_tests::begin(rig.store(), &ada, "otto").await;
     *reported.pairing.lock().unwrap() = Some(pairing_report());
-    let page = read(&rig.app, &format!("/pair/{}", unpaired.unwrap()), &ada).await;
+    let page = read(&rig.app, &format!("/pair/{}", unpaired), &ada).await;
     assert!(!page.contains(PAIRING_PANE), "unpaired: {page}");
     *reported.pairing.lock().unwrap() = None;
 

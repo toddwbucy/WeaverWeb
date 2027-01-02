@@ -1,6 +1,6 @@
 //! conforms: web-a-pairing-naming-a-live-box-and-name-is-refused-and-retires-nothing
 //! conforms: web-a-lost-word-writes-no-row
-//! conforms: web-a-rows-box-changes-only-through-the-replace-box-write
+//! conforms: web-every-pairing-writes-a-new-row-and-no-write-moves-a-rows-box
 //!
 //! **The exchange** (Spec 8.2): once a code matched one waiting connection,
 //! the console takes six steps under the authority lock, held from the first
@@ -15,9 +15,8 @@
 //! 4. the answer sent;
 //! 5. the box's word awaited within `HANDSHAKE_SECS`, and **a lost word
 //!    writes nothing**;
-//! 6. the row written, or for `replace box` the row's box set beside the
-//!    box it held, with the setup's link and the first frame's reports, in one identity transaction that
-//!    re-checks the session and the admin grant and commits with the
+//! 6. the row written, with its setup and the first frame's reports, in one
+//!    identity transaction that re-checks the session and the admin grant and commits with the
 //!    audit's outcome (`Store::pairing_write_on`), and then the last word.
 //!
 //! The caller takes the authority lock and checks the authority it loaded
@@ -30,7 +29,7 @@ use crate::link::authority::{Authority, SignedClient};
 use crate::link::frames::{Line, PairFromBox, PairToBox, Plane, pair_reason};
 use crate::link::listener::HANDSHAKE_SECS;
 use crate::link::pairing::{Kept, Taken, close_with};
-use crate::link::register::{AdminWrite, AuthorityLock, Pairing, PairingAct, PairingRefusal};
+use crate::link::register::{AdminWrite, AuthorityLock, Pairing, PairingRefusal};
 use crate::link::request;
 use crate::store::Store;
 use crate::store::key::AgentId;
@@ -40,21 +39,21 @@ use std::time::Duration;
 pub struct Exchange<'a> {
     pub authority: &'a Authority,
     pub setup_id: &'a str,
-    /// The setup's name, the agent's.
+    /// The agent's name.
     pub name: &'a str,
-    pub act: &'a PairingAct,
+    /// The identity minted for the new row.
+    pub agent_id: &'a AgentId,
     pub admin: AdminWrite<'a>,
-    /// The Pair step's pairing: the person who named the agent, whose setup
-    /// step 6 makes with the row (`Pairing::begun_by`).
-    pub begun_by: Option<&'a str>,
+    /// The person who named the agent, whose setup step 6 makes with the
+    /// row (`Pairing::begun_by`).
+    pub begun_by: &'a str,
 }
 
 /// **How an exchange ended.**
 #[derive(Debug)]
 pub enum Outcome {
     /// The row stands with the answer's certificate live and the gate
-    /// plane not enrolled, and the box was sent the last word. A replacement's old fingerprints are
-    /// revoked, their connections closed by the store's notification.
+    /// plane not enrolled, and the box was sent the last word.
     Paired { agent_id: AgentId },
     /// Refused at step 1 or 6, the box told why.
     Refused(PairingRefusal),
@@ -108,7 +107,7 @@ pub async fn run(lock: &mut AuthorityLock, x: Exchange<'_>, taken: Taken) -> End
     let (cadence, write_bound) = (kept.cadence(), kept.write_bound());
     let pairing = Pairing {
         setup_id: x.setup_id,
-        act: x.act,
+        agent_id: x.agent_id,
         r#box: &r#box,
         name: x.name,
         begun_by: x.begun_by,
@@ -117,8 +116,8 @@ pub async fn run(lock: &mut AuthorityLock, x: Exchange<'_>, taken: Taken) -> End
         reason: reason.to_owned(),
     };
 
-    // 1. The setup in its pairing step, and no live row of the claimed
-    // box and the setup's name.
+    // 1. No open setup holding the name, and no live row of the claimed box
+    // and the name.
     match Store::pairing_check_on(lock.connection(), &pairing).await {
         Ok(Ok(())) => {}
         Ok(Err(refusal)) => {
@@ -159,7 +158,7 @@ pub async fn run(lock: &mut AuthorityLock, x: Exchange<'_>, taken: Taken) -> End
     };
     let answer = PairToBox::Answer {
         agent: x.name.to_owned(),
-        agent_id: x.act.agent_id().as_str().to_owned(),
+        agent_id: x.agent_id.as_str().to_owned(),
         r#box: r#box.clone(),
         server_name: x.authority.server_name().to_owned(),
         authority: x.authority.certificate_pem().to_owned(),
@@ -183,7 +182,7 @@ pub async fn run(lock: &mut AuthorityLock, x: Exchange<'_>, taken: Taken) -> End
         return ended(Outcome::LostWord);
     }
 
-    // 6. The row and the setup's link, in one identity transaction, the box
+    // 6. The row and its setup, in one identity transaction, the box
     // hearing heartbeats while it runs, then the last word. A box gone
     // meanwhile hears none, and prints unknown.
     let kept = Kept::new(connection, cadence, write_bound);
@@ -198,12 +197,12 @@ pub async fn run(lock: &mut AuthorityLock, x: Exchange<'_>, taken: Taken) -> End
     .await;
     let mut connection = kept.resume().await;
     ended(match written {
-        Ok(Ok(_revoked)) => {
+        Ok(Ok(())) => {
             if let Some(connection) = connection.as_mut() {
                 close_with(connection, &PairToBox::Paired, write_bound).await;
             }
             Outcome::Paired {
-                agent_id: x.act.agent_id().clone(),
+                agent_id: x.agent_id.clone(),
             }
         }
         Ok(Err(refusal)) => {

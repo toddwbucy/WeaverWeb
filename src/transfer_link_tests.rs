@@ -310,19 +310,10 @@ async fn another_rows_ticket_is_refused() {
     };
     let s = rig.store();
     let (agent, fingerprint, config) = the_box(s, on_box.path()).await;
-    let (_, _, lena_setup) = crate::setup_tests::begin(s, &ada, "lena").await;
-    let lena_setup = lena_setup.unwrap();
     let lena_box = crate::test_dir::tempdir().unwrap();
-    crate::enrollment_tests::enrolled_on_box_as(
-        &rig,
-        &ada,
-        &lena_setup,
-        lena_box.path(),
-        "box-b",
-        None,
-        "lena",
-    )
-    .await;
+    let (_, lena_setup) =
+        crate::enrollment_tests::enrolled_on_box_as(&rig, &ada, lena_box.path(), "box-b", "lena")
+            .await;
     let (lena, _, lena_config) = the_box(s, lena_box.path()).await;
     let _karl_con = admin_con(&config, &[capability::TRANSFER], None).await;
     let mut lena_con = admin_con(&lena_config, &[capability::TRANSFER], None).await;

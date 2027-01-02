@@ -482,8 +482,7 @@ async fn the_agents_list_names_each_agent_by_one_word_and_opens_its_declaration(
     let (bea_id, bea) = signed_in(&rig.app, s, &mut authenticator(), "bea").await;
     let mut setups = std::collections::HashMap::new();
     for name in ["otto", "karl", "lena", "mara"] {
-        let (_, _, setup) = crate::setup_tests::begin(s, &ada, name).await;
-        let setup = setup.expect("a setup opens");
+        let setup = crate::setup_tests::begin(s, &ada, name).await;
         if name != "otto" {
             crate::setup_tests::paired(s, &setup).await;
         }
@@ -724,8 +723,7 @@ async fn every_page_declares_its_tab_and_sub_tab() {
         .unwrap();
     let granted = host::grant_add(s, &ada_id, "observer", Some(&karl), None).await;
     assert!(granted.ok, "{}", granted.value);
-    let (_, _, setup) = crate::setup_tests::begin(rig.store(), &ada, "otto").await;
-    let setup = setup.expect("a setup opens");
+    let setup = crate::setup_tests::begin(rig.store(), &ada, "otto").await;
     crate::setup_tests::paired(s, &setup).await;
 
     let mut pages = Vec::new();

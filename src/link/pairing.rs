@@ -20,10 +20,10 @@
 //! while the box waits, and `Bounds::life` from the dial the console closes
 //! the connection `expired`.
 //!
-//! **The console holds no code.** At an entry, `Waiting::take` asks each
-//! waiting connection's own task to derive that connection's code from its
-//! exporter and compare; the task that matches answers with the box's claim
-//! and leaves the table, so a code is spent with its connection.
+//! **The console holds no code.** At an entry, the chosen connection's own
+//! task derives that connection's code from its exporter and compares; the
+//! task that matches answers with the box's claim and leaves the table, so a
+//! code is spent with its connection.
 //!
 //! **The Pair step asks one connection** (Spec 8.2, the brief of 2026-11-25):
 //! each listed connection carries a handle this process mints from the
@@ -107,7 +107,7 @@ impl Default for Bounds {
     }
 }
 
-/// A waiting box as the Pair page lists it: what the box claims, its
+/// A waiting box as the Pair step lists it: what the box claims, its
 /// peer address and how long it has waited, and the handle the Pair step
 /// chooses it by. Never its code.
 #[derive(Debug, Clone)]
@@ -156,10 +156,6 @@ impl std::fmt::Debug for Taken {
 struct Probe {
     code: Code,
     answer: oneshot::Sender<Answer>,
-    /// Asked by the Pair step, which chose this connection by its handle: a
-    /// miss counts on it, the `TRIES`th closing it, the box told
-    /// `code_missed`. The old code entry, `Waiting::take`, counts none.
-    chosen: bool,
 }
 
 /// **A waiting connection's answer to a probe**, its misses counted by the
@@ -384,37 +380,6 @@ impl Waiting {
         boxes.into_iter().map(|(_, b)| b).collect()
     }
 
-    /// **The waiting connection whose code is `code`**, taken out of the
-    /// table, or none. Each connection derives its own code at this entry
-    /// and compares, so the table holds no code.
-    pub async fn take(&self, code: &Code) -> Option<Taken> {
-        let _one = self.entry.lock().await;
-        let probes: Vec<mpsc::Sender<Probe>> = self
-            .slots
-            .lock()
-            .unwrap()
-            .values()
-            .filter_map(|slot| slot.listed.as_ref().map(|(_, probe)| probe.clone()))
-            .collect();
-        for probe in probes {
-            let (answer, answered) = oneshot::channel();
-            let asked = probe.try_send(Probe {
-                code: code.clone(),
-                answer,
-                chosen: false,
-            });
-            if asked.is_err() {
-                continue;
-            }
-            if let Ok(Ok(Answer::Taken(taken))) =
-                tokio::time::timeout(Duration::from_secs(PROBE_SECS), answered).await
-            {
-                return Some(*taken);
-            }
-        }
-        None
-    }
-
     /// **The connection `handle` names, asked alone** (Spec 8.2): taken
     /// where `code` is its own, else a miss counted on it by its own task,
     /// the `TRIES`th closing it. No other connection's code is compared.
@@ -436,7 +401,6 @@ impl Waiting {
                 .send(Probe {
                     code: code.clone(),
                     answer,
-                    chosen: true,
                 })
                 .await
                 .ok()?;
@@ -470,7 +434,6 @@ impl Waiting {
                 .send(Probe {
                     code: code.clone(),
                     answer,
-                    chosen: false,
                 })
                 .await;
             let _ = probe.reserve().await;
@@ -685,7 +648,7 @@ pub(crate) async fn serve(start: StartHandshake<TcpStream>, mut cx: Context<'_>)
     }
     let mut beat = tokio::time::interval_at(tokio::time::Instant::now() + cx.cadence, cx.cadence);
     // **The misses on this connection**, counted here where the code is
-    // compared, chosen probes alone.
+    // compared.
     let mut misses: u8 = 0;
     #[cfg(test)]
     let mut held = Vec::new();
@@ -717,11 +680,7 @@ pub(crate) async fn serve(start: StartHandshake<TcpStream>, mut cx: Context<'_>)
                 close_with(&mut reader, &PairToBox::Expired, cx.write_bound).await;
                 return;
             }
-            Event::Probe(Some(Probe {
-                code,
-                answer,
-                chosen,
-            })) => {
+            Event::Probe(Some(Probe { code, answer })) => {
                 // **A probe its entry gave up on spends nothing**: the entry
                 // has gone on without an answer, so the box keeps waiting
                 // for the next.
@@ -735,12 +694,10 @@ pub(crate) async fn serve(start: StartHandshake<TcpStream>, mut cx: Context<'_>)
                 }
                 let mine = Code::of(&**reader.get_ref().get_ref().1);
                 if !mine.is_ok_and(|mine| mine.matches(&code)) {
-                    if chosen {
-                        misses += 1;
-                    }
+                    misses += 1;
                     // **The last try's miss closes the connection** (Spec
                     // 8.2), the box told why, so it dials anew.
-                    if chosen && misses >= TRIES {
+                    if misses >= TRIES {
                         let _ = answer.send(Answer::Closed);
                         // The place back before the close, as at the
                         // wait's end: a later entry is answered as gone.

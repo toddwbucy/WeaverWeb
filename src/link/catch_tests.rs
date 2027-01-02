@@ -91,7 +91,10 @@ async fn rig_with(agent_bytes: u64) -> Option<Rig> {
 }
 
 async fn rig_bounded(agent_bytes: u64, total_bytes: u64) -> Option<Rig> {
-    let lab = Lab::open().await?;
+    Some(rig_over(Lab::open().await?, agent_bytes, total_bytes).await)
+}
+
+async fn rig_over(lab: Lab, agent_bytes: u64, total_bytes: u64) -> Rig {
     let dir = crate::test_dir::tempdir().unwrap();
     lab.listener
         .catch_into_with(
@@ -111,12 +114,12 @@ async fn rig_bounded(agent_bytes: u64, total_bytes: u64) -> Option<Rig> {
         ToClient::FeedNext { instance, next } => assert_eq!((instance, next), (None, 1)),
         other => panic!("expected the feed's next line, got {other:?}"),
     }
-    Some(Rig {
+    Rig {
         lab,
         karl,
         fake,
         dir,
-    })
+    }
 }
 
 async fn rig() -> Option<Rig> {
@@ -3774,6 +3777,83 @@ async fn a_revocation_while_a_runs_end_is_read_closes_the_connection() {
         let show = matches!(&frame, ToClient::Verb { verb, .. } if verb == "show");
         assert!(!show, "a revoked connection is asked: {frame:?}");
     }
+}
+
+/// **A caught event's landing is bounded, and a close ends it** (Spec 7.11,
+/// 2.12): a write of the row that the store never answers is given up at the
+/// silence bound and made good by a `show`, the line stored whatever became of
+/// it; and a connection closed while one stands ends at once, never at the
+/// bound.
+///
+/// Perturbations: leave the landing without its bound, and no `show` comes;
+/// leave it deaf to the close, and the connection stands to the bound.
+#[tokio::test]
+async fn a_caught_landing_that_stalls_is_given_up_and_a_close_ends_it() {
+    let silence = Duration::from_secs(4);
+    let Some(lab) = Lab::open_with(silence).await else {
+        return;
+    };
+    let mut r = rig_over(lab, super::catch::AGENT_BYTES, 1 << 30).await;
+    r.lab.listener.set_close_reask(Duration::from_millis(100));
+    dialled_again(&mut r).await;
+    let mut said = hello("karl");
+    if let FromClient::Hello {
+        ceiling,
+        capabilities,
+        ..
+    } = &mut said
+    {
+        *ceiling = Some(vec!["show".into()]);
+        *capabilities = Some(vec![capability::FEED.into(), capability::CLOSE_SHOW.into()]);
+    }
+    r.fake.send(said).await;
+    let id = shown_asked(&mut r).await;
+    said_state(&mut r, id, "idle").await;
+    let turn = |seq: u64| {
+        format!(
+            r#""event":{{"kind":"turn.started","run":"r1","turn":"t-{seq}","sequence":{seq},"wall_ms":{},"payload":{{}}}}"#,
+            1_798_480_800_000_u64 + seq
+        )
+    };
+    let lines = chain(1, ZEROS, &[feed(I01), RUN.to_owned(), turn(1), turn(2)]);
+    r.instance(I01).await;
+    for (n, bytes) in (1..3).zip(&lines) {
+        r.send(I01, n, bytes).await;
+    }
+    r.stored(I01, 2).await;
+
+    let stalled = tokio::time::Instant::now();
+    r.lab.listener.stall_next_land();
+    r.send(I01, 3, &lines[2]).await;
+    let id = tokio::time::timeout(silence * 2, shown_asked(&mut r))
+        .await
+        .expect("the row that was not written is read by a show");
+    assert!(stalled.elapsed() >= silence - Duration::from_secs(1));
+    said_state(&mut r, id, "active").await;
+    r.lab
+        .wait_for(&r.karl.id, "active", |a| {
+            a.load_state.as_deref() == Some("active")
+        })
+        .await;
+    assert_eq!(r.feed().await.last_n, 3);
+
+    r.lab.listener.stall_next_land();
+    r.send(I01, 4, &lines[3]).await;
+    r.wait_feed("its fourth line", |f| f.last_n == 4).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let row = r.lab.agent(&r.karl.id).await;
+    let asked = tokio::time::Instant::now();
+    r.lab
+        .store
+        .revoke_credential(&row, Plane::Admin, Some("lab"))
+        .await
+        .unwrap();
+    while r.recv().await.is_some() {}
+    assert!(
+        asked.elapsed() < silence / 2,
+        "closed at once, not at the bound: {:?}",
+        asked.elapsed()
+    );
 }
 
 /// **A run keeps the first line that says its agent's state stopped** (Spec

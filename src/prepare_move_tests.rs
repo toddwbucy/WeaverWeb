@@ -24,11 +24,10 @@ use crate::page_words::decoded;
 use crate::state_value::Shape;
 use crate::store::audit::Target;
 use crate::store::schema::{self, SchemaWrote, VersionSource};
-use crate::store::state::PersonSource;
-use crate::store::state_tests::{declare, save};
+use crate::store::state::{PersonSource, Revision, Wrote};
+use crate::store::state_tests::{declare, revise, save};
 use crate::store::test_rows::session_of;
 use crate::store::{AgentId, Store};
-use crate::surfaces::prepare::seed_why;
 use crate::surfaces::prepare_move::{LAY_STALE, LAY_UNKEPT, why};
 use crate::surfaces::prompt_box::why as prompt_why;
 use crate::surfaces::tables::{INSTALL_STALE, INSTALL_UNCHECKED, INSTALL_UNKEPT};
@@ -244,13 +243,6 @@ async fn read_as(o: &Operated, app: &axum::Router, uri: &str) -> String {
     let (status, _, page) = send_as(app, "GET", uri, None, &o.bea_session).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     decoded(&page)
-}
-
-/// The Seed button disabled with `why`, as the Prepare state page draws it.
-fn seed_disabled(why: &str) -> String {
-    format!(
-        "<button type=\"submit\" class=\"verb\" disabled aria-describedby=\"state-seed-why\">Seed</button><span class=\"why\" id=\"state-seed-why\">{why}</span>"
-    )
 }
 
 /// The records a person's asks wrote.
@@ -1298,19 +1290,16 @@ fn a_key_names_a_table_or_a_part_of_one() {
     }
 }
 
-/// **Once a schema is laid, neither Seed nor Install prompt is sent**
-/// (Spec 6.3, 7.9): each replaces all of state, so the routes and every
-/// row would go with it, and Install state sends the prompt and every
-/// entry with them. Before the lay the prompt is offered, and Seed is not,
-/// since this agent takes Install state; after it both are
-/// disabled with their reason, and a post of either is refused with no
-/// record and nothing sent: 409, and Seed 403 while Install state is
-/// switched off, which its reason says.
+/// **Once a schema is laid, Install prompt is not sent** (Spec 6.4, 7.9): it
+/// replaces all of state, so the routes and every row would go with it, and
+/// Install state sends the prompt with them. Before the lay the prompt is
+/// offered; after it the button is disabled with its reason, and a post is
+/// refused 409 with no record and nothing sent.
 ///
 /// Perturbations (each measured 2026-12-31): offer Install prompt over a
-/// laid schema; take its post there; drop the check in Seed's `prepared`.
+/// laid schema; take its post there.
 #[tokio::test]
-async fn once_laid_neither_seed_nor_the_prompt_alone_is_sent() {
+async fn once_laid_the_prompt_alone_is_not_sent() {
     let Some(mut o) = rigged().await else {
         return;
     };
@@ -1319,8 +1308,6 @@ async fn once_laid_neither_seed_nor_the_prompt_alone_is_sent() {
     let bea = o.bea.clone();
     let off = o.rig.app.clone();
     let on = o.rig.with_install_state();
-    let prepare = format!("/agents/{}/loop?database=open", o.karl);
-    let seed = format!("/agents/{}/prepare/seed", o.karl);
     let prompt = format!("/agents/{}/prepare/prompt", o.karl);
     let button = |label: &str| format!("<button type=\"submit\" class=\"verb\">{label}</button>");
     let held = format!(
@@ -1333,26 +1320,15 @@ async fn once_laid_neither_seed_nor_the_prompt_alone_is_sent() {
     crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
 
     // **Before the lay the prompt stands**, the switch on or off: nothing is
-    // replaced but a prompt. No seed goes to an agent that takes Install state.
+    // replaced but a prompt.
     for app in [&off, &on] {
-        let said = read_as(&o, app, &prepare).await;
-        assert!(said.contains(&seed_disabled(seed_why::LAY_FIRST)), "{said}");
         let said = read_as(&o, app, &prompt).await;
         assert!(said.contains(&button("Install prompt")), "{said}");
     }
 
     laid(&o, &moved).await;
     let before = records(&o).await;
-    for (app, why, refused) in [
-        (&off, seed_why::LAID_SWITCHED_OFF, StatusCode::FORBIDDEN),
-        (&on, seed_why::LAID, StatusCode::CONFLICT),
-    ] {
-        let said = read_as(&o, app, &prepare).await;
-        assert!(said.contains(&seed_disabled(why)), "{said}");
-        let form = Some(format!("prompt=1&frame={}", "a".repeat(64)));
-        let (status, _, said) = send_as(app, "POST", &seed, form, &o.bea_session).await;
-        assert_eq!((status, said.as_str()), (refused, why));
-
+    for app in [&off, &on] {
         let said = read_as(&o, app, &prompt).await;
         assert!(said.contains(&held), "{said}");
         let form = Some("version=1".to_owned());
@@ -1464,7 +1440,8 @@ async fn a_person_without_the_moves_lines_is_refused_under_the_hold() {
 /// an entry keyed by a laid table or a part of one, more than 32 entries,
 /// a frame past 262,144 bytes and two rows holding one key are each said
 /// beside a disabled Install state and refused 422 with their sentence, no
-/// record and nothing sent.
+/// record and nothing sent; so are no system prompt saved, an entry with
+/// no value and a value not of its entry's shape.
 ///
 /// Perturbation (measured 2026-12-15): drop the table-name check in
 /// `StateInstall::new`, and the entry keyed `node.2` is offered.
@@ -1476,7 +1453,10 @@ async fn install_states_other_refusals_come_before_any_record() {
             "The entry {key} names a table of the schema laid, or a part of one; rename or retire it."
         )
     };
-    let cases: [(&str, &'static str, String); 5] = [
+    let cases: [(&str, &'static str, String); 8] = [
+        ("misfit", why::MISFIT, why::MISFIT.to_owned()),
+        ("no prompt", why::NO_PROMPT, why::NO_PROMPT.to_owned()),
+        ("no value", why::NO_VALUE, why::NO_VALUE.to_owned()),
         ("node", why::ENTRY_NAMES_TABLE, names("node")),
         ("node.2", why::ENTRY_NAMES_TABLE, names("node.2")),
         ("33", why::TOO_MANY, why::TOO_MANY.to_owned()),
@@ -1495,12 +1475,26 @@ async fn install_states_other_refusals_come_before_any_record() {
         let karl: AgentId = o.karl.parse().unwrap();
         let bea = o.bea.clone();
         let on = o.rig.with_install_state();
-        crate::store::system_prompt_tests::save(&s, &bea, &karl, 0, "p").await;
+        if case != "no prompt" {
+            crate::store::system_prompt_tests::save(&s, &bea, &karl, 0, "p").await;
+        }
         let moved = template(&s, &bea, &karl, "Moved", MOVED).await;
         crate::prepare_rows_tests::stage(&s, &bea, &karl, &moved, None).await;
         laid(&o, &moved).await;
         approved_route(&o, &moved).await;
         match case {
+            "no prompt" => {}
+            "misfit" => {
+                let (plan, _) = declare(&s, &bea, &karl, "plan", Shape::Text).await;
+                save(&s, &bea, &karl, &plan, 0, "\"v\"", PersonSource::Typed).await;
+                let (sentence, shape) = ("What plan holds.", Shape::Object);
+                let change = Revision::Revise { sentence, shape };
+                let wrote = revise(&s, &bea, &karl, &plan, 1, change).await;
+                assert_eq!(wrote, Wrote::Done(2));
+            }
+            "no value" => {
+                declare(&s, &bea, &karl, "plan", Shape::Object).await;
+            }
             "33" => {
                 for n in 0..32 {
                     entry(&o, &format!("k{n}"), "\"v\"").await;
@@ -1543,7 +1537,7 @@ async fn install_states_other_refusals_come_before_any_record() {
 
 /// **Install state waits while a change is held** (Spec 6.4, 7.9): with
 /// the version laid and staged, a change Claude Code made over a head it
-/// did not read refuses Install state's post 409 with Seed's reason, before
+/// did not read refuses Install state's post 409 with its reason, before
 /// the form is compared, no record and nothing sent.
 ///
 /// Perturbation (measured 2026-12-15): answer the held change 422, and

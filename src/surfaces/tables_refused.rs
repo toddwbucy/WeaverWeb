@@ -340,7 +340,7 @@ pub fn install_refusal_said(outcome: &VerbOutcome, keys: &BTreeMap<String, Vec<S
                 )
             })
         })
-        .unwrap_or_else(|| crate::surfaces::prepare::seed_refusal_said(outcome))
+        .unwrap_or_else(|| crate::surfaces::prepare::install_refused_said(outcome))
 }
 
 #[cfg(test)]
@@ -638,7 +638,7 @@ mod tests {
             let of = outcome(cause, stderr);
             assert_eq!(
                 install_refusal_said(&of, &keys()),
-                crate::surfaces::prepare::seed_refusal_said(&of)
+                crate::surfaces::prepare::install_refused_said(&of)
             );
         }
     }

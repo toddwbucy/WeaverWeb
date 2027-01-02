@@ -10,7 +10,7 @@
 {#- **The agent page with its database open** (Spec 6.3, 6.4), at
     `/agents/{agent}/loop?database=open`, where the Prepare state page
     stood: three panes, the system prompt
-    box, the declared entries and Seed, then the Claude Code panel the Loop
+    box, the declared entries, then the Claude Code panel the Loop
     page shares (`claude_panel.html`; the Prepare console, 2026-12-11),
     under the panes on a narrower page and beside them on a wide one, where
     its gap resizes it to a width this page keeps apart from the Loop
@@ -36,12 +36,6 @@
   <div id="entries-note"></div>
   <div class="body" id="state-entries">
 {% include "prepare_entries.html" %}
-  </div>
-</section>
-<section class="pane" id="seed">
-  <header><h2>Seed</h2><span class="backing built">built</span><span class="source">admin-con, admin's answer</span></header>
-  <div class="body" id="seed-box">
-{% include "prepare_seed.html" %}
   </div>
 </section>
 </div>

@@ -2684,7 +2684,6 @@ async fn the_plain_forms_never_offer_or_take_the_loops_lines() {
                     | ToClient::InstallPrompt { .. }
                     | ToClient::ReadPrompt { .. }
                     | ToClient::RestoreNamed { .. }
-                    | ToClient::SeedState { .. }
                     | ToClient::LaySchema { .. }
                     | ToClient::InstallState { .. }
                     | ToClient::HeldTurn { .. }

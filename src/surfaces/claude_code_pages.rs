@@ -208,7 +208,7 @@ trait Asked {
 pub(crate) fn send_ask(
     message: String,
     files: &str,
-    agent: Option<String>,
+    agent: String,
 ) -> Result<ConsoleAsk, &'static str> {
     let context: Vec<Context> = files
         .lines()
@@ -219,7 +219,7 @@ pub(crate) fn send_ask(
     Ok(ConsoleAsk::Claude(Ask::Send {
         message,
         context,
-        agent,
+        agent: Some(agent),
         session: None,
         continues: false,
         app_prompt: None,
@@ -355,7 +355,6 @@ impl Asked for SetForm {
 /// post's handler on the answer's extensions, so the core stays one.
 #[derive(Clone)]
 enum Shown {
-    Sent(String),
     Run(RunView),
     File(FileView),
     Missing(Vec<Primitive>),
@@ -451,7 +450,6 @@ fn file_row(w: Written) -> FileRow {
 impl Shown {
     fn of(answer: Answer) -> Shown {
         match answer {
-            Answer::Sent { run, .. } => Shown::Sent(run),
             Answer::Run {
                 run,
                 state,
@@ -523,11 +521,14 @@ impl Shown {
                 output,
             }),
             Answer::Refused { word, message } => Shown::Refused { word, message },
-            // **A laying is the server's own ask**, never a panel form's.
-            Answer::Laid { .. } | Answer::Referenced { .. } => Shown::Refused {
-                word: "other".to_owned(),
-                message: "the service answered a laying, which no form asks".to_owned(),
-            },
+            // **A send and a laying are not a panel form's**: a turn's send is the
+            // conversation's, and a laying the server's own.
+            Answer::Sent { .. } | Answer::Laid { .. } | Answer::Referenced { .. } => {
+                Shown::Refused {
+                    word: "other".to_owned(),
+                    message: "the service answered an ask that no form here makes".to_owned(),
+                }
+            }
             // **The hooks' asks are the server's own** (Spec 2.17), and no
             // form asks them.
             Answer::Listed(_) | Answer::HooksFolder { .. } | Answer::HooksForceClosed { .. } => {

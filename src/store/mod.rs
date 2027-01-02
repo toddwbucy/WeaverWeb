@@ -69,8 +69,8 @@ pub mod trace_setting;
 pub mod transfer;
 pub mod tuple;
 
-pub use key::{AgentId, PositionKey, RunId, TurnId};
-pub use read::{Alternatives, Chip, Cursor, PositionPoint, RunPage, RunTuple};
+pub use key::{AgentId, RunId};
+pub use read::{Chip, Cursor, RunPage, RunTuple};
 
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;

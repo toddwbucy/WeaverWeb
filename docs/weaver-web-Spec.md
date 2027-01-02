@@ -235,7 +235,7 @@ the three is the primary key.
 ```graph
 node: web-position-is-addressed-by-run-turn-position
 kind: assertion
-tag: compile-pin
+tag: review
 
 edge: asserts
 from: weaver-web
@@ -5738,50 +5738,45 @@ last `validate` answer a reading rather than a promise.
 
 ## 4. The read path
 
-Four queries, and the schema of section 2 exists to make each an index hit.
+One query, and the schema of section 2 exists to make it an index hit. No page
+reads one run, one position or a range of positions, so the store offers no read of
+them; the rows are kept (section 2.1).
 
-1. **One position's alternatives**, by run, turn and position. This is the
-   click, and it is `weaver-analysis field` served from the store rather
-   than re-derived.
-2. **A contiguous range of positions** carrying the emitted token, surprisal
-   and entropy. This is the timeline and the transcript.
-3. **The run's tuple.** This is the label on every reading taken from it.
-4. **Every run's tuple, filtered.** This is The Record, and it is the one read whose unit
-   is the set rather than a member of it. The charter's section 3.6 has that surface
-   hold every run and branch with the tuple that produced it, and a chip narrows the set
-   rather than naming a place, so what the surface asks for is the rows a filter admits
-   and never a run it already knows. **The three above answer a reader who has a run, and
-   this one answers a reader who has none**, which is why none of them could serve The Record.
+**Every run's tuple, filtered.** This is The Record, and its unit is the set rather
+than a member of it. The charter's section 3.6 has that surface
+hold every run and branch with the tuple that produced it, and a chip narrows the set
+rather than naming a place, so what the surface asks for is the rows a filter admits
+and never a run it already knows.
 
-   **The filters are four and section 2.7 indexes each.** The record identity for the
-   runs admitted under one, the record's session for a session's family, the parent
-   reference for a branch's siblings, and the ingest's order for the newest first. **Two
-   of those indexes did not exist until this act** and section 2.7 named only one of the
-   two that did, which is the state a claim of an index hit would have been false
-   against. **A filter this document does not index is not a chip this crate offers**,
-   which keeps section 2.7's rule where the surface would otherwise spend it.
+**The filters are four and section 2.7 indexes each.** The record identity for the
+runs admitted under one, the record's session for a session's family, the parent
+reference for a branch's siblings, and the ingest's order for the newest first. **Two
+of those indexes did not exist until this act** and section 2.7 named only one of the
+two that did, which is the state a claim of an index hit would have been false
+against. **A filter this document does not index is not a chip this crate offers**,
+which keeps section 2.7's rule where the surface would otherwise spend it.
 
-   **An artifact's runs are a join and not this filter.** Section 2.3 has an artifact
-   carry every record identity its weights have been admitted under, so a chip naming an
-   artifact resolves that row's identities first and filters on the set of them. **The
-   filter here is one record identity**, and a surface that folded the two would show
-   one identity's runs where the operator asked for an artifact's and read the rest as
-   absent, which is what the act of 2026-09-06 separated the two identities to prevent.
+**An artifact's runs are a join and not this filter.** Section 2.3 has an artifact
+carry every record identity its weights have been admitted under, so a chip naming an
+artifact resolves that row's identities first and filters on the set of them. **The
+filter here is one record identity**, and a surface that folded the two would show
+one identity's runs where the operator asked for an artifact's and read the rest as
+absent, which is what the act of 2026-09-06 separated the two identities to prevent.
 
-   **The page is a bound and not a reading.** A list is walked rather than quoted, so
-   this read takes a limit and a cursor and records nothing. **The cursor is the
-   ingest's order and the run's identity together**, because `ingested_at` defaults to
-   the transaction's clock and a whole ingest shares one value: a cursor on the
-   timestamp alone drops the rest of a tie larger than the page, and the identity breaks
-   the tie into a total order the index carries.
+**The page is a bound and not a reading.** A list is walked rather than quoted, so
+this read takes a limit and a cursor and records nothing. **The cursor is the
+ingest's order and the run's identity together**, because `ingested_at` defaults to
+the transaction's clock and a whole ingest shares one value: a cursor on the
+timestamp alone drops the rest of a tie larger than the page, and the identity breaks
+the tie into a total order the index carries.
 
-   **Section 2.6's condition reaches a derivation and not a list.** A chip is a query in
-   the charter's sense of naming what is not being seen, and section 2.6 makes quotable
-   a reading a second person reruns, which is a value derived over runs rather than the
-   rows themselves. **This read derives nothing**: every column it returns is one
-   section 2.2 already holds. So it records no row, and **a reader who wants to quote
-   what a list showed quotes the runs it named**, each by the identity this read
-   returned. The condition below is stated for the surface that derives.
+**Section 2.6's condition reaches a derivation and not a list.** A chip is a query in
+the charter's sense of naming what is not being seen, and section 2.6 makes quotable
+a reading a second person reruns, which is a value derived over runs rather than the
+rows themselves. **This read derives nothing**: every column it returns is one
+section 2.2 already holds. So it records no row, and **a reader who wants to quote
+what a list showed quotes the runs it named**, each by the identity this read
+returned. The condition below is stated for the surface that derives.
 
 ```graph
 node: web-a-chip-filters-only-on-an-indexed-column
@@ -15071,8 +15066,8 @@ the request, and kept, since one report needs less, so the table holds at
 most 16 such frames; a longer line is closed unanswered. The server sends a
 heartbeat while the box waits, and ten minutes from the dial it closes the connection
 `expired`, the life the rulings name. **The Pair step lists the appliances waiting**, under
-"Appliances waiting", each by the name typed in its setup script,
-its peer address and how long it has waited, marked as the appliance's claim, beside the
+"Appliances waiting", each by the name typed in its setup script and
+its peer address, marked as the appliance's claim, the longest wait first, beside the
 console's fingerprint and the form. **Each is chosen by its handle**: sixteen lowercase
 hex drawn from the operating system's random source when its connection takes its
 place, which names the connection to the form and is never its code. The latest 64
@@ -16725,7 +16720,7 @@ ran.
 
 | claim | instrument |
 |---|---|
-| a position is addressed by run, turn and position | compile-pin on the key type |
+| a position is addressed by run, turn and position | review: the three are the primary key of `position` (migration `0001`) |
 | ingest is idempotent on that key | perturbation: replay one window twice |
 | nothing is computed at read time except where the query is recorded | review, over the reads of section 4 |
 | a recorded query names every run it addressed | perturbation: drop one, the row refuses |

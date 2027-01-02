@@ -108,14 +108,12 @@ impl Default for Bounds {
 }
 
 /// A waiting box as the Pair step lists it: what the box claims, its
-/// peer address and how long it has waited, and the handle the Pair step
-/// chooses it by. Never its code.
+/// peer address, and the handle the Pair step chooses it by. Never its code.
 #[derive(Debug, Clone)]
 pub struct WaitingBox {
     pub handle: String,
     pub r#box: String,
     pub peer: IpAddr,
-    pub waited: Duration,
 }
 
 /// A pairing connection, framed, as the console holds it.
@@ -357,8 +355,8 @@ impl Waiting {
         }
     }
 
-    /// **The boxes waiting**, each by the name it claims, its peer address
-    /// and how long it has waited, oldest first.
+    /// **The boxes waiting**, each by the name it claims and its peer
+    /// address, the longest wait first.
     pub fn list(&self) -> Vec<WaitingBox> {
         let slots = self.slots.lock().unwrap();
         let mut boxes: Vec<(Instant, WaitingBox)> = slots
@@ -371,7 +369,6 @@ impl Waiting {
                         handle: slot.handle.clone(),
                         r#box: r#box.clone(),
                         peer: slot.peer,
-                        waited: slot.dialed.elapsed(),
                     },
                 ))
             })

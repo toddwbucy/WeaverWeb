@@ -1549,7 +1549,7 @@ async fn post_turn(
     let htmx = super::reading::in_place(&headers);
     let ask = match form {
         Ok(Form(f)) => asked_from(&f).and_then(|from| {
-            super::claude_code_pages::send_ask(f.message, &f.context, Some(agent.clone()))
+            super::claude_code_pages::send_ask(f.message, &f.context, agent.clone())
                 .map(|ask| (ask, from))
         }),
         Err(_) => Err(super::claude_code_pages::NOT_OF_THE_FORM),

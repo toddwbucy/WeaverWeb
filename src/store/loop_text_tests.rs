@@ -70,7 +70,7 @@ async fn a_save_lands_at_the_head_and_reads_back() {
     let s = o.rig.store().clone();
     let karl: AgentId = o.karl.parse().unwrap();
     assert!(s.loop_head(&karl).await.unwrap().is_none());
-    let (one, _, saved) = save(&s, &o.bea, &karl, 0, MARK).await;
+    let (_, _, saved) = save(&s, &o.bea, &karl, 0, MARK).await;
     assert_eq!(saved, Saved::Done { version: 1 });
     let second = format!("{MARK}# two\n");
     let (two, _, saved) = save(&s, &o.bea, &karl, 1, &second).await;
@@ -89,15 +89,6 @@ async fn a_save_lands_at_the_head_and_reads_back() {
     assert_eq!(bytes as usize, second.len());
     assert_eq!(sha256, digest(&second));
     assert_eq!(saved_by, "bea");
-    assert_eq!(
-        s.loop_version_of(&karl, &digest(MARK)).await.unwrap(),
-        Some(1),
-        "{one}"
-    );
-    assert_eq!(
-        s.loop_version_of(&karl, &"0".repeat(64)).await.unwrap(),
-        None
-    );
 }
 
 /// **A save against a stale or an unknown head refuses**: naming the

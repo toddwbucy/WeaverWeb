@@ -10,10 +10,11 @@
 //! showed the test failing with the guard removed, per Spec section 9.
 
 use super::authority::{Authority, ClientCredential, client_tls, fingerprint};
-use super::frames::{FromClient, Plane, Position, Refusal, ToClient};
+use super::frames::{FromClient, Plane, Refusal, ToClient};
 use super::frames::{VerbFault, VerbOutcome};
 use super::listener::{Asker, Listener, VerbError};
 use super::register::{Agent, CredentialState};
+use super::test_feed::{self, Feeding, is_of_the_feed};
 use crate::store::{AgentId, Store};
 use crate::traceview::TraceEvent;
 use serde_json::json;
@@ -93,9 +94,8 @@ pub(super) async fn operator(store: &Store, agent: &AgentId) -> Asker {
 /// What follows is not seen from here: the frame's way over the link, and the
 /// connector taking it. A caller that stops the connector over a waiting ask
 /// waits for that by a later frame, which the connector answers as it takes it
-/// (#592). **Two tests give it a moment instead**, those that stop admin-con
-/// over a verb whose drain has begun: a drain reads no frame, and admin-con
-/// gives no sign as one begins (#774).
+/// (#592). A drain reads no frame, and admin-con says in its log that one begins
+/// (#774).
 ///
 /// Perturbation (measured 2026-12-30): wait for the first record, and hold
 /// the frame back 700 ms after it; the three tests that stop a connector over
@@ -154,14 +154,6 @@ pub(super) async fn person_as(store: &Store, agent: &AgentId, role: Option<&str>
     Asker::session(session_id, person_id)
 }
 
-pub(super) fn position(offset: u64) -> Position {
-    Position {
-        generation: "g1".into(),
-        offset,
-        digest: format!("d{offset}"),
-    }
-}
-
 pub(super) fn show_answer(
     agent: &str,
     state: &str,
@@ -197,14 +189,6 @@ pub(super) fn trace_event(seq: u64, kind: &str, payload: serde_json::Value) -> T
     }
 }
 
-pub(super) fn position_in(generation: &str, offset: u64) -> Position {
-    Position {
-        generation: generation.into(),
-        offset,
-        digest: format!("{generation}-{offset}"),
-    }
-}
-
 /// A registered agent with its two minted credentials.
 pub(super) struct Registered {
     pub(super) id: AgentId,
@@ -227,6 +211,8 @@ impl Registered {
 pub(super) struct Fake {
     reader: BufReader<ReadHalf<TlsStream<TcpStream>>>,
     writer: WriteHalf<TlsStream<TcpStream>>,
+    /// Its feed, where its hello states one.
+    pub(super) feeding: Option<Feeding>,
 }
 
 impl Fake {
@@ -247,6 +233,7 @@ impl Fake {
         Ok(Self {
             reader: BufReader::new(read),
             writer,
+            feeding: None,
         })
     }
 
@@ -287,8 +274,51 @@ impl Fake {
     }
 
     /// The next frame, or `None` where the server closed the connection or
-    /// sent nothing within the bound.
+    /// sent nothing within the bound. Where the connector feeds, the feed's
+    /// own frames are passed over.
     pub(super) async fn recv(&mut self) -> Option<ToClient> {
+        loop {
+            if let Some(kept) = self.feeding.as_mut().and_then(|f| f.kept.pop_front()) {
+                return Some(kept);
+            }
+            match self.read_frame().await {
+                Some(frame) if self.feeding.is_some() && is_of_the_feed(&frame) => {}
+                other => return other,
+            }
+        }
+    }
+
+    /// **An event of the agent's trace, sent as its feed sends it and
+    /// stored** (Spec 7.11). A frame of another matter read meanwhile stays
+    /// for the next `recv`.
+    pub(crate) async fn trace(&mut self, event: &TraceEvent) {
+        self.trace_unread(event).await;
+        loop {
+            let frame = self.read_frame().await.expect("the line is stored");
+            let feeding = self.feeding.as_mut().expect("the connector feeds");
+            if feeding.stored(&frame) {
+                return;
+            }
+            if !is_of_the_feed(&frame) {
+                feeding.kept.push_back(frame);
+            }
+        }
+    }
+
+    /// Its frames carry `agent`'s feed, whose own answers no read returns.
+    pub(crate) fn feeds(&mut self, agent: &str) {
+        self.feeding = Some(Feeding::of(agent));
+    }
+
+    /// As [`trace`](Self::trace), nothing read after it.
+    pub(crate) async fn trace_unread(&mut self, event: &TraceEvent) {
+        let feeding = self.feeding.as_mut().expect("the connector feeds");
+        for frame in feeding.frames(event) {
+            self.send(frame).await;
+        }
+    }
+
+    async fn read_frame(&mut self) -> Option<ToClient> {
         let mut line = String::new();
         match tokio::time::timeout(SOON, self.reader.read_line(&mut line)).await {
             Ok(Ok(0)) | Err(_) => None,
@@ -319,10 +349,24 @@ impl Fake {
     /// The refusal `reason` alone, for a test that times its arrival before
     /// it checks the close.
     pub(super) async fn expect_refusal_frame(&mut self, reason: Refusal) {
-        match self.recv().await {
-            Some(ToClient::Refusal { reason: got }) => assert_eq!(got, reason),
-            other => panic!("expected the refusal {reason}, got {other:?}"),
+        loop {
+            match self.recv().await {
+                Some(ToClient::Refusal { reason: got }) => return assert_eq!(got, reason),
+                Some(frame) if test_feed::is_of_the_feed(&frame) => {}
+                other => panic!("expected the refusal {reason}, got {other:?}"),
+            }
         }
+    }
+}
+
+/// The trace store of a test's listener, made under its folder.
+pub(super) fn catching(dir: &std::path::Path) -> super::catch::Config {
+    let dir = dir.join("trace");
+    std::fs::create_dir_all(&dir).unwrap();
+    super::catch::Config {
+        dir,
+        agent_bytes: super::catch::AGENT_BYTES,
+        total_bytes: super::catch::TOTAL_BYTES,
     }
 }
 
@@ -374,6 +418,7 @@ impl Lab {
         )
         .await
         .unwrap();
+        listener.catch_into(catching(dir.path())).await.unwrap();
         Some(Self {
             _dir: dir,
             authority,
@@ -398,6 +443,8 @@ impl Lab {
         )
         .await
         .unwrap();
+        let under = catching(self._dir.path());
+        self.listener.catch_into(under).await.unwrap();
     }
 
     /// **The lab's model cache** (Spec 2.15, 8.3), a directory of its own
@@ -470,44 +517,25 @@ impl Lab {
         .await
     }
 
-    /// Connect, say hello with a tail at 100, take the hello answer and,
-    /// on the admin plane, the `show` ask that follows it, then say the
-    /// replay is caught up (nothing to replay).
+    /// Connect, say hello, on the admin plane stating the feed (Spec 7.11),
+    /// take the hello answer and, on the admin plane, the `show` ask that
+    /// follows it.
     pub(super) async fn admit(&self, agent: &Registered, plane: Plane) -> Fake {
-        self.admit_with(agent, plane, true).await
-    }
-
-    /// As `admit`, but the replay is left open for the test to send
-    /// replayed events before it says caught up.
-    async fn admit_replaying(&self, agent: &Registered, plane: Plane) -> Fake {
-        self.admit_with(agent, plane, false).await
-    }
-
-    /// The door `plane` dials: the data door where the listener has one
-    /// and the plane is the gate's, else the one or management door.
-    pub(super) fn door_of(&self, plane: Plane) -> SocketAddr {
-        match (plane, self.listener.data_address()) {
-            (Plane::Gate, Some(data)) => data,
-            _ => self.listener.address(),
-        }
-    }
-
-    async fn admit_with(&self, agent: &Registered, plane: Plane, caught_up: bool) -> Fake {
         let mut fake = Fake::connect(
             self.door_of(plane),
             self.authority.certificate_pem(),
             agent.credential(plane),
         )
         .await;
+        fake.feeding = (plane == Plane::Admin).then(|| Feeding::of(&agent.name));
         fake.send(FromClient::Hello {
             agent: agent.name.clone(),
             plane,
-            tail: Some(position(100)),
             ceiling: (plane == Plane::Admin).then(|| vec!["show".to_owned()]),
-            door: (plane == Plane::Admin).then_some(true),
+            door: (plane == Plane::Admin).then_some(false),
             no_transfer: None,
             uid: None,
-            capabilities: None,
+            capabilities: (plane == Plane::Admin).then(|| test_feed::stating(&[])),
         })
         .await;
         match fake.recv().await {
@@ -521,13 +549,19 @@ impl Lab {
                 Some(ToClient::Verb { verb, .. }) if verb == "show" => {}
                 other => panic!("expected the show ask after the hello answer, got {other:?}"),
             }
-            if caught_up {
-                fake.send(FromClient::CaughtUp).await;
-            }
         }
         self.wait_for(&agent.id, "connected", |a| a.credential(plane).connected)
             .await;
         fake
+    }
+
+    /// The door `plane` dials: the data door where the listener has one
+    /// and the plane is the gate's, else the one or management door.
+    pub(super) fn door_of(&self, plane: Plane) -> SocketAddr {
+        match (plane, self.listener.data_address()) {
+            (Plane::Gate, Some(data)) => data,
+            _ => self.listener.address(),
+        }
     }
 }
 
@@ -596,7 +630,6 @@ async fn one_live_connection_per_credential() {
         .send(FromClient::Hello {
             agent: karl.name.clone(),
             plane: Plane::Gate,
-            tail: None,
             ceiling: None,
             door: None,
             no_transfer: None,
@@ -698,7 +731,6 @@ async fn identity_is_the_certificates_binding_never_the_roster() {
         .send(FromClient::Hello {
             agent: m1.name.clone(),
             plane: Plane::Gate,
-            tail: None,
             ceiling: None,
             door: None,
             no_transfer: None,
@@ -713,7 +745,6 @@ async fn identity_is_the_certificates_binding_never_the_roster() {
         .send(FromClient::Hello {
             agent: karl.name.clone(),
             plane: Plane::Admin,
-            tail: None,
             ceiling: Some(vec!["show".to_owned()]),
             door: Some(true),
             no_transfer: None,
@@ -729,83 +760,89 @@ async fn identity_is_the_certificates_binding_never_the_roster() {
     }
 }
 
-/// **The trace door and its boundary agree, on the hello and on the door's
-/// frame** (Spec 7.2): an open door's hello carries its boundary and a
-/// closed door's carries none. An admin hello naming no door, an open door
-/// with no boundary, or a closed one with a boundary is refused as
-/// malformed, as are a gate hello naming a door and a door frame whose
-/// state and boundary disagree. **A closed door's hello is admitted at
-/// once**, its `show` asked, and the row reads the door closed.
+/// **A hello says its trace door closed, since the feed opens it, and a gate
+/// hello names none** (Spec 7.2, 8): one that names another is refused as
+/// malformed. admin-con's is then admitted, its `show` asked, and the row reads
+/// the door closed.
 #[tokio::test]
-async fn the_trace_door_and_its_boundary_agree() {
+async fn a_hello_says_its_trace_door_closed() {
     let Some(lab) = Lab::open().await else { return };
     let karl = lab.register("karl").await;
-    for (door, tail) in [
-        (None, Some(position(100))),
-        (Some(true), None),
-        (Some(false), Some(position(100))),
+    let hello = |plane: Plane, door| FromClient::Hello {
+        agent: karl.name.clone(),
+        plane,
+        ceiling: (plane == Plane::Admin).then(|| vec!["show".to_owned()]),
+        door,
+        no_transfer: None,
+        uid: None,
+        capabilities: (plane == Plane::Admin).then(|| test_feed::stating(&[])),
+    };
+    for (plane, door) in [
+        (Plane::Admin, None),
+        (Plane::Admin, Some(true)),
+        (Plane::Gate, Some(true)),
     ] {
-        let mut fake = lab.connect(&karl.admin).await;
-        fake.send(FromClient::Hello {
-            agent: karl.name.clone(),
-            plane: Plane::Admin,
-            tail,
-            ceiling: Some(vec!["show".to_owned()]),
-            door,
-            no_transfer: None,
-            uid: None,
-            capabilities: None,
-        })
-        .await;
+        let mut fake = lab.connect(karl.credential(plane)).await;
+        fake.send(hello(plane, door)).await;
         fake.expect_refusal(Refusal::Malformed).await;
     }
+    let mut closed = lab.connect(&karl.admin).await;
+    closed.feeds(&karl.name);
+    closed.send(hello(Plane::Admin, Some(false))).await;
+    assert!(matches!(
+        closed.recv().await,
+        Some(ToClient::HelloAnswer { .. })
+    ));
+    assert!(matches!(closed.recv().await, Some(ToClient::Verb { verb, .. }) if verb == "show"));
+    let row = lab
+        .wait_for(&karl.id, "connected", |a| a.admin.connected)
+        .await;
+    assert_eq!(row.trace_door, Some(false));
+}
+
+/// **An admin-con older than the server takes is refused, and its gate-con
+/// with it** (Spec 8): its hello states no feed. Nothing is asked of such an
+/// agent, and its page says to update its appliance, until a hello that states
+/// the feed is admitted. An older hello's other members are passed over.
+///
+/// Perturbations: admit it, and it is asked its `show`; leave the gate-con
+/// that stands, and a message goes to an agent whose trace is not read; take
+/// the next gate-con in, the same; never take the agent out of the too old,
+/// and the updated appliance's gate-con stays out.
+#[tokio::test]
+async fn an_appliance_older_than_the_server_takes_is_refused_until_it_is_updated() {
+    let Some(lab) = Lab::open().await else { return };
+    let karl = lab.register("karl").await;
+    let jane = lab.register("jane").await;
+    let _janes = lab.admit(&jane, Plane::Gate).await;
+    let _gate = lab.admit(&karl, Plane::Gate).await;
+    assert!(!lab.listener.too_old(&karl.id));
+    let mut older = lab.connect(&karl.admin).await;
+    let hello = json!({"svc": "hello", "agent": karl.name, "plane": "admin",
+        "ceiling": ["show"], "door": true, "capabilities": ["close_show", "loop"],
+        "tail": {"generation": "g1", "offset": 100, "digest": "d100"}});
+    older.send_line(&hello.to_string()).await;
+    older.expect_refusal(Refusal::Malformed).await;
+    assert!(lab.listener.too_old(&karl.id));
+    lab.wait_for(&karl.id, "its gate-con closed", |a| !a.gate.connected)
+        .await;
+    assert!(lab.agent(&jane.id).await.gate.connected, "jane's stands");
     let mut gate = lab.connect(&karl.gate).await;
-    gate.send(FromClient::Hello {
+    let plain = FromClient::Hello {
         agent: karl.name.clone(),
         plane: Plane::Gate,
-        tail: None,
         ceiling: None,
-        door: Some(true),
+        door: None,
         no_transfer: None,
         uid: None,
         capabilities: None,
-    })
-    .await;
-    gate.expect_refusal(Refusal::Malformed).await;
+    };
+    gate.send(plain).await;
+    gate.expect_refusal(Refusal::AdmissionIncomplete).await;
 
-    let mut closed = lab.connect(&karl.admin).await;
-    closed
-        .send(FromClient::Hello {
-            agent: karl.name.clone(),
-            plane: Plane::Admin,
-            tail: None,
-            ceiling: Some(vec!["show".to_owned()]),
-            door: Some(false),
-            no_transfer: None,
-            uid: None,
-            capabilities: None,
-        })
-        .await;
-    match closed.recv().await {
-        Some(ToClient::HelloAnswer { .. }) => {}
-        other => panic!("expected the hello answer, got {other:?}"),
-    }
-    match closed.recv().await {
-        Some(ToClient::Verb { verb, .. }) if verb == "show" => {}
-        other => panic!("expected the show ask, got {other:?}"),
-    }
-    lab.wait_for(&karl.id, "the closed door admitted", |a| {
-        a.admin.connected && a.trace_door == Some(false) && a.trace_door_at.is_some()
-    })
-    .await;
-    closed
-        .send(FromClient::Door {
-            open: true,
-            wall_ms: 1_790_000_000_000,
-            tail: None,
-        })
-        .await;
-    closed.expect_refusal(Refusal::Malformed).await;
+    let _updated = lab.admit(&karl, Plane::Admin).await;
+    assert!(!lab.listener.too_old(&karl.id));
+    let _gate = lab.admit(&karl, Plane::Gate).await;
 }
 
 /// **A door frame the row no longer takes closes the connection**: the
@@ -826,24 +863,20 @@ async fn a_door_frame_the_row_no_longer_takes_closes_the_connection() {
         .unwrap();
     admin
         .send(FromClient::Door {
-            open: false,
+            open: true,
             wall_ms: 1_790_000_000_000,
-            tail: None,
         })
         .await;
     // A live load right behind it: a connection the row retired must not
     // land it.
-    admin
-        .try_send(FromClient::Event {
-            position: position(200),
-            replayed: false,
-            event: trace_event(1, "load", json!({"declaration": "sha-1"})),
-        })
-        .await;
+    let load = trace_event(1, "load", json!({"declaration": "sha-1"}));
+    for frame in Feeding::of("karl").frames(&load) {
+        admin.try_send(frame).await;
+    }
     admin.expect_refusal(Refusal::NotLive).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     let row = lab.agent(&karl.id).await;
-    assert_eq!(row.trace_door, Some(true), "{row:?}");
+    assert_eq!(row.trace_door, Some(false), "{row:?}");
     assert_eq!(row.load_state, None, "{row:?}");
 }
 
@@ -1016,7 +1049,6 @@ async fn a_credential_of_another_authority_fails_the_handshake() {
             fake.try_send(FromClient::Hello {
                 agent: karl.name.clone(),
                 plane: Plane::Gate,
-                tail: None,
                 ceiling: None,
                 door: None,
                 no_transfer: None,
@@ -1089,29 +1121,21 @@ async fn the_client_credential_is_stored_as_a_fingerprint_and_never_the_key() {
 }
 
 /// **The tuple is admin's word and never gate-con's.** The data plane's
-/// attempt to write it is refused on the wrong plane; a `show` answer
-/// lands; a replayed event never writes the row, whether the client flags
-/// it or the server's boundary, the hello's tail, says so; a live load
-/// event writes; and after a restart a backfilled load event still writes
-/// nothing.
+/// attempt to write it is refused, a verb's answer on the wrong plane and a
+/// trace's line as a frame its hello never stated; a `show` answer lands; a
+/// live load event writes.
 ///
 /// Perturbations, each a clause of the Spec's row: (1) in
-/// `serve_connection`, accept `Verb` and `Event` frames on the gate plane,
-/// and the gate's answer sets the load state; (2) in `land_event`, write
-/// the observation whatever `behind` says, and the replayed load event
-/// after an unload reads loaded, including after the restart; (3) classify
-/// by the client's flag instead of the boundary, and the event at 50
-/// flagged live writes though it is behind the hello's tail. The
-/// out-of-order answer, the skipped drain and the overlapping verbs are
-/// admin-con's ordering (Spec 7.2), tested against the real admin-con in
-/// `link::admin_con_tests`.
+/// `serve_connection`, accept `Verb` frames on the gate plane, and the gate's
+/// answer sets the load state; (2) in `take_event`, land no load, and the row
+/// stays unloaded. The out-of-order answer, the drain and the overlapping
+/// verbs are admin-con's ordering (Spec 7.2), tested against the real
+/// admin-con in `link::on_the_feed_tests`.
 ///
 /// conforms: web-tuple-is-admins-word-and-never-gate-cons
 #[tokio::test]
 async fn the_tuple_is_admins_word_and_never_gate_cons() {
-    let Some(mut lab) = Lab::open().await else {
-        return;
-    };
+    let Some(lab) = Lab::open().await else { return };
     let karl = lab.register("karl").await;
 
     // (1) The data plane cannot carry it.
@@ -1124,17 +1148,14 @@ async fn the_tuple_is_admins_word_and_never_gate_cons() {
     .await;
     gate.expect_refusal(Refusal::WrongPlane).await;
     let mut gate = lab.admit(&karl, Plane::Gate).await;
-    gate.send(FromClient::Event {
-        position: position(100),
-        replayed: false,
-        event: trace_event(1, "load", json!({"declaration": "sha-1"})),
-    })
-    .await;
-    gate.expect_refusal(Refusal::WrongPlane).await;
+    for frame in Feeding::of("karl").frames(&trace_event(1, "load", json!({}))) {
+        gate.try_send(frame).await;
+    }
+    gate.expect_refusal(Refusal::Malformed).await;
     assert!(lab.agent(&karl.id).await.load_state.is_none());
 
     // The admin plane's show answer is admin's word.
-    let mut admin = lab.admit_replaying(&karl, Plane::Admin).await;
+    let mut admin = lab.admit(&karl, Plane::Admin).await;
     admin
         .send(FromClient::Verb {
             id: 1,
@@ -1154,82 +1175,16 @@ async fn the_tuple_is_admins_word_and_never_gate_cons() {
         Some(ToClient::Landed { id: 1 })
     ));
 
-    // (2) A replayed event feeds the window and writes nothing.
+    // (2) A live load writes, and its payload is the tuple the trace carries.
     admin
-        .send(FromClient::Event {
-            position: position(50),
-            replayed: true,
-            event: trace_event(2, "load", json!({"declaration": "sha-old"})),
-        })
+        .trace(&trace_event(4, "load", json!({"declaration": "sha-new"})))
         .await;
-    match admin.recv().await {
-        Some(ToClient::Ack { position: p }) => assert_eq!(p, position(50)),
-        other => panic!("expected an ack, got {other:?}"),
-    }
-    assert_eq!(
-        lab.listener
-            .windows()
-            .snapshot(karl.id.as_str())
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(
-        lab.agent(&karl.id).await.load_state.as_deref(),
-        Some("unloaded")
-    );
-
-    // (3) Before caught_up an event is the replay's whatever the client
-    // flags, and the boundary's offset rule is a check.
-    admin
-        .send(FromClient::Event {
-            position: position(60),
-            replayed: false,
-            event: trace_event(3, "load", json!({"declaration": "sha-lied"})),
-        })
-        .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
-    assert_eq!(
-        lab.agent(&karl.id).await.load_state.as_deref(),
-        Some("unloaded")
-    );
-
-    // The replay reaches the boundary; a live load event at the boundary
-    // writes, and its payload is the tuple the trace carries.
-    admin.send(FromClient::CaughtUp).await;
-    admin
-        .send(FromClient::Event {
-            position: position(100),
-            replayed: false,
-            event: trace_event(4, "load", json!({"declaration": "sha-new"})),
-        })
-        .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
     let row = lab
         .wait_for(&karl.id, "idle", |a| {
             a.load_state.as_deref() == Some("idle")
         })
         .await;
     assert_eq!(row.tuple, Some(json!({"declaration": "sha-new"})));
-
-    // After a restart, a backfilled load event behind the new boundary
-    // still writes nothing, so the row keeps the live load's tuple.
-    drop(admin);
-    lab.restart().await;
-    let mut admin = lab.admit_replaying(&karl, Plane::Admin).await;
-    admin
-        .send(FromClient::Event {
-            position: position(90),
-            replayed: true,
-            event: trace_event(5, "load", json!({"declaration": "sha-backfill"})),
-        })
-        .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(
-        lab.agent(&karl.id).await.tuple,
-        Some(json!({"declaration": "sha-new"}))
-    );
 }
 
 /// **Nothing crosses the link in the clear.** A plaintext hello meets no
@@ -1249,7 +1204,6 @@ async fn nothing_crosses_the_link_in_the_clear() {
     let hello = serde_json::to_string(&FromClient::Hello {
         agent: karl.name.clone(),
         plane: Plane::Gate,
-        tail: None,
         ceiling: None,
         door: None,
         no_transfer: None,
@@ -1289,73 +1243,6 @@ async fn nothing_crosses_the_link_in_the_clear() {
     assert!(!row.gate.connected && !row.admin.connected);
 }
 
-/// The acknowledged position lives for the life of the server process:
-/// a reconnection within it is answered with the last landed position,
-/// and a restarted server answers none (Spec 7.2). Owed to act 4 as the
-/// replay row's instrument; what stands here is the server's half.
-#[tokio::test]
-async fn the_acknowledged_position_is_per_process() {
-    let Some(mut lab) = Lab::open().await else {
-        return;
-    };
-    let karl = lab.register("karl").await;
-    let mut admin = lab.admit(&karl, Plane::Admin).await;
-    admin
-        .send(FromClient::Event {
-            position: position(140),
-            replayed: false,
-            event: trace_event(1, "turn", json!({})),
-        })
-        .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
-    assert_eq!(lab.listener.acknowledged(&karl.id), Some(position(140)));
-    drop(admin);
-    lab.wait_for(&karl.id, "admin gone", |a| !a.admin.connected)
-        .await;
-
-    let mut again = lab.connect(&karl.admin).await;
-    again
-        .send(FromClient::Hello {
-            agent: karl.name.clone(),
-            plane: Plane::Admin,
-            tail: Some(position(200)),
-            ceiling: Some(vec!["show".to_owned()]),
-            door: Some(true),
-            no_transfer: None,
-            uid: None,
-            capabilities: None,
-        })
-        .await;
-    match again.recv().await {
-        Some(ToClient::HelloAnswer { acknowledged, .. }) => {
-            assert_eq!(acknowledged, Some(position(140)))
-        }
-        other => panic!("expected the hello answer, got {other:?}"),
-    }
-    drop(again);
-    lab.wait_for(&karl.id, "admin gone", |a| !a.admin.connected)
-        .await;
-
-    lab.restart().await;
-    let mut fresh = lab.connect(&karl.admin).await;
-    fresh
-        .send(FromClient::Hello {
-            agent: karl.name.clone(),
-            plane: Plane::Admin,
-            tail: Some(position(200)),
-            ceiling: Some(vec!["show".to_owned()]),
-            door: Some(true),
-            no_transfer: None,
-            uid: None,
-            capabilities: None,
-        })
-        .await;
-    match fresh.recv().await {
-        Some(ToClient::HelloAnswer { acknowledged, .. }) => assert_eq!(acknowledged, None),
-        other => panic!("expected the hello answer, got {other:?}"),
-    }
-}
-
 /// Observations order on the listener's arrival sequence and a later
 /// epoch orders above an earlier one (Spec 2.12): a `show` answer after a
 /// live event supersedes it, and a restarted server's first answer
@@ -1368,13 +1255,8 @@ async fn observations_order_on_the_arrival_sequence_and_the_epoch() {
     let karl = lab.register("karl").await;
     let mut admin = lab.admit(&karl, Plane::Admin).await;
     admin
-        .send(FromClient::Event {
-            position: position(100),
-            replayed: false,
-            event: trace_event(1, "load", json!({"declaration": "sha-1"})),
-        })
+        .trace(&trace_event(1, "load", json!({"declaration": "sha-1"})))
         .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
     lab.wait_for(&karl.id, "idle", |a| {
         a.load_state.as_deref() == Some("idle")
     })
@@ -1437,7 +1319,7 @@ async fn asks_are_routed_to_the_plane_that_holds_them() {
             .await
     });
     match gate.recv().await {
-        Some(ToClient::Turn { id, text }) => {
+        Some(ToClient::Turn { id, text, .. }) => {
             assert_eq!(text, "what is the time");
             gate.send(FromClient::Turn {
                 id,
@@ -1543,7 +1425,6 @@ async fn rotation_closes_both_live_connections_and_admits_the_new_pair() {
         .send(FromClient::Hello {
             agent: karl.name.clone(),
             plane: Plane::Gate,
-            tail: None,
             ceiling: None,
             door: None,
             no_transfer: None,
@@ -1568,28 +1449,26 @@ async fn rotation_closes_both_live_connections_and_admits_the_new_pair() {
     assert!(lab.agent(&karl.id).await.present());
 }
 
-/// An open door's admin hello with no tail fixes no boundary and is refused; a line
-/// past the bound is refused as malformed rather than read whole; a second
-/// hello mid-stream is refused.
+/// An admin hello that says its trace door open is refused, since the feed
+/// opens it; a line past the bound is refused as malformed rather than read
+/// whole; a second hello mid-stream is refused.
 #[tokio::test]
-async fn a_tailless_admin_hello_and_a_line_past_the_bound_are_malformed() {
+async fn an_open_doors_hello_and_a_line_past_the_bound_are_malformed() {
     let Some(lab) = Lab::open().await else { return };
     let karl = lab.register("karl").await;
 
-    let mut tailless = lab.connect(&karl.admin).await;
-    tailless
-        .send(FromClient::Hello {
-            agent: karl.name.clone(),
-            plane: Plane::Admin,
-            tail: None,
-            ceiling: Some(vec!["show".to_owned()]),
-            door: Some(true),
-            no_transfer: None,
-            uid: None,
-            capabilities: None,
-        })
-        .await;
-    tailless.expect_refusal(Refusal::Malformed).await;
+    let mut open = lab.connect(&karl.admin).await;
+    open.send(FromClient::Hello {
+        agent: karl.name.clone(),
+        plane: Plane::Admin,
+        ceiling: Some(vec!["show".to_owned()]),
+        door: Some(true),
+        no_transfer: None,
+        uid: None,
+        capabilities: Some(super::test_feed::stating(&[])),
+    })
+    .await;
+    open.expect_refusal(Refusal::Malformed).await;
     assert!(!lab.agent(&karl.id).await.admin.connected);
 
     let mut long = lab.admit(&karl, Plane::Gate).await;
@@ -1604,7 +1483,6 @@ async fn a_tailless_admin_hello_and_a_line_past_the_bound_are_malformed() {
         .send(FromClient::Hello {
             agent: karl.name.clone(),
             plane: Plane::Gate,
-            tail: None,
             ceiling: None,
             door: None,
             no_transfer: None,
@@ -1615,228 +1493,6 @@ async fn a_tailless_admin_hello_and_a_line_past_the_bound_are_malformed() {
     twice.expect_refusal(Refusal::Malformed).await;
 }
 
-/// **Events of another generation classify by the stream's order and not by
-/// the client's flag** (Spec 7.2): before the `caught_up` frame they are
-/// the old file's tail, replayed; after it they are a rotation after the
-/// hello, live.
-///
-/// Perturbation: in `land_event`, take the client's flag for another
-/// generation. The old generation's load, flagged live, writes the row.
-///
-/// conforms: web-tuple-is-admins-word-and-never-gate-cons
-#[tokio::test]
-async fn events_of_another_generation_classify_by_the_streams_order() {
-    let Some(lab) = Lab::open().await else { return };
-    let karl = lab.register("karl").await;
-    let mut admin = lab.admit_replaying(&karl, Plane::Admin).await;
-    admin
-        .send(FromClient::Verb {
-            id: 1,
-            outcome: Some(show_answer("karl", "unloaded", None)),
-            error: None,
-        })
-        .await;
-    lab.wait_for(&karl.id, "unloaded", |a| {
-        a.load_state.as_deref() == Some("unloaded")
-    })
-    .await;
-    assert!(matches!(
-        admin.recv().await,
-        Some(ToClient::Landed { id: 1 })
-    ));
-
-    // The old generation's tail, before caught_up: replayed whatever the
-    // client says.
-    admin
-        .send(FromClient::Event {
-            position: position_in("g0", 900),
-            replayed: false,
-            event: trace_event(1, "load", json!({"declaration": "sha-old"})),
-        })
-        .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(
-        lab.agent(&karl.id).await.load_state.as_deref(),
-        Some("unloaded")
-    );
-
-    // The replay reaches the boundary; a rotation after the hello is live,
-    // whatever the client says.
-    admin.send(FromClient::CaughtUp).await;
-    admin
-        .send(FromClient::Event {
-            position: position_in("g2", 0),
-            replayed: true,
-            event: trace_event(3, "load", json!({"declaration": "sha-rotated"})),
-        })
-        .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
-    let row = lab
-        .wait_for(&karl.id, "idle from the rotated file", |a| {
-            a.load_state.as_deref() == Some("idle")
-        })
-        .await;
-    assert_eq!(row.tuple, Some(json!({"declaration": "sha-rotated"})));
-    drop(admin);
-    lab.wait_for(&karl.id, "admin down", |a| !a.admin.connected)
-        .await;
-
-    // A file rotated after the hello before any event of the boundary's
-    // generation reached the boundary: caught_up at once, and the new
-    // generation's first event is live.
-    let mut admin = lab.admit(&karl, Plane::Admin).await;
-    admin
-        .send(FromClient::Event {
-            position: position_in("g3", 0),
-            replayed: false,
-            event: trace_event(4, "unload", json!({})),
-        })
-        .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
-    lab.wait_for(&karl.id, "unloaded from the rotated file", |a| {
-        a.load_state.as_deref() == Some("unloaded")
-    })
-    .await;
-    drop(admin);
-    lab.wait_for(&karl.id, "admin down", |a| !a.admin.connected)
-        .await;
-
-    // An event beyond the boundary in its generation before caught_up is a
-    // protocol fault. A position is the byte after its record, so the event
-    // ending at the boundary (100) is the last one behind it, and the first
-    // past it ends beyond.
-    let mut admin = lab.admit_replaying(&karl, Plane::Admin).await;
-    admin
-        .send(FromClient::Event {
-            position: position(100),
-            replayed: true,
-            event: trace_event(5, "turn", json!({})),
-        })
-        .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
-    admin
-        .send(FromClient::Event {
-            position: position(101),
-            replayed: false,
-            event: trace_event(6, "turn", json!({})),
-        })
-        .await;
-    admin.expect_refusal(Refusal::Malformed).await;
-
-    // A mark is held to the same rule: it carries the position relaying
-    // resumes at, never past the boundary before caught_up.
-    lab.wait_for(&karl.id, "admin down", |a| !a.admin.connected)
-        .await;
-    let mut admin = lab.admit_replaying(&karl, Plane::Admin).await;
-    let mut mark = trace_event(7, "turn", json!({}));
-    mark.mark = Some("a mark past the boundary".into());
-    mark.kind = None;
-    admin
-        .send(FromClient::Event {
-            position: position(101),
-            replayed: true,
-            event: mark,
-        })
-        .await;
-    admin.expect_refusal(Refusal::Malformed).await;
-}
-
-/// **An acknowledgement never blocks the server's read** (Spec 7.2): an
-/// admin-con that sends many events and reads nothing back fills the
-/// server's write path with acks, and the server drops the acks that do not
-/// fit rather than stop reading, so every event lands and the last one is
-/// acknowledged. An ack that waited for room would stop the read, and both
-/// ends would wait on each other to the silence bound.
-#[tokio::test]
-async fn an_ack_never_blocks_the_servers_read() {
-    let Some(lab) = Lab::open().await else { return };
-    let karl = lab.register("karl").await;
-    let mut admin = lab.admit(&karl, Plane::Admin).await;
-    let events = 20_000u64;
-    let sent = tokio::time::timeout(Duration::from_secs(30), async {
-        for n in 1..=events {
-            admin
-                .send(FromClient::Event {
-                    position: position_in("g1", 100 + n),
-                    replayed: false,
-                    event: trace_event(n, "turn", json!({})),
-                })
-                .await;
-        }
-    })
-    .await;
-    assert!(sent.is_ok(), "the server stopped reading");
-    let until = tokio::time::Instant::now() + Duration::from_secs(30);
-    while lab.listener.acknowledged(&karl.id).map(|p| p.offset) != Some(100 + events) {
-        assert!(
-            tokio::time::Instant::now() < until,
-            "never acknowledged through the last: {:?}",
-            lab.listener.acknowledged(&karl.id)
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-}
-
-/// **The `landed` frame is delivered or the connection closes** (Spec 8):
-/// an admin-con that stops reading fills the server's write path with acks
-/// while the admission's `show` is outstanding, then answers it and keeps
-/// its heartbeats coming. The `landed` cannot be delivered, and the server
-/// closes the connection at the bound rather than dropping the frame and
-/// leaving admin-con holding every ordinary verb on a live connection.
-#[tokio::test]
-async fn an_undeliverable_landed_closes_the_connection() {
-    let Some(lab) = Lab::open_with(Duration::from_secs(8)).await else {
-        return;
-    };
-    let karl = lab.register("karl").await;
-    let mut admin = lab.admit(&karl, Plane::Admin).await;
-    // Each ack names a long generation, so a few thousand outrun every
-    // buffer between the server's queue and this reader.
-    let generation = "g".repeat(4096);
-    let events = 5_000u64;
-    for n in 1..=events {
-        admin
-            .send(FromClient::Event {
-                position: position_in(&generation, 100 + n),
-                replayed: false,
-                event: trace_event(n, "turn", json!({})),
-            })
-            .await;
-    }
-    let until = tokio::time::Instant::now() + Duration::from_secs(30);
-    while lab.listener.acknowledged(&karl.id).map(|p| p.offset) != Some(100 + events) {
-        assert!(
-            tokio::time::Instant::now() < until,
-            "never acknowledged through the last: {:?}",
-            lab.listener.acknowledged(&karl.id)
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    admin
-        .send(FromClient::Verb {
-            id: 1,
-            outcome: Some(show_answer("karl", "idle", None)),
-            error: None,
-        })
-        .await;
-    lab.wait_for(&karl.id, "the show landed", |a| {
-        a.state_source.as_deref() == Some("show")
-    })
-    .await;
-    // Heartbeats keep the read side alive for three bounds; only the
-    // undeliverable frame can close it.
-    let until = tokio::time::Instant::now() + Duration::from_secs(24);
-    while lab.listener.connected(&karl.id, Plane::Admin) {
-        assert!(
-            tokio::time::Instant::now() < until,
-            "the connection stayed up with the landing undelivered"
-        );
-        admin.try_send(FromClient::Heartbeat).await;
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-}
-
 /// **A load or unload event carries admin's date**, the trace's own
 /// `wall_ms`, and not the receipt's (Spec 2.12).
 #[tokio::test]
@@ -1845,13 +1501,8 @@ async fn a_load_events_date_is_the_traces_own() {
     let karl = lab.register("karl").await;
     let mut admin = lab.admit(&karl, Plane::Admin).await;
     admin
-        .send(FromClient::Event {
-            position: position(100),
-            replayed: false,
-            event: trace_event(7, "load", json!({"declaration": "sha-1"})),
-        })
+        .trace(&trace_event(7, "load", json!({"declaration": "sha-1"})))
         .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
     let row = lab
         .wait_for(&karl.id, "idle", |a| {
             a.load_state.as_deref() == Some("idle")
@@ -1867,12 +1518,11 @@ async fn a_load_events_date_is_the_traces_own() {
 
 /// **A turn's start and close refresh the load state** (Spec 2.12): an
 /// unclean stop writes no `unload`, so these keep a state from events no
-/// older than the agent's last turn. Under the rules a load lands by: a
-/// replayed `turn.started` writes nothing; a live one lands `active` with
+/// older than the agent's last turn. A live `turn.started` lands `active` with
 /// the event's own date and source `event`, and `turn.closed` lands `idle`;
 /// neither touches the tuple, which keeps the load's and its date.
 ///
-/// Perturbation: drop the `turn.started` arm in `land_event`. The row never
+/// Perturbation: drop the `turn.started` arm in `take_event`. The row never
 /// reads `active` between the two events.
 ///
 /// conforms: web-tuple-is-admins-word-and-never-gate-cons
@@ -1880,33 +1530,10 @@ async fn a_load_events_date_is_the_traces_own() {
 async fn a_turns_start_and_close_refresh_the_load_state() {
     let Some(lab) = Lab::open().await else { return };
     let karl = lab.register("karl").await;
-    let mut admin = lab.admit_replaying(&karl, Plane::Admin).await;
-    let event = |position: Position, replayed: bool, event: TraceEvent| FromClient::Event {
-        position,
-        replayed,
-        event,
-    };
-    // Behind the boundary: history, never the row.
+    let mut admin = lab.admit(&karl, Plane::Admin).await;
     admin
-        .send(event(
-            position(50),
-            true,
-            trace_event(1, "turn.started", json!({})),
-        ))
+        .trace(&trace_event(2, "load", json!({"declaration": "sha-1"})))
         .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(lab.agent(&karl.id).await.load_state, None);
-    admin.send(FromClient::CaughtUp).await;
-
-    admin
-        .send(event(
-            position(101),
-            false,
-            trace_event(2, "load", json!({"declaration": "sha-1"})),
-        ))
-        .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
     let loaded = lab
         .wait_for(&karl.id, "idle from the load", |a| {
             a.load_state.as_deref() == Some("idle")
@@ -1914,13 +1541,8 @@ async fn a_turns_start_and_close_refresh_the_load_state() {
         .await;
 
     admin
-        .send(event(
-            position(102),
-            false,
-            trace_event(3, "turn.started", json!({})),
-        ))
+        .trace(&trace_event(3, "turn.started", json!({})))
         .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
     let active = lab
         .wait_for(&karl.id, "active from the turn's start", |a| {
             a.load_state.as_deref() == Some("active")
@@ -1972,14 +1594,7 @@ async fn a_turns_start_and_close_refresh_the_load_state() {
     assert_eq!(mid.load_state.as_deref(), Some("active"));
     assert_eq!(mid.tuple_source.as_deref(), Some("show"));
 
-    admin
-        .send(event(
-            position(103),
-            false,
-            trace_event(4, "turn.closed", json!({})),
-        ))
-        .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
+    admin.trace(&trace_event(4, "turn.closed", json!({}))).await;
     let closed = lab
         .wait_for(&karl.id, "idle from the turn's close", |a| {
             a.load_state.as_deref() == Some("idle")
@@ -2024,118 +1639,6 @@ async fn a_lost_revocation_is_found_by_the_sweep() {
     assert!(gate.recv().await.is_none(), "the sweep closed it");
     lab.wait_for(&karl.id, "uninstalled", |_| {
         !lab.listener.connected(&karl.id, Plane::Gate)
-    })
-    .await;
-}
-
-/// **An event is acknowledged only once the register took what it owed**
-/// (Spec 7.2): a store write that fails leaves the position unadvanced and
-/// no ack sent, and the connector's resend from its last acknowledged
-/// position lands it.
-///
-/// Perturbation: send the ack and advance the position whatever
-/// `land_event` answered. The failed observation is acknowledged, the row
-/// never reads it, and a reconnection in this process resumes past it.
-///
-/// conforms: web-tuple-is-admins-word-and-never-gate-cons
-#[tokio::test]
-async fn an_observation_the_register_never_took_is_not_acknowledged() {
-    let Some(lab) = Lab::open().await else { return };
-    let karl = lab.register("karl").await;
-    let mut admin = lab.admit(&karl, Plane::Admin).await;
-
-    // A success first, so the last acknowledged position is a real one.
-    admin
-        .send(FromClient::Event {
-            position: position(100),
-            replayed: false,
-            event: trace_event(1, "turn", json!({})),
-        })
-        .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
-
-    lab.listener.fail_next_land();
-    admin
-        .send(FromClient::Event {
-            position: position(120),
-            replayed: false,
-            event: trace_event(2, "load", json!({"declaration": "sha-1"})),
-        })
-        .await;
-    admin.expect_refusal(Refusal::StoreUnavailable).await;
-    assert_eq!(lab.listener.acknowledged(&karl.id), Some(position(100)));
-    assert!(lab.agent(&karl.id).await.load_state.is_none());
-    lab.wait_for(&karl.id, "admin down", |a| !a.admin.connected)
-        .await;
-    // The failed lifecycle event never entered the window.
-    let loads = |events: &[TraceEvent]| {
-        events
-            .iter()
-            .filter(|e| e.kind.as_deref() == Some("load"))
-            .count()
-    };
-    assert_eq!(
-        loads(&lab.listener.windows().snapshot(karl.id.as_str()).unwrap()),
-        0
-    );
-
-    // The reconnection is answered with the pre-failure position and the
-    // admission's show is asked again; the resend is acked and lands.
-    let mut again = lab.connect(&karl.admin).await;
-    again
-        .send(FromClient::Hello {
-            agent: karl.name.clone(),
-            plane: Plane::Admin,
-            tail: Some(position(200)),
-            ceiling: Some(vec!["show".to_owned()]),
-            door: Some(true),
-            no_transfer: None,
-            uid: None,
-            capabilities: None,
-        })
-        .await;
-    match again.recv().await {
-        Some(ToClient::HelloAnswer { acknowledged, .. }) => {
-            assert_eq!(acknowledged, Some(position(100)))
-        }
-        other => panic!("expected the hello answer, got {other:?}"),
-    }
-    let show = match again.recv().await {
-        Some(ToClient::Verb { id, .. }) => id,
-        other => panic!("expected the reconnection's show, got {other:?}"),
-    };
-    again
-        .send(FromClient::Event {
-            position: position(120),
-            replayed: true,
-            event: trace_event(2, "load", json!({"declaration": "sha-1"})),
-        })
-        .await;
-    match again.recv().await {
-        Some(ToClient::Ack { position: p }) => assert_eq!(p, position(120)),
-        other => panic!("expected the ack on the resend, got {other:?}"),
-    }
-    assert_eq!(lab.listener.acknowledged(&karl.id), Some(position(120)));
-    // The resend is the one load in the window, not a second one.
-    assert_eq!(
-        loads(&lab.listener.windows().snapshot(karl.id.as_str()).unwrap()),
-        1
-    );
-    // Replayed by the new boundary, it feeds the window and writes nothing;
-    // the lifecycle fact reaches the row by the show the reconnection asked.
-    again
-        .send(FromClient::Verb {
-            id: show,
-            outcome: Some(show_answer(
-                "karl",
-                "idle",
-                Some(json!({"declaration": "sha-1"})),
-            )),
-            error: None,
-        })
-        .await;
-    lab.wait_for(&karl.id, "idle", |a| {
-        a.load_state.as_deref() == Some("idle")
     })
     .await;
 }
@@ -2511,7 +2014,6 @@ async fn the_listener_halts_when_its_lock_session_is_lost() {
         .send(FromClient::Hello {
             agent: lena.name.clone(),
             plane: Plane::Gate,
-            tail: None,
             ceiling: None,
             door: None,
             no_transfer: None,
@@ -2838,7 +2340,6 @@ async fn an_admission_whose_answer_was_lost_is_reconciled() {
     fake.send(FromClient::Hello {
         agent: karl.name.clone(),
         plane: Plane::Gate,
-        tail: None,
         ceiling: None,
         door: None,
         no_transfer: None,
@@ -2946,7 +2447,9 @@ async fn a_peer_that_stops_reading_is_torn_down_as_silent() {
     let gate = lab.admit(&karl, Plane::Gate).await;
     // The fake keeps heartbeating, so the read-side silence bound never
     // fires, and never reads again, so the server's writes back up.
-    let Fake { reader, mut writer } = gate;
+    let Fake {
+        reader, mut writer, ..
+    } = gate;
     let heartbeats = tokio::spawn(async move {
         let _reader = reader;
         loop {
@@ -3476,16 +2979,16 @@ async fn an_admission_whose_show_is_not_answered_is_closed() {
 
     async fn hello(lab: &Lab, karl: &Registered) -> (Fake, u64) {
         let mut admin = lab.connect(&karl.admin).await;
+        admin.feeding = Some(Feeding::of("karl"));
         admin
             .send(FromClient::Hello {
                 agent: karl.name.clone(),
                 plane: Plane::Admin,
-                tail: Some(position(100)),
                 ceiling: Some(vec!["show".to_owned()]),
-                door: Some(true),
+                door: Some(false),
                 no_transfer: None,
                 uid: None,
-                capabilities: None,
+                capabilities: Some(test_feed::stating(&[])),
             })
             .await;
         assert!(matches!(
@@ -3522,6 +3025,7 @@ async fn an_admission_whose_show_is_not_answered_is_closed() {
     let Fake {
         mut reader,
         mut writer,
+        ..
     } = admin;
     let heartbeats = tokio::spawn(async move {
         loop {
@@ -3604,127 +3108,6 @@ async fn an_admission_whose_show_is_not_answered_is_closed() {
         "closed at the admission's one bound: {elapsed:?}"
     );
     lab.wait_for(&karl.id, "disconnected", |a| !a.admin.connected)
-        .await;
-}
-
-/// **A store landing is bounded like a read or an enqueue.** A landing
-/// that does not complete within the bound closes the connection as
-/// `store_unavailable` with no ack, the acknowledged position standing, so
-/// the replay resends; and a revocation closes a connection whose landing
-/// is stalled without waiting on the store.
-#[tokio::test]
-async fn a_landing_that_stalls_closes_the_connection_without_an_ack() {
-    let Some(lab) = Lab::open_with(Duration::from_secs(4)).await else {
-        return;
-    };
-    let karl = lab.register("karl").await;
-
-    // An admission whose show is answered, so only the landing is in play.
-    async fn admitted(lab: &Lab, karl: &Registered) -> Fake {
-        let mut admin = lab.connect(&karl.admin).await;
-        admin
-            .send(FromClient::Hello {
-                agent: karl.name.clone(),
-                plane: Plane::Admin,
-                tail: Some(position(100)),
-                ceiling: Some(vec!["show".to_owned()]),
-                door: Some(true),
-                no_transfer: None,
-                uid: None,
-                capabilities: None,
-            })
-            .await;
-        assert!(matches!(
-            admin.recv().await,
-            Some(ToClient::HelloAnswer { .. })
-        ));
-        let id = match admin.recv().await {
-            Some(ToClient::Verb { id, verb, .. }) if verb == "show" => id,
-            other => panic!("expected the show ask, got {other:?}"),
-        };
-        admin.send(FromClient::CaughtUp).await;
-        admin
-            .send(FromClient::Verb {
-                id,
-                outcome: Some(show_answer(&karl.name, "idle", None)),
-                error: None,
-            })
-            .await;
-        lab.wait_for(&karl.id, "idle", |a| {
-            a.admin.connected && a.load_state.as_deref() == Some("idle")
-        })
-        .await;
-        match admin.recv().await {
-            Some(ToClient::Landed { id: landed }) => assert_eq!(landed, id),
-            other => panic!("expected the show's landing, got {other:?}"),
-        }
-        admin
-    }
-
-    // A landing that stalls: refused at the bound, no ack, the position
-    // standing at the last success.
-    let mut admin = admitted(&lab, &karl).await;
-    admin
-        .send(FromClient::Event {
-            position: position(110),
-            replayed: false,
-            event: trace_event(1, "turn", json!({})),
-        })
-        .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
-    lab.listener.stall_next_land();
-    let started = tokio::time::Instant::now();
-    admin
-        .send(FromClient::Event {
-            position: position(120),
-            replayed: false,
-            event: trace_event(2, "load", json!({"declaration": "sha-1"})),
-        })
-        .await;
-    admin.expect_refusal(Refusal::StoreUnavailable).await;
-    assert!(
-        started.elapsed() >= Duration::from_secs(3),
-        "cut off at the bound, not before: {:?}",
-        started.elapsed()
-    );
-    assert_eq!(lab.listener.acknowledged(&karl.id), Some(position(110)));
-    lab.wait_for(&karl.id, "admin down", |a| !a.admin.connected)
-        .await;
-
-    // A revocation closes a connection whose landing is stalled without
-    // waiting on the store.
-    let mut admin = admitted(&lab, &karl).await;
-    lab.listener.stall_next_land();
-    admin
-        .send(FromClient::Event {
-            position: position(140),
-            replayed: false,
-            event: trace_event(3, "load", json!({"declaration": "sha-2"})),
-        })
-        .await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let started = tokio::time::Instant::now();
-    let row = lab.agent(&karl.id).await;
-    lab.store
-        .revoke_credential(&row, Plane::Admin, Some("lab"))
-        .await
-        .unwrap();
-    let eof = tokio::time::timeout(Duration::from_secs(3), async {
-        let mut line = String::new();
-        loop {
-            line.clear();
-            if admin.reader.read_line(&mut line).await.unwrap_or(0) == 0 {
-                break;
-            }
-        }
-    })
-    .await;
-    assert!(
-        eof.is_ok(),
-        "closed by the revocation well within the bound, not after the landing: {:?}",
-        started.elapsed()
-    );
-    lab.wait_for(&karl.id, "admin down", |a| !a.admin.connected)
         .await;
 }
 
@@ -4058,17 +3441,15 @@ async fn shown(lab: &Lab, admin: &mut Fake, agent: &AgentId, outcome: VerbOutcom
 }
 
 /// **Which loop ran is the `composer` wherever the tuple is written with a
-/// load** (Spec 2.12, 6.3; the Planner's ruling of 2026-11-26): a replayed
-/// load writes nothing; a live load naming the compiled loop writes
+/// load** (Spec 2.12, 6.3; the Planner's ruling of 2026-11-26): a live
+/// load naming the compiled loop writes
 /// `compiled` with the event's date, one naming the wires writes their
 /// digest, one holding `file` and no digest of the shape clears the member
 /// and keeps a date; a `show` whose `load` holds a wires' `composer` moves
 /// it, a `show` at rest leaves it, a `show` whose `composer` holds `file`
 /// and no digest clears it; an unload leaves it.
 ///
-/// Perturbations, each measured 2026-11-26: write from a replayed load
-/// (drop `!behind` from the load arm), and the backfill moves the member;
-/// read a `file` with no digest as compiled, and that load reads
+/// Perturbations, each measured 2026-11-26: read a `file` with no digest as compiled, and that load reads
 /// `compiled`; write the member on a cleared tuple, and the `show` at rest
 /// clears it.
 ///
@@ -4077,7 +3458,7 @@ async fn shown(lab: &Lab, admin: &mut Fake, agent: &AgentId, outcome: VerbOutcom
 async fn which_loop_ran_is_the_composer_where_the_tuple_is_written() {
     let Some(lab) = Lab::open().await else { return };
     let karl = lab.register("karl").await;
-    let mut admin = lab.admit_replaying(&karl, Plane::Admin).await;
+    let mut admin = lab.admit(&karl, Plane::Admin).await;
     let wires = "ab".repeat(32);
     let other = "cd".repeat(32);
     let load = |seq: u64, composer: serde_json::Value| {
@@ -4087,45 +3468,7 @@ async fn which_loop_ran_is_the_composer_where_the_tuple_is_written() {
             json!({"declaration": format!("sha-{seq}"), "composer": composer}),
         )
     };
-    // Behind the boundary: history, never the row.
-    admin
-        .send(FromClient::Event {
-            position: position(50),
-            replayed: true,
-            event: load(
-                1,
-                json!({"binary": "worker", "file": "loop.py", "sha256": wires}),
-            ),
-        })
-        .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
-    admin.send(FromClient::CaughtUp).await;
-
-    let live = |offset: u64, event: TraceEvent| FromClient::Event {
-        position: position(offset),
-        replayed: false,
-        event,
-    };
-    // **The replay's check waits on a landing, never a sleep**: a live
-    // event that writes no member lands after the replayed load, and only
-    // then is the member read.
-    admin
-        .send(live(100, trace_event(9, "turn.started", json!({}))))
-        .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
-    lab.wait_for(&karl.id, "active from the live turn's start", |a| {
-        a.load_state.as_deref() == Some("active")
-    })
-    .await;
-    assert_eq!(
-        lab.store.loop_ran(&karl.id).await.unwrap(),
-        (None, None),
-        "the replayed load wrote no member"
-    );
-    admin
-        .send(live(101, load(2, json!({"binary": "worker"}))))
-        .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
+    admin.trace(&load(2, json!({"binary": "worker"}))).await;
     loop_ran_reads(&lab, &karl.id, (Some("compiled"), true)).await;
     let (_, at) = lab.store.loop_ran(&karl.id).await.unwrap();
     assert_eq!(
@@ -4135,24 +3478,16 @@ async fn which_loop_ran_is_the_composer_where_the_tuple_is_written() {
     );
 
     admin
-        .send(live(
-            102,
-            load(
-                3,
-                json!({"binary": "worker", "file": "loop.py", "sha256": wires}),
-            ),
+        .trace(&load(
+            3,
+            json!({"binary": "worker", "file": "loop.py", "sha256": wires}),
         ))
         .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
     loop_ran_reads(&lab, &karl.id, (Some(&wires), true)).await;
 
     admin
-        .send(live(
-            103,
-            load(4, json!({"binary": "worker", "file": "loop.py"})),
-        ))
+        .trace(&load(4, json!({"binary": "worker", "file": "loop.py"})))
         .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
     loop_ran_reads(&lab, &karl.id, (None, true)).await;
 
     shown(
@@ -4200,15 +3535,9 @@ async fn which_loop_ran_is_the_composer_where_the_tuple_is_written() {
     .await;
     loop_ran_reads(&lab, &karl.id, (None, true)).await;
 
-    admin
-        .send(live(104, load(5, json!({"binary": "worker"}))))
-        .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
+    admin.trace(&load(5, json!({"binary": "worker"}))).await;
     loop_ran_reads(&lab, &karl.id, (Some("compiled"), true)).await;
-    admin
-        .send(live(105, trace_event(6, "unload", json!({}))))
-        .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
+    admin.trace(&trace_event(6, "unload", json!({}))).await;
     lab.wait_for(&karl.id, "unloaded from the event", |a| {
         a.load_state.as_deref() == Some("unloaded")
     })
@@ -4234,8 +3563,7 @@ async fn which_loop_ran_is_the_composer_where_the_tuple_is_written() {
 async fn the_loop_that_rans_date_moves_with_a_load_event_or_a_change() {
     let Some(lab) = Lab::open().await else { return };
     let karl = lab.register("karl").await;
-    let mut admin = lab.admit_replaying(&karl, Plane::Admin).await;
-    admin.send(FromClient::CaughtUp).await;
+    let mut admin = lab.admit(&karl, Plane::Admin).await;
     let (one, two) = ("ab".repeat(32), "cd".repeat(32));
     let wires = |sha: &str| json!({"binary": "worker", "file": "loop.py", "sha256": sha});
     let date = |lab: &Lab, id: &AgentId| {
@@ -4251,17 +3579,12 @@ async fn the_loop_that_rans_date_moves_with_a_load_event_or_a_change() {
         }
     };
     admin
-        .send(FromClient::Event {
-            position: position(101),
-            replayed: false,
-            event: trace_event(
-                1,
-                "load",
-                json!({"declaration": "sha-1", "composer": wires(&one)}),
-            ),
-        })
+        .trace(&trace_event(
+            1,
+            "load",
+            json!({"declaration": "sha-1", "composer": wires(&one)}),
+        ))
         .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
     loop_ran_reads(&lab, &karl.id, (Some(&one), true)).await;
     assert_eq!(date(&lab, &karl.id).await, WALL_MS + 1);
 
@@ -4304,17 +3627,12 @@ async fn the_loop_that_rans_date_moves_with_a_load_event_or_a_change() {
     );
 
     admin
-        .send(FromClient::Event {
-            position: position(102),
-            replayed: false,
-            event: trace_event(
-                2,
-                "load",
-                json!({"declaration": "sha-2", "composer": wires(&two)}),
-            ),
-        })
+        .trace(&trace_event(
+            2,
+            "load",
+            json!({"declaration": "sha-2", "composer": wires(&two)}),
+        ))
         .await;
-    assert!(matches!(admin.recv().await, Some(ToClient::Ack { .. })));
     let until = tokio::time::Instant::now() + SOON;
     while date(&lab, &karl.id).await != WALL_MS + 2 {
         assert!(

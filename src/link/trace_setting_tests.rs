@@ -66,7 +66,6 @@ fn judged(line: &[u8]) -> serde_json::Value {
 #[tokio::test]
 async fn the_fake_answers_trace_full_as_the_recorded_service() {
     let rows = [
-        "T01-trace_full_unknown_before_v11.ndjson",
         "T02-trace_full_read_defaults.ndjson",
         "T04-buffer_bounds_accepted.ndjson",
         "T05-buffer_refused_atomic.ndjson",
@@ -195,18 +194,12 @@ fn the_ask_is_written_and_the_answer_read_as_recorded() {
     assert_eq!((read > 0, refused), (true, 6));
 }
 
-fn fake_at(version: u64, grants: &[&str]) -> FakeService {
-    let fake = FakeService::start(grants, "idle");
-    fake.with(|s| s.speaks = version);
-    fake
-}
-
-/// **The invoker asks `trace_full` on a control connection of its own, and
-/// only at version 11** (Spec 7.11): a read, a change and a refusal come
-/// back as the service gave them; a service at version 10 is not asked.
+/// **The invoker asks `trace_full` on a control connection of its own**
+/// (Spec 7.11): a read, a change and a refusal come back as the service gave
+/// them.
 #[tokio::test]
-async fn the_invoker_asks_trace_full_at_version_11_alone() {
-    let fake = fake_at(11, &["show"]);
+async fn the_invoker_asks_trace_full() {
+    let fake = FakeService::start(&["show"], "idle");
     let invoker = ServiceInvoker::new(&fake.socket, "karl", admin_con::VERB_BOUND);
     assert_eq!(
         invoker.trace_full(None, None).await.unwrap(),
@@ -242,12 +235,6 @@ async fn the_invoker_asks_trace_full_at_version_11_alone() {
             ceiling: None,
         })
     );
-
-    let older = fake_at(10, &["show"]);
-    let invoker = ServiceInvoker::new(&older.socket, "karl", admin_con::VERB_BOUND);
-    let fault = invoker.trace_full(None, None).await.unwrap_err();
-    assert_eq!(fault.kind, VerbFault::NOT_STARTED, "{}", fault.message);
-    assert!(older.with(|s| s.trace_full_heard.is_empty()));
 }
 
 /// admin-con against the fake server, its service the fake.
@@ -261,9 +248,9 @@ struct ConRig {
 }
 
 impl ConRig {
-    async fn start(version: u64) -> Self {
+    async fn start() -> Self {
         let server = FakeServer::start().await;
-        let fake = fake_at(version, &["show", "load"]);
+        let fake = FakeService::start(&["show", "load"], "idle");
         fake.with(|s| s.feed_idle = Duration::from_millis(300));
         let link = server.link(Plane::Admin);
         let invoker = Arc::new(ServiceInvoker::new(
@@ -276,12 +263,10 @@ impl ConRig {
             admin_socket: Some(fake.socket.clone()),
             models_dir: None,
             transfer_pace: Default::default(),
-            backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
             verb_bound: admin_con::VERB_BOUND,
             check_bound: admin_con::CHECK_BOUND,
             stop_grace: GRACE,
             grants_bound: Duration::from_secs(super::client::HELLO_SECS),
-            boundary_bound: admin_con::BOUNDARY_BOUND,
             drain_bound: admin_con::DRAIN_BOUND,
             replay_waits: Default::default(),
         };
@@ -307,21 +292,25 @@ impl ConRig {
     /// The next frame but a heartbeat, an entry or the feed's own.
     async fn next(&mut self) -> FromClient {
         loop {
-            match tokio::time::timeout(SOON * 3, self.reader.next())
-                .await
-                .expect("a frame")
-            {
-                Line::Frame(line) => match serde_json::from_str::<FromClient>(&line).unwrap() {
-                    FromClient::Heartbeat
-                    | FromClient::Entry { .. }
-                    | FromClient::Door { .. }
-                    | FromClient::FeedInstance { .. }
-                    | FromClient::FeedIdle { .. }
-                    | FromClient::Feed { .. } => {}
-                    frame => return frame,
-                },
-                other => panic!("the connection ended: {other:?}"),
+            match self.frame().await {
+                FromClient::Heartbeat
+                | FromClient::Entry { .. }
+                | FromClient::Door { .. }
+                | FromClient::FeedInstance { .. }
+                | FromClient::FeedIdle { .. }
+                | FromClient::Feed { .. } => {}
+                frame => return frame,
             }
+        }
+    }
+
+    async fn frame(&mut self) -> FromClient {
+        match tokio::time::timeout(SOON * 3, self.reader.next())
+            .await
+            .expect("a frame")
+        {
+            Line::Frame(line) => serde_json::from_str(&line).unwrap(),
+            other => panic!("the connection ended: {other:?}"),
         }
     }
 
@@ -344,6 +333,16 @@ impl ConRig {
             next: 1,
         })
         .await;
+        // The opening's own `show`, which admin-con holds every ask for.
+        while !matches!(self.frame().await, FromClient::Door { open: true, .. }) {}
+        self.send(ToClient::Verb {
+            id: 1,
+            verb: "show".into(),
+            principal: Principal::Server,
+        })
+        .await;
+        while !matches!(self.next().await, FromClient::Verb { id: 1, .. }) {}
+        self.send(ToClient::Landed { id: 1 }).await;
     }
 
     async fn trace_full(&mut self, id: u64, on_full: Option<OnFull>, buffer: Option<u64>) {
@@ -383,7 +382,7 @@ fn stated_feed(hello: &FromClient) -> bool {
 /// conforms: web-admin-con-carries-trace-full-outside-the-verb-slot
 #[tokio::test]
 async fn a_change_goes_through_while_a_held_load_runs() {
-    let mut rig = ConRig::start(11).await;
+    let mut rig = ConRig::start().await;
     assert!(stated_feed(&rig.hello), "{:?}", rig.hello);
     rig.admitted().await;
     let release = Arc::new(tokio::sync::Notify::new());
@@ -427,7 +426,7 @@ async fn a_change_goes_through_while_a_held_load_runs() {
 /// asked, and the fault never comes.
 #[tokio::test]
 async fn past_four_waiting_a_trace_full_is_answered_a_fault_and_never_asked() {
-    let mut rig = ConRig::start(11).await;
+    let mut rig = ConRig::start().await;
     rig.admitted().await;
     rig.fake
         .with(|s| s.trace_full_delay = Duration::from_millis(300));
@@ -461,7 +460,7 @@ async fn past_four_waiting_a_trace_full_is_answered_a_fault_and_never_asked() {
 /// the service past the bound, and no fault comes.
 #[tokio::test]
 async fn no_answer_within_the_bound_is_answered_unknown() {
-    let mut rig = ConRig::start(11).await;
+    let mut rig = ConRig::start().await;
     rig.admitted().await;
     rig.fake
         .with(|s| s.trace_full_delay = admin_con::TRACE_FULL_BOUND + Duration::from_secs(2));
@@ -483,45 +482,23 @@ async fn no_answer_within_the_bound_is_answered_unknown() {
     rig.con.stop().await;
 }
 
-/// **Below version 11 the hello states no feed, and a `trace_full` is
-/// answered and never asked** (Spec 7.11).
-#[tokio::test]
-async fn below_version_11_a_trace_full_is_answered_and_never_asked() {
-    let mut rig = ConRig::start(10).await;
-    assert!(!stated_feed(&rig.hello), "{:?}", rig.hello);
-    rig.trace_full(5, None, None).await;
-    loop {
-        if let FromClient::TraceFull { id: 5, error, .. } = rig.next().await {
-            assert_eq!(error.expect("a fault").kind, VerbFault::NOT_STARTED);
-            break;
-        }
-    }
-    assert!(rig.fake.with(|s| s.trace_full_heard.is_empty()));
-    rig.con.stop().await;
-}
-
 // ---- The listener's half, against a fake admin-con ----
 
-fn hello(agent: &str, feed: bool) -> FromClient {
+fn hello(agent: &str) -> FromClient {
     FromClient::Hello {
         agent: agent.into(),
         plane: Plane::Admin,
-        tail: None,
         ceiling: Some(Vec::new()),
         door: Some(false),
         no_transfer: None,
         uid: None,
-        capabilities: Some(if feed {
-            vec![capability::FEED.into()]
-        } else {
-            Vec::new()
-        }),
+        capabilities: Some(vec![capability::FEED.into()]),
     }
 }
 
-async fn connected(lab: &Lab, karl: &Registered, feed: bool) -> Fake {
+async fn connected(lab: &Lab, karl: &Registered) -> Fake {
     let mut fake = lab.connect(&karl.admin).await;
-    fake.send(hello(&karl.name, feed)).await;
+    fake.send(hello(&karl.name)).await;
     assert!(matches!(
         fake.recv().await,
         Some(ToClient::HelloAnswer { .. })
@@ -619,7 +596,7 @@ async fn each_opening_is_asked_trace_full_with_the_stores_values() {
         return;
     };
     let karl = lab.register("karl").await;
-    let mut fake = connected(&lab, &karl, true).await;
+    let mut fake = connected(&lab, &karl).await;
     fake.send(FromClient::FeedInstance {
         instance: I01.into(),
     })
@@ -745,7 +722,7 @@ async fn a_size_refused_against_the_ceiling_is_asked_again_with_its_setting_alon
     .await
     .unwrap();
     assert_eq!(changed, Changed::Done);
-    let mut fake = connected(&lab, &karl, true).await;
+    let mut fake = connected(&lab, &karl).await;
     fake.send(FromClient::FeedInstance {
         instance: I01.into(),
     })
@@ -806,7 +783,7 @@ async fn a_service_that_knows_no_such_agent_raises_no_alert_before_the_first_gra
         ("mia", "not_configured", false, true),
     ] {
         let agent = lab.register(name).await;
-        let mut fake = connected(&lab, &agent, true).await;
+        let mut fake = connected(&lab, &agent).await;
         if granted {
             let was = sqlx::query(grant).bind(agent.id.as_str());
             was.execute(&lab.store.pool).await.unwrap();
@@ -869,7 +846,7 @@ async fn an_ask_never_answered_is_written_not_confirmed() {
         return;
     };
     let karl = lab.register("karl").await;
-    let mut fake = connected(&lab, &karl, true).await;
+    let mut fake = connected(&lab, &karl).await;
     fake.send(FromClient::FeedInstance {
         instance: I01.into(),
     })
@@ -928,7 +905,7 @@ async fn an_answer_outside_its_shape_closes_the_connection() {
         return;
     };
     let karl = lab.register("karl").await;
-    let mut fake = connected(&lab, &karl, true).await;
+    let mut fake = connected(&lab, &karl).await;
     fake.send(FromClient::FeedInstance {
         instance: I01.into(),
     })
@@ -946,25 +923,9 @@ async fn an_answer_outside_its_shape_closes_the_connection() {
     .await;
     fake.expect_refusal(Refusal::Malformed).await;
 
-    let mut fake = connected(&lab, &karl, true).await;
+    let mut fake = connected(&lab, &karl).await;
     answered(&mut fake, 999_999, answer(OnFull::Hold, CEILING)).await;
     fake.expect_refusal(Refusal::Malformed).await;
-}
-
-/// **A connection whose hello stated no feed is never asked** (Spec
-/// 7.11): the ask answers not connected and writes no record.
-#[tokio::test]
-async fn a_connection_stating_no_feed_is_never_asked() {
-    let Some(lab) = Lab::open().await else {
-        return;
-    };
-    let karl = lab.register("karl").await;
-    let _fake = connected(&lab, &karl, false).await;
-    assert!(matches!(
-        lab.listener.ask_trace_full(&karl.id).await,
-        Err(super::listener::VerbError::NotConnected)
-    ));
-    assert!(records(&lab, &karl).await.is_empty());
 }
 
 /// **A person's change is the `operator` holder's, at the version read**
@@ -1110,7 +1071,7 @@ async fn an_older_answer_never_writes_over_a_later_asks_outcome() {
         return;
     };
     let karl = lab.register("karl").await;
-    let mut fake = connected(&lab, &karl, true).await;
+    let mut fake = connected(&lab, &karl).await;
     let a = ask_in_task(&lab, &karl);
     let (a_id, _, _) = asked(&mut fake).await;
     let a_first = latest_first(&lab, &karl).await;
@@ -1186,7 +1147,7 @@ async fn past_the_servers_wait_an_ask_is_not_confirmed_and_a_late_answer_lands()
     };
     lab.listener.trace_full_wait(Duration::from_millis(400));
     let karl = lab.register("karl").await;
-    let mut fake = connected(&lab, &karl, true).await;
+    let mut fake = connected(&lab, &karl).await;
     let a = ask_in_task(&lab, &karl);
     let (a_id, _, _) = asked(&mut fake).await;
     let a_first = latest_first(&lab, &karl).await;
@@ -1247,7 +1208,7 @@ async fn a_cleared_size_refused_against_a_lower_ceiling_is_read_again() {
         return;
     };
     let karl = lab.register("karl").await;
-    let mut fake = connected(&lab, &karl, true).await;
+    let mut fake = connected(&lab, &karl).await;
     fake.send(FromClient::FeedInstance {
         instance: I01.into(),
     })
@@ -1336,7 +1297,7 @@ async fn a_cleared_size_refused_against_a_lower_ceiling_is_read_again() {
 /// then comes back a refusal, and the test fails on the first.
 #[tokio::test]
 async fn a_refusal_outside_the_contracts_shape_is_answered_unknown() {
-    let fake = fake_at(11, &["show"]);
+    let fake = FakeService::start(&["show"], "idle");
     let invoker = ServiceInvoker::new(&fake.socket, "karl", admin_con::VERB_BOUND);
     for (refuse, ceiling) in [
         ("Not-A-Word", None),
@@ -1382,8 +1343,8 @@ async fn one_agents_waiting_send_never_holds_another_agents_ask() {
     };
     let karl = lab.register("karl").await;
     let lena = lab.register("lena").await;
-    let mut karl_fake = connected(&lab, &karl, true).await;
-    let mut lena_fake = connected(&lab, &lena, true).await;
+    let mut karl_fake = connected(&lab, &karl).await;
+    let mut lena_fake = connected(&lab, &lena).await;
     let held = lab.listener.trace_full_stall(&karl.id);
     let karls = ask_in_task(&lab, &karl);
     // Karl's ask is on its row, so it holds its order and waits at the send.
@@ -1423,7 +1384,7 @@ async fn one_agents_waiting_send_never_holds_another_agents_ask() {
 /// karl connected stating `feed`, its first opening asked and answered
 /// `hold` and the ceiling; the row as it then stands.
 async fn first_answered(lab: &Lab, karl: &Registered) -> (Fake, TraceSetting) {
-    let mut fake = connected(lab, karl, true).await;
+    let mut fake = connected(lab, karl).await;
     fake.send(FromClient::FeedInstance {
         instance: I01.into(),
     })
@@ -1557,7 +1518,7 @@ async fn no_record_is_written_after_the_listeners_stop() {
         return;
     };
     let karl = lab.register("karl").await;
-    let mut fake = connected(&lab, &karl, true).await;
+    let mut fake = connected(&lab, &karl).await;
     let held = lab.listener.trace_full_stall(&karl.id);
     fake.send(FromClient::FeedInstance {
         instance: I01.into(),

@@ -386,21 +386,17 @@ async fn the_agents_page_says_who_confirmed_its_parts_and_when() {
 
 /// The next lay admin-con is asked: its id, its origin and its digest.
 async fn lay_asked(o: &mut Operated) -> (u64, String, String) {
-    loop {
-        match o.admin_con.recv().await {
-            Some(ToClient::Ack { .. }) => {}
-            Some(ToClient::LaySchema {
-                id, origin, sha256, ..
-            }) => return (id, origin, sha256),
-            other => panic!("expected the lay, got {other:?}"),
-        }
+    match o.admin_con.recv().await {
+        Some(ToClient::LaySchema {
+            id, origin, sha256, ..
+        }) => (id, origin, sha256),
+        other => panic!("expected the lay, got {other:?}"),
     }
 }
 
 async fn no_lay_asked(o: &mut Operated) {
-    while let Some(frame) = o.admin_con.recv().await {
-        assert!(matches!(frame, ToClient::Ack { .. }), "{frame:?}");
-    }
+    let frame = o.admin_con.recv().await;
+    assert!(frame.is_none(), "{frame:?}");
 }
 
 fn answer(id: u64, answer: serde_json::Value, exit: i32) -> FromClient {

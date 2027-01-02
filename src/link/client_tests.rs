@@ -591,7 +591,6 @@ async fn the_consoles_own_certificates_are_taken_by_the_same_client() {
         let dialed = link.connect(FromClient::Hello {
             agent: "karl".into(),
             plane,
-            tail: None,
             ceiling: None,
             door: None,
             no_transfer: None,

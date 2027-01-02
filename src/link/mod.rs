@@ -21,9 +21,9 @@
 
 #[cfg(test)]
 pub use weaver_connectors::link::{
-    admin_con, admin_log, box_commands, box_line, client, entries, fake_feed, fake_relay,
-    fake_server, fake_service, feed, feed_door, gate_con, key_config, pair_client, relay,
-    service_invoker, setup_pull, transfer_box, verified,
+    admin_con, admin_log, box_commands, box_line, client, entries, fake_feed, fake_server,
+    fake_service, feed, feed_door, gate_con, key_config, pair_client, service_invoker, setup_pull,
+    transfer_box, verified,
 };
 pub use weaver_link::link::{
     admin_service, answer_file, dir_at, frames, names, pair_code, replay, tls,
@@ -85,13 +85,14 @@ mod pairing_tests;
 #[cfg(test)]
 mod prompt_asks_tests;
 #[cfg(test)]
-mod run_end_tests;
 #[cfg(test)]
 mod server_asks_tests;
 #[cfg(test)]
 mod service_invoker_tests;
 #[cfg(test)]
 pub(crate) mod service_transcript_tests;
+#[cfg(test)]
+pub(crate) mod test_feed;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -100,6 +101,6 @@ mod trace_setting_tests;
 mod verbs_audit_tests;
 
 pub use authority::{Authority, ClientCredential, fingerprint};
-pub use frames::{FromClient, Plane, Position, Refusal, ToClient};
+pub use frames::{FromClient, Plane, Refusal, ToClient};
 pub use listener::{AUTHORITY_LOCK_KEY, LISTENER_LOCK_KEY, Listener};
 pub use register::{Agent, Credential, CredentialState, Observation};

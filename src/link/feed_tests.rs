@@ -19,7 +19,7 @@ use tokio::io::AsyncWriteExt;
 use weaver_connectors::link::admin_con_rig::{GRACE, Running};
 use weaver_connectors::link::feed_rig::*;
 
-/// admin-con against the fake server, its service the fake at version 11.
+/// admin-con against the fake server, its service the fake.
 struct Rig {
     _server: FakeServer,
     fake: FakeService,
@@ -29,10 +29,13 @@ struct Rig {
     hello: FromClient,
 }
 
+/// The id of the rig's own `show`s, which no test names.
+const OPENING: u64 = 1_000_000;
+
 impl Rig {
     async fn start(feeds: Vec<Served>, idle: Duration, drain: Duration) -> Self {
         let server = FakeServer::start().await;
-        let fake = fake_at_11(&["show", "validate"]);
+        let fake = fake_feeding(&["show", "validate"]);
         fake.with(|s| {
             s.feeds = feeds.into();
             s.feed_idle = idle;
@@ -48,25 +51,25 @@ impl Rig {
             admin_socket: Some(fake.socket.clone()),
             models_dir: None,
             transfer_pace: Default::default(),
-            backfill_bytes: admin_con::DEFAULT_BACKFILL_BYTES,
             verb_bound: admin_con::VERB_BOUND,
             check_bound: admin_con::CHECK_BOUND,
             stop_grace: GRACE,
             grants_bound: Duration::from_secs(super::client::HELLO_SECS),
-            boundary_bound: admin_con::BOUNDARY_BOUND,
             drain_bound: drain,
             replay_waits: Default::default(),
         };
         let con = Running::start(cfg, invoker);
         let (hello, reader, write) = server.admit_hello(15).await;
-        Self {
+        let mut rig = Self {
             _server: server,
             fake,
             con,
             reader,
             write,
             hello,
-        }
+        };
+        rig.ask_opening_show().await;
+        rig
     }
 
     async fn send(&mut self, frame: ToClient) {
@@ -86,6 +89,13 @@ impl Rig {
             {
                 Line::Frame(line) => match serde_json::from_str::<FromClient>(&line).unwrap() {
                     FromClient::Heartbeat | FromClient::Entry { .. } => {}
+                    FromClient::Verb { id: OPENING, .. } => {
+                        self.send(ToClient::Landed { id: OPENING }).await;
+                    }
+                    frame @ FromClient::Door { open: true, .. } => {
+                        self.ask_opening_show().await;
+                        return frame;
+                    }
                     frame => return frame,
                 },
                 other => panic!("the connection ended: {other:?}"),
@@ -93,20 +103,16 @@ impl Rig {
         }
     }
 
-    /// The admission's `show`, asked and landed, so ordinary asks run.
-    async fn admit_show(&mut self) {
+    /// **The `show` the server asks at the admission and at each opening of the
+    /// door** (toddwbucy/WeaverAgent#1168): admin-con opens the feed, and runs
+    /// an ordinary ask, only once it has landed.
+    async fn ask_opening_show(&mut self) {
         self.send(ToClient::Verb {
-            id: 1,
+            id: OPENING,
             verb: "show".into(),
             principal: Principal::Server,
         })
         .await;
-        loop {
-            if let FromClient::Verb { id: 1, .. } = self.next().await {
-                break;
-            }
-        }
-        self.send(ToClient::Landed { id: 1 }).await;
     }
 
     /// The trace's lines relayed, joined from their parts, until `count`.
@@ -147,10 +153,14 @@ impl Rig {
     }
 }
 
-/// The I01 row's trace connection, its four lines.
-fn i01() -> (Served, Vec<Vec<u8>>) {
-    let recorded = fake_feed::load("I01-event_bytes_verbatim.ndjson");
-    let served = recorded.served("c2");
+/// **The I01 row's trace connection, its four lines.** The row was recorded at
+/// version 11, so it is opened as the service of today opens one.
+pub(super) fn i01() -> (Served, Vec<Vec<u8>>) {
+    let recorded = fake_feed::load("I01-event_bytes_verbatim.ndjson").served("c2");
+    let served = Served {
+        closes: recorded.closes,
+        ..served(recorded.lines)
+    };
     let lines = served
         .lines
         .iter()
@@ -181,15 +191,12 @@ async fn at_version_11_admin_con_relays_the_feed_whole_and_reports_taken_only_on
     )
     .await;
     let FromClient::Hello {
-        door,
-        tail,
-        capabilities,
-        ..
+        door, capabilities, ..
     } = &rig.hello
     else {
         panic!("not a hello");
     };
-    assert_eq!((*door, tail.is_none()), (Some(false), true));
+    assert_eq!(*door, Some(false));
     assert!(
         capabilities
             .as_ref()
@@ -208,11 +215,7 @@ async fn at_version_11_admin_con_relays_the_feed_whole_and_reports_taken_only_on
     })
     .await;
     match rig.next().await {
-        FromClient::Door {
-            open: true,
-            tail: None,
-            ..
-        } => {}
+        FromClient::Door { open: true, .. } => {}
         other => panic!("expected the door's opening, got {other:?}"),
     }
     match rig.next().await {
@@ -317,7 +320,6 @@ async fn the_drain_waits_for_the_idle_and_past_its_bound_invokes_anyway() {
     ] {
         let (served, want) = i01();
         let mut rig = Rig::start(vec![served], idle, drain).await;
-        rig.admit_show().await;
         rig.send(ToClient::FeedNext {
             instance: None,
             next: 1,
@@ -417,7 +419,6 @@ async fn the_server_names_the_next_line_and_takes_the_feed_only_where_stated() {
     let hello = |capabilities: Vec<String>| FromClient::Hello {
         agent: "karl".into(),
         plane: Plane::Admin,
-        tail: None,
         ceiling: Some(Vec::new()),
         door: Some(false),
         no_transfer: None,
@@ -442,7 +443,6 @@ async fn the_server_names_the_next_line_and_takes_the_feed_only_where_stated() {
     fake.send(FromClient::Door {
         open: true,
         wall_ms: 1,
-        tail: None,
     })
     .await;
     lab.wait_for(&karl.id, "the door open", |a| a.trace_door == Some(true))
@@ -545,7 +545,6 @@ async fn an_idle_read_before_the_drain_does_not_end_it() {
         Duration::from_millis(1500),
     )
     .await;
-    rig.admit_show().await;
     rig.send(ToClient::FeedNext {
         instance: None,
         next: 1,
@@ -620,7 +619,6 @@ async fn a_from_sent_again_makes_the_last_idle_stale() {
         Duration::from_millis(1500),
     )
     .await;
-    rig.admit_show().await;
     rig.send(ToClient::FeedNext {
         instance: None,
         next: 1,
@@ -681,7 +679,6 @@ async fn a_taken_goes_out_while_a_verb_runs() {
         admin_con::DRAIN_BOUND,
     )
     .await;
-    rig.admit_show().await;
     rig.send(ToClient::FeedNext {
         instance: None,
         next: 1,
@@ -790,8 +787,8 @@ async fn a_line_stored_between_connections_is_carried_again_and_taken() {
     rig.con.stop().await;
 }
 
-/// **A hello stating `feed` says its door closed, with no boundary**
-/// (Spec 7.11, 8): one stating it with the door open and a boundary is
+/// **A hello stating `feed` says its door closed**
+/// (Spec 7.11, 8): one stating it with the door open is
 /// refused as malformed.
 ///
 /// Perturbation: in the listener, drop the check. The hello is then
@@ -806,7 +803,6 @@ async fn a_hello_stating_feed_with_its_door_open_is_refused() {
     fake.send(FromClient::Hello {
         agent: "karl".into(),
         plane: Plane::Admin,
-        tail: Some(super::tests::position(100)),
         ceiling: Some(Vec::new()),
         door: Some(true),
         no_transfer: None,
@@ -971,7 +967,6 @@ async fn an_idle_written_before_a_from_sent_again_is_not_relayed() {
         Duration::from_millis(1500),
     )
     .await;
-    rig.admit_show().await;
     rig.send(ToClient::FeedNext {
         instance: None,
         next: 1,
@@ -1059,7 +1054,6 @@ async fn an_idle_naming_line_0_is_not_relayed() {
         Duration::from_millis(1500),
     )
     .await;
-    rig.admit_show().await;
     rig.send(ToClient::FeedNext {
         instance: None,
         next: 1,
@@ -1111,7 +1105,6 @@ async fn a_from_owed_goes_before_a_queued_verb_drains() {
         Duration::from_millis(1500),
     )
     .await;
-    rig.admit_show().await;
     rig.send(ToClient::FeedNext {
         instance: None,
         next: 1,

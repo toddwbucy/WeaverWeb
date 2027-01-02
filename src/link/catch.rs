@@ -529,7 +529,7 @@ fn says_state_lost(event: &serde_json::Value) -> bool {
 }
 
 /// **The window's event for an `event` line** (Spec 7.11): the worker's
-/// line as the relay's records are, its sequence the agent's `sequence`
+/// line, its sequence the agent's `sequence`
 /// where it carries one, else the line's number.
 fn window_event(n: u64, event: &serde_json::Value, replayed: bool) -> TraceEvent {
     let seq = event.get("sequence").and_then(|s| s.as_u64()).unwrap_or(n);

@@ -14,7 +14,7 @@ use crate::alerts_tests::{STOOD, alerts, wait_alerts, wait_log};
 use crate::link::admin_log;
 use crate::link::admin_service::LogEvent;
 use crate::link::entries::{BACKLOG_ENTRIES, Entries};
-use crate::link::frames::{ENTRY_BOUND, FromClient, Position, Refusal, ToClient};
+use crate::link::frames::{ENTRY_BOUND, FromClient, Refusal, ToClient};
 use crate::store::AgentId;
 use crate::store::alerts::Alert;
 use crate::traceview::TraceEvent;
@@ -540,44 +540,28 @@ async fn an_entry_outside_its_shape_is_refused_at_the_door() {
 }
 
 /// The trace's `load` event, carrying a reset where one is given.
-fn load_event(seq: u64, reset: Option<serde_json::Value>) -> FromClient {
+fn load_event(seq: u64, reset: Option<serde_json::Value>) -> TraceEvent {
     let mut payload = json!({"declaration": "d", "stack": {}});
     if let Some(reset) = reset {
         payload["reset"] = reset;
     }
-    FromClient::Event {
-        position: Position {
-            generation: "g-1".into(),
-            offset: seq * 100,
-            digest: format!("d{seq}"),
-        },
+    TraceEvent {
+        seq,
+        mark: None,
+        run: Some("run-2".into()),
+        turn: None,
+        kind: Some("load".into()),
+        raw: json!({"kind": "load", "run": "run-2", "wall_ms": 1, "payload": payload}),
         replayed: false,
-        event: TraceEvent {
-            seq,
-            mark: None,
-            run: Some("run-2".into()),
-            turn: None,
-            kind: Some("load".into()),
-            raw: json!({"kind": "load", "run": "run-2", "wall_ms": 1, "payload": payload}),
-            replayed: false,
-        },
     }
 }
 
 /// The trace's `fault` of `run` at `wall_ms`: the model's process ended,
 /// with `word` its last line.
-pub(crate) fn fault_event(seq: u64, run: &str, wall_ms: u64, word: &str) -> FromClient {
+pub(crate) fn fault_event(seq: u64, run: &str, wall_ms: u64, word: &str) -> TraceEvent {
     let account = json!({"organ": "spu", "death": "channel closed", "last_word": word});
     let case = "organ_death_observed";
-    FromClient::Event {
-        position: Position {
-            generation: "g-1".into(),
-            offset: seq * 100,
-            digest: format!("d{seq}"),
-        },
-        replayed: false,
-        event: crate::last_words::tests::fault(seq, run, wall_ms, case, account),
-    }
+    crate::last_words::tests::fault(seq, run, wall_ms, case, account)
 }
 
 /// **A load that reset the agent is a loss that already happened**: the
@@ -598,18 +582,19 @@ async fn a_reset_load_raises_data_lost_once() {
     let Some(mut o) = operated(&["show"]).await else {
         return;
     };
-    o.admin_con.send(load_event(1, None)).await;
+    o.admin_con.trace_unread(&load_event(1, None)).await;
     // A replay's load, and that of a run that is played on, lose nothing.
     for (seq, run) in [(1, "run-0-replay"), (1, "run-0-play-on")] {
         let waits = json!({"prior_run": "run-0", "reason": "no-clean-unload"});
         let mut load = load_event(seq, Some(waits));
-        if let FromClient::Event { event, .. } = &mut load {
-            event.run = Some(run.into());
-        }
-        o.admin_con.send(load).await;
+        load.run = Some(run.into());
+        load.raw["run"] = json!(run);
+        o.admin_con.trace_unread(&load).await;
     }
     let reset = json!({"prior_run": "run-1", "reason": "forced-unload"});
-    o.admin_con.send(load_event(2, Some(reset.clone()))).await;
+    o.admin_con
+        .trace_unread(&load_event(2, Some(reset.clone())))
+        .await;
     let found = wait_alerts(&o.rig, &o.karl, "the loss", |a| !a.is_empty()).await;
     let lost = open_of(&found, "data_lost").expect("data_lost");
     assert_eq!(lost.subject, "reset of run-1");
@@ -631,12 +616,13 @@ async fn a_reset_load_raises_data_lost_once() {
     .execute(&s.pool)
     .await
     .unwrap();
-    o.admin_con.send(load_event(3, Some(reset))).await;
+    o.admin_con.trace_unread(&load_event(3, Some(reset))).await;
     wait_log(&o.rig, 1).await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(
         alerts(&o.rig, &o.karl).await[0].acknowledged_at.is_some(),
-        "the loss stands acknowledged"
+        "the loss stands acknowledged: {:#?}",
+        alerts(&o.rig, &o.karl).await
     );
     let all = alerts(&o.rig, &o.karl).await;
     assert_eq!(
@@ -650,11 +636,9 @@ async fn a_reset_load_raises_data_lost_once() {
         4,
         Some(json!({"prior_run": "run-9", "reason": "no-clean-unload"})),
     );
-    if let FromClient::Event { event, .. } = &mut landed {
-        event.raw["payload"]["changes"] = json!({"run": "run-9", "count": 47, "sequence": 48});
-        event.raw["payload"]["lineage"] = json!({"save_point": "ab", "run": "run-8"});
-    }
-    o.admin_con.send(landed).await;
+    landed.raw["payload"]["changes"] = json!({"run": "run-9", "count": 47, "sequence": 48});
+    landed.raw["payload"]["lineage"] = json!({"save_point": "ab", "run": "run-8"});
+    o.admin_con.trace_unread(&landed).await;
     let found = wait_alerts(&o.rig, &o.karl, "the second loss", |a| {
         a.iter().any(|a| a.subject == "reset of run-9")
     })

@@ -19,9 +19,7 @@ use crate::conversations;
 use crate::grants_again_tests::lay_over;
 use crate::link::admin_service::{self, sha256_hex};
 use crate::link::fake_service::FakeService;
-use crate::link::frames::{
-    FromClient, Position, Refusal, ToClient, VerbFault, VerbOutcome, capability,
-};
+use crate::link::frames::{FromClient, Refusal, ToClient, VerbFault, VerbOutcome, capability};
 use crate::link::listener::{Act, Enqueued, VerbError};
 use crate::link::replay_crossing::ReplayAsk;
 use crate::replay_ask::{Came, Named, Report, Seen, Step};
@@ -108,7 +106,7 @@ async fn asked(o: &Operated, stream: Stream) -> Result<Enqueued, VerbError> {
 pub(crate) async fn next(o: &mut Operated) -> ToClient {
     loop {
         match o.admin_con.recv().await.expect("a frame") {
-            ToClient::Landed { .. } | ToClient::Ack { .. } => {}
+            ToClient::Landed { .. } => {}
             frame => return frame,
         }
     }
@@ -214,8 +212,7 @@ async fn a_replay_reaches_the_agent_whole() {
         return;
     };
     o.admin_con.shut().await;
-    let service = FakeService::start(&admin_service::lines(13), "unloaded");
-    service.with(|s| s.speaks = 13);
+    let service = FakeService::start(&admin_service::lines(), "unloaded");
     let laid = lay_over(&o.admin_config, service, true).await;
     let until = tokio::time::Instant::now() + Duration::from_secs(5);
     while not_offered(&o.rig.listener, &id(&o)).is_some() {
@@ -533,19 +530,8 @@ async fn unloads(o: &mut Operated) {
             raw,
             replayed: false,
         };
-        let position = Position {
-            generation: "g-1".into(),
-            offset: 100 * seq,
-            digest: "d".into(),
-        };
-        let frame = FromClient::Event {
-            position,
-            replayed: false,
-            event,
-        };
-        o.admin_con.send(frame).await;
-        // The acknowledgement comes once the line is taken.
-        while !matches!(o.admin_con.recv().await, Some(ToClient::Ack { .. })) {}
+        // It returns once the line is taken.
+        o.admin_con.trace(&event).await;
         if run != "r-replay" {
             assert!(matches!(seen.borrow()[&agent].replay, Named::Stands(_)));
         }

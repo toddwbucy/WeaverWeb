@@ -18,8 +18,7 @@ use super::frames::{
 };
 use super::listener::{LoopBack, LoopInstall, VerbError};
 use super::tests::{
-    Fake, Lab, Registered, SOON, nothing_sent, outcome_of, person_as, position, saved_install,
-    show_answer,
+    Fake, Lab, Registered, SOON, nothing_sent, outcome_of, person_as, saved_install, show_answer,
 };
 use crate::store::AgentId;
 use serde_json::json;
@@ -52,16 +51,19 @@ fn wire(text: &str) -> (Vec<u8>, String) {
 /// admission's `show` answered and landed, the replay caught up.
 async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], loops: bool) -> Fake {
     let mut fake = lab.connect(&agent.admin).await;
-    let mut capabilities = vec![capability::CLOSE_SHOW.to_owned()];
+    fake.feeds(&agent.name);
+    let mut capabilities = vec![
+        capability::FEED.to_owned(),
+        capability::CLOSE_SHOW.to_owned(),
+    ];
     if loops {
         capabilities.push(capability::LOOP.to_owned());
     }
     fake.send(FromClient::Hello {
         agent: agent.name.clone(),
         plane: Plane::Admin,
-        tail: Some(position(100)),
         ceiling: Some(ceiling.iter().map(|v| (*v).to_owned()).collect()),
-        door: Some(true),
+        door: Some(false),
         capabilities: Some(capabilities),
         no_transfer: None,
         uid: None,
@@ -82,7 +84,6 @@ async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], loops: bool) 
     })
     .await;
     assert!(matches!(fake.recv().await, Some(ToClient::Landed { id: landed }) if landed == id));
-    fake.send(FromClient::CaughtUp).await;
     lab.wait_for(&agent.id, "connected", |a| a.admin.connected)
         .await;
     fake

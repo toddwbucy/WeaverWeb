@@ -65,7 +65,6 @@ fn hello(agent: &str) -> FromClient {
     FromClient::Hello {
         agent: agent.into(),
         plane: Plane::Admin,
-        tail: None,
         ceiling: Some(Vec::new()),
         door: Some(false),
         no_transfer: None,
@@ -1111,6 +1110,7 @@ async fn at_start_the_lines_synced_past_the_catalog_are_named_and_the_rest_cut()
 #[tokio::test]
 async fn a_listener_whose_catch_is_not_open_sends_no_next_line_and_says_so() {
     let Some(lab) = Lab::open().await else { return };
+    lab.listener.catch_nothing();
     let karl = lab.register("karl").await;
     let mut fake = lab.connect(&karl.admin).await;
     fake.send(hello("karl")).await;
@@ -1379,14 +1379,13 @@ async fn admin_con_reports_taken_for_what_the_catch_stored() {
     // The drain before the opening's `show` waits for an `idle`: one each
     // 200 ms, not the fake's 5 s.
     fake.with(|s| {
-        s.speaks = 11;
         s.feed_idle = Duration::from_millis(200);
     });
-    let served = super::fake_feed::load("I01-event_bytes_verbatim.ndjson").served("c2");
+    let (served, _) = super::feed_tests::i01();
     let want: Vec<Vec<u8>> = served.lines.clone();
     fake.with(|s| s.feeds.push_back(served));
     let out = crate::test_dir::tempdir().unwrap();
-    let (id, path) = installed(&lab, &fake.socket, out.path(), None).await;
+    let (id, path) = installed(&lab, &fake.socket, out.path()).await;
     let invoker = std::sync::Arc::new(super::service_invoker::ServiceInvoker::new(
         &fake.socket,
         "karl",
@@ -1473,10 +1472,9 @@ async fn after_an_admin_con_restart_the_lines_stored_and_not_taken_are_taken() {
         .unwrap();
     let fake = super::fake_service::FakeService::start(&["show"], "idle");
     fake.with(|s| {
-        s.speaks = 11;
         s.feed_idle = Duration::from_millis(200);
     });
-    let served = super::fake_feed::load("I01-event_bytes_verbatim.ndjson").served("c2");
+    let (served, _) = super::feed_tests::i01();
     let want: Vec<Vec<u8>> = served.lines.clone();
     let last = want.len() as u64;
     let again = super::fake_feed::Served {
@@ -1489,7 +1487,7 @@ async fn after_an_admin_con_restart_the_lines_stored_and_not_taken_are_taken() {
     // acknowledged while the first admin-con stands.
     std::fs::set_permissions(store.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
     let out = crate::test_dir::tempdir().unwrap();
-    let (id, path) = installed(&lab, &fake.socket, out.path(), None).await;
+    let (id, path) = installed(&lab, &fake.socket, out.path()).await;
     let invoker = || {
         std::sync::Arc::new(super::service_invoker::ServiceInvoker::new(
             &fake.socket,
@@ -3473,7 +3471,7 @@ async fn at_start_a_feed_at_both_places_refuses_the_start_naming_both() {
 async fn the_transcripts_feed_is_caught_whole() {
     let Some(mut rig) = rig().await else { return };
     let instance = weaver_connectors::link::service_transcript::INSTANCE;
-    let lines = weaver_connectors::link::service_transcript::numbered();
+    let lines = super::service_transcript_tests::numbered();
     rig.instance(instance).await;
     for (i, bytes) in lines.iter().enumerate() {
         rig.send(instance, i as u64 + 1, bytes).await;
@@ -3580,7 +3578,6 @@ async fn a_run_that_ends_with_no_unload_is_read_by_show() {
         FromClient::Hello {
             agent,
             plane,
-            tail: None,
             ceiling: Some(vec!["show".into()]),
             door: Some(false),
             no_transfer: None,
@@ -3688,7 +3685,6 @@ async fn an_event_whose_row_was_not_written_is_read_by_show() {
         .send(FromClient::Hello {
             agent,
             plane,
-            tail: None,
             ceiling: Some(vec!["show".into()]),
             door: Some(false),
             no_transfer: None,

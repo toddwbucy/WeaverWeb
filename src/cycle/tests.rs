@@ -118,7 +118,7 @@ fn a_loop_write_is_drawn_landing_as_an_entry() {
             6,
             json!({ "key": "note", "value": "seen" }),
         ),
-        gap(4, "the relay restarted"),
+        gap(4, "the trace was cut"),
         ev(
             5,
             Some("t"),
@@ -433,7 +433,7 @@ fn a_turn_is_read_through_the_one_reader() {
     let first = reader.turn(a, Some("t1"));
     assert_eq!(first.events.iter().filter(|e| e.mark.is_none()).count(), 2);
     assert_eq!(first.events.last().map(|e| e.seq), Some(5));
-    windows.ingest(a, gap(7, "the relay restarted"));
+    windows.ingest(a, gap(7, "the trace was cut"));
     let newest = reader.turn(a, None);
     assert_eq!(newest.events.last().map(|e| e.seq), Some(7));
     assert_eq!(newest.cursor, 7);

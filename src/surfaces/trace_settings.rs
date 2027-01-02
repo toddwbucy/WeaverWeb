@@ -41,21 +41,18 @@ pub(super) fn not_caught(listener: &Listener, row: &Agent) -> Option<&'static st
             "the server's catch is not open, so nothing is caught and the agent's service holds its lines",
         );
     };
+    if listener.too_old(&row.agent_id) {
+        return Some(
+            "the agent's appliance is older than this server takes, so nothing is caught until it is updated",
+        );
+    }
     if !row.admin.connected {
         return Some(
             "admin-con is down, so nothing is caught and the agent's service holds its lines",
         );
     }
-    match listener.feeds(&row.agent_id) {
-        None => {
-            return Some("admin-con is connected and not yet admitted, so nothing is caught yet");
-        }
-        Some(false) => {
-            return Some(
-                "admin-con speaks below version 11 of the operator contract, so the trace is read through the relay and not caught",
-            );
-        }
-        Some(true) => {}
+    if !listener.admitted(&row.agent_id) {
+        return Some("admin-con is connected and not yet admitted, so nothing is caught yet");
     }
     let standing = catch.standing(&row.agent_id);
     if standing.failing {
@@ -1281,10 +1278,11 @@ pub(super) async fn load_refusal_said(
         .iter()
         .filter(|(name, _)| name.as_str() != "kind")
         .filter_map(|(_, v)| v.as_str())
-        .find(|v| matches!(*v, "busy" | "stopping" | "buffer_full"));
+        .find(|v| matches!(*v, "busy" | "stopping" | "buffer_full" | "buffer_short"));
     Some(match word {
         Some("busy") => busy_said(last_run_open(store, id).await),
         Some("stopping") => "The agent's service refused the load, naming stopping: it is stopping. Ask the load again after it starts.".to_owned(),
+        Some("buffer_short") => "The agent's service refused the load, naming buffer_short: the room in the agent's buffer is less than this run needs. Ask the load again once its lines are taken, or make the buffer larger.".to_owned(),
         Some(_) => "The agent's service refused the load, naming buffer_full: the agent's buffer has no room for the service's own lines until lines are taken.".to_owned(),
         None => "The agent's service did not open the run's record. Ask the load again once the trace's state on the agent's page shows lines taken and the service standing.".to_owned(),
     })

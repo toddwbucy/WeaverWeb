@@ -8,7 +8,7 @@
 //! record whose `state` is `held` before the hold takes effect.
 //! The server reads it from the trace the listener already reads, live or
 //! replayed, and keeps one hold per agent in memory, never in the store: the
-//! agent runs one turn at a time. A restart rebuilds it from the backfill.
+//! agent runs one turn at a time. A restart rebuilds it from the lines the catch takes in again.
 //!
 //! **The hold clears** on the trace's `released` or `refused` for its run
 //! and turn, whoever answered and whatever the refusal names; on any record
@@ -377,16 +377,12 @@ impl Holds {
     }
 
     /// **A `show` asked at `asked` answered unloaded**: it clears a hold
-    /// read before the ask, and a hold read from an opening's replay
-    /// whenever it was read, and no live hold read after the ask.
+    /// read before the ask, and a hold read from a replayed event whenever it
+    /// was read, and no live hold read after the ask.
     ///
-    /// **A replayed hold is the trace before the opening's boundary**, and
-    /// admin-con runs the opening's `show` after that boundary, with no
-    /// other invocation in flight while an opening stands (Spec 7.2). So a
-    /// `show` whose answer lands after the server read a replayed hold ran
-    /// after the hold's record, though the server asked it first: a restart
-    /// rebuilds a hold from the backfill after asking the admission's
-    /// `show`, and a worker that died while held wrote no end.
+    /// **A replayed event is older than its connection** (Spec 7.11), so the
+    /// `show` of that connection read the agent after it, though the server
+    /// may have asked first: a worker that died while held wrote no end.
     pub fn unloaded(&self, agent: &AgentId, asked: DateTime<Utc>) -> bool {
         let mut held = self.held.lock().unwrap();
         if held

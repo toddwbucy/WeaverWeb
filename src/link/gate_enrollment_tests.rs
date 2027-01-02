@@ -28,8 +28,7 @@ use super::key_config::{AdoptRefused, Adopting, AnswerFile};
 use super::listener::{Act, LoopInstall, VerbError};
 use super::register::{CredentialState, Enrolling, GateNotEnrolled};
 use super::tests::{
-    Fake, Lab, Registered, SOON, lab_config, nothing_sent, person_as, position, saved_install,
-    show_answer,
+    Fake, Lab, Registered, SOON, lab_config, nothing_sent, person_as, saved_install, show_answer,
 };
 use crate::store::AgentId;
 use crate::store::audit::{PersonMethod, Principal as AuditPrincipal, Target};
@@ -72,14 +71,14 @@ async fn gate_none(lab: &Lab, agent: &AgentId) {
 /// up.
 async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], capabilities: &[&str]) -> Fake {
     let mut fake = lab.connect(&agent.admin).await;
-    let mut stated = vec!["close_show".to_owned()];
+    fake.feeds(&agent.name);
+    let mut stated = vec!["close_show".to_owned(), "feed".to_owned()];
     stated.extend(capabilities.iter().map(|c| (*c).to_owned()));
     fake.send(FromClient::Hello {
         agent: agent.name.clone(),
         plane: Plane::Admin,
-        tail: Some(position(100)),
         ceiling: Some(ceiling.iter().map(|v| (*v).to_owned()).collect()),
-        door: Some(true),
+        door: Some(false),
         capabilities: Some(stated),
         no_transfer: None,
         uid: None,
@@ -100,7 +99,6 @@ async fn admitted(lab: &Lab, agent: &Registered, ceiling: &[&str], capabilities:
     })
     .await;
     assert!(matches!(fake.recv().await, Some(ToClient::Landed { id: landed }) if landed == id));
-    fake.send(FromClient::CaughtUp).await;
     lab.wait_for(&agent.id, "connected", |a| a.admin.connected)
         .await;
     fake

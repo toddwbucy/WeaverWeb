@@ -113,7 +113,8 @@ async fn the_page_says_the_trace_state_and_the_services_answer() {
     let Some(o) = operated(&["show", "unload"]).await else {
         return;
     };
-    // Before any answer: the service's own start.
+    // Before any answer: the service's own start, and no catch.
+    o.rig.listener.catch_nothing();
     let before = page(&o, &o.bea_session).await;
     for said in [
         "Trace store",
@@ -212,10 +213,10 @@ async fn the_page_says_the_trace_state_and_the_services_answer() {
 /// refused size then leaves a record, and the count of records fails.
 #[tokio::test]
 async fn a_change_is_refused_in_the_admin_writes_order() {
-    let Some(o) = operated(&["show"]).await else {
+    let Some(mut o) = operated(&["show"]).await else {
         return;
     };
-    let s = o.rig.store();
+    let s = &o.rig.store().clone();
     let (status, _) = post(
         &o,
         &o.bea_session,
@@ -325,8 +326,15 @@ async fn a_change_is_refused_in_the_admin_writes_order() {
         "no record of a value out of its bounds"
     );
 
-    // Through: the row moves, and with no admin-con stating the feed the
-    // setting waits, said in the pane drawn again.
+    // Through: the row moves, and with no admin-con connected the setting
+    // waits, said in the pane drawn again.
+    o.admin_con.shut().await;
+    let id: AgentId = o.karl.parse().unwrap();
+    let by = tokio::time::Instant::now() + Duration::from_secs(5);
+    while s.agent(&id).await.unwrap().unwrap().admin.connected {
+        assert!(tokio::time::Instant::now() < by, "admin-con never left");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let (status, _, body) = htmx(
         &o.rig.app,
         &format!("/agents/{}/trace/on-full", o.karl),
@@ -339,7 +347,6 @@ async fn a_change_is_refused_in_the_admin_writes_order() {
         body.contains("waits for the next opening of the trace connection"),
         "{body}"
     );
-    let id: AgentId = o.karl.parse().unwrap();
     let row = s.trace_setting(&id).await.unwrap().unwrap();
     assert_eq!(
         (row.on_full, row.buffer, row.version),
@@ -447,7 +454,7 @@ async fn a_change_is_answered_with_the_services_answer() {
     answered_on(o.rig.store(), &o.karl, OnFull::Hold, 64 * MIB, 64 * MIB).await;
     let id: AgentId = o.karl.parse().unwrap();
     let until = tokio::time::Instant::now() + Duration::from_secs(5);
-    while o.rig.listener.feeds(&id) != Some(true) {
+    while !o.rig.listener.admitted(&id) {
         assert!(
             tokio::time::Instant::now() < until,
             "the feed connection was never ready"
@@ -626,8 +633,8 @@ async fn page_of(o: &Operated) -> String {
 
 /// **A load the agent's service refused is said in Weaver Web's words**
 /// (Spec 7.11): exit 1 with `descriptors_unusable` and no member naming
-/// the service's word is one sentence; a member naming `busy`, `stopping`
-/// or `buffer_full` names it, `busy` by whether the catch caught the run's
+/// the service's word is one sentence; a member naming `busy`, `stopping`,
+/// `buffer_full` or `buffer_short` names it, `busy` by whether the catch caught the run's
 /// `end`; any other answer says nothing of the feed. One naming
 /// `agent_running` says to unload first (Spec 2.13).
 ///
@@ -675,6 +682,11 @@ async fn a_load_refused_is_said_in_weaver_webs_words() {
             json!({"kind": "descriptors_unusable", "service": "buffer_full"}),
             1,
             Some("naming buffer_full"),
+        ),
+        (
+            json!({"kind": "descriptors_unusable", "word": "buffer_short"}),
+            1,
+            Some("naming buffer_short: the room in the agent&#39;s buffer is less"),
         ),
         (json!({"kind": "not_idle", "word": "busy"}), 1, None),
         (json!({"kind": "loaded"}), 0, None),
@@ -1198,6 +1210,7 @@ async fn a_drop_is_an_operators_through_the_catchs_writer() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{before}: {body}");
     }
     // The server's catch not open.
+    o.rig.listener.catch_nothing();
     let (status, _, body) = drop_post(&o, &o.bea_session, B1, "2").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     catch_on(&o, dir.path()).await;

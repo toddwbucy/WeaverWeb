@@ -628,17 +628,21 @@ async fn a_state_by_event_under_a_closed_door_without_show_says_nothing_reads_it
     o.admin_con
         .trace_unread(&live_at(1, "turn.closed", state_ms))
         .await;
-    let row = wait_row(&o, "idle by the turn's close", |r| {
+    wait_row(&o, "idle by the turn's close", |r| {
         r.state_source.as_deref() == Some("event")
     })
     .await;
     o.admin_con
         .send(FromClient::Door {
             open: false,
-            wall_ms: (row.load_state_at.unwrap().timestamp_millis() + 40) as u64,
+            wall_ms: (state_ms + 40) as u64,
         })
         .await;
-    let row = wait_row(&o, "the door closed", |r| r.trace_door == Some(false)).await;
+    let row = wait_row(&o, "the door closed", |r| {
+        // The hello said its door closed before the turn.
+        r.trace_door == Some(false) && r.trace_door_at.unwrap().timestamp_millis() == state_ms + 40
+    })
+    .await;
     let state_at = to_the_ms(row.load_state_at.unwrap());
     let door_at = to_the_ms(row.trace_door_at.unwrap());
     let shown_page = page(&o).await;

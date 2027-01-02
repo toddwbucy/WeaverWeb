@@ -588,6 +588,7 @@ async fn a_reset_load_raises_data_lost_once() {
         let waits = json!({"prior_run": "run-0", "reason": "no-clean-unload"});
         let mut load = load_event(seq, Some(waits));
         load.run = Some(run.into());
+        load.raw["run"] = json!(run);
         o.admin_con.trace_unread(&load).await;
     }
     let reset = json!({"prior_run": "run-1", "reason": "forced-unload"});

@@ -121,7 +121,8 @@ impl Feed {
     /// **The service takes no trace connection**: the door closes, and stays so.
     pub fn shut(&self) {
         let fake = &self.service.fake;
-        fake.refuse(Some(Purpose::Trace), word::FULL);
+        // `full` refuses every purpose, and the `show` of a close goes on.
+        fake.refuse(Some(Purpose::Trace), word::NAME_REFUSED);
         fake.with(|s| s.close_feeds = true);
     }
 

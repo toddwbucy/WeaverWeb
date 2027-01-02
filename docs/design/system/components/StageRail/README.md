@@ -1,7 +1,7 @@
 The stage rail is the agent's path: the eight stages in order, each a stage mark with its backing badge, the current one underlined in `accent`, and at the right what is left. It sits under the masthead on every page about one agent and is the answer to "where am I and what remains".
 
 - The consumer provides the current stage, and per stage whether its backing is `built`, `partly` or `unbuilt` today.
-- Stages are always all eight and always in order; a stage is never hidden because it is unbuilt. Clicking an unbuilt stage opens its drawing with every pane marked `unbuilt`.
+- Stages are always all eight and always in order; a stage is never hidden because it is unbuilt.
 - The rail names the agent in its `aria-label`, never a model.
-- The served stage rail is on the agent page alone, Run current, its backing a table the server keeps from `stages.md`. No mark is a link: every one is a `.step` span, and the drawing an unbuilt stage opens is a later act.
+- The served stage rail is on the agent page alone, Run current, its backing a table the server keeps from `stages.md`. No mark is a link: every one is a `.step` span. The drawing of an unbuilt stage, every pane marked `unbuilt`, is not served yet.
 - The stage mark (`.stage`) is reused alone, once on a page, above its title or at its rail's head: a boxed numeral in `stage-numeral` and the stage's name in `label`.

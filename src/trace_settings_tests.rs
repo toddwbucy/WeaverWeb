@@ -216,7 +216,7 @@ async fn a_change_is_refused_in_the_admin_writes_order() {
     let Some(mut o) = operated(&["show"]).await else {
         return;
     };
-    let s = o.rig.store().clone();
+    let s = &o.rig.store().clone();
     let (status, _) = post(
         &o,
         &o.bea_session,

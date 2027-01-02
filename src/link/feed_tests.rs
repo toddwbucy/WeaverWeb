@@ -29,6 +29,9 @@ struct Rig {
     hello: FromClient,
 }
 
+/// The id of the rig's own `show`s, which no test names.
+const OPENING: u64 = 1_000_000;
+
 impl Rig {
     async fn start(feeds: Vec<Served>, idle: Duration, drain: Duration) -> Self {
         let server = FakeServer::start().await;
@@ -57,14 +60,16 @@ impl Rig {
         };
         let con = Running::start(cfg, invoker);
         let (hello, reader, write) = server.admit_hello(15).await;
-        Self {
+        let mut rig = Self {
             _server: server,
             fake,
             con,
             reader,
             write,
             hello,
-        }
+        };
+        rig.ask_opening_show().await;
+        rig
     }
 
     async fn send(&mut self, frame: ToClient) {
@@ -84,6 +89,13 @@ impl Rig {
             {
                 Line::Frame(line) => match serde_json::from_str::<FromClient>(&line).unwrap() {
                     FromClient::Heartbeat | FromClient::Entry { .. } => {}
+                    FromClient::Verb { id: OPENING, .. } => {
+                        self.send(ToClient::Landed { id: OPENING }).await;
+                    }
+                    frame @ FromClient::Door { open: true, .. } => {
+                        self.ask_opening_show().await;
+                        return frame;
+                    }
                     frame => return frame,
                 },
                 other => panic!("the connection ended: {other:?}"),
@@ -91,20 +103,16 @@ impl Rig {
         }
     }
 
-    /// The admission's `show`, asked and landed, so ordinary asks run.
-    async fn admit_show(&mut self) {
+    /// **The `show` the server asks at the admission and at each opening of the
+    /// door** (toddwbucy/WeaverAgent#1168): admin-con opens the feed, and runs
+    /// an ordinary ask, only once it has landed.
+    async fn ask_opening_show(&mut self) {
         self.send(ToClient::Verb {
-            id: 1,
+            id: OPENING,
             verb: "show".into(),
             principal: Principal::Server,
         })
         .await;
-        loop {
-            if let FromClient::Verb { id: 1, .. } = self.next().await {
-                break;
-            }
-        }
-        self.send(ToClient::Landed { id: 1 }).await;
     }
 
     /// The trace's lines relayed, joined from their parts, until `count`.
@@ -312,7 +320,6 @@ async fn the_drain_waits_for_the_idle_and_past_its_bound_invokes_anyway() {
     ] {
         let (served, want) = i01();
         let mut rig = Rig::start(vec![served], idle, drain).await;
-        rig.admit_show().await;
         rig.send(ToClient::FeedNext {
             instance: None,
             next: 1,
@@ -538,7 +545,6 @@ async fn an_idle_read_before_the_drain_does_not_end_it() {
         Duration::from_millis(1500),
     )
     .await;
-    rig.admit_show().await;
     rig.send(ToClient::FeedNext {
         instance: None,
         next: 1,
@@ -613,7 +619,6 @@ async fn a_from_sent_again_makes_the_last_idle_stale() {
         Duration::from_millis(1500),
     )
     .await;
-    rig.admit_show().await;
     rig.send(ToClient::FeedNext {
         instance: None,
         next: 1,
@@ -674,7 +679,6 @@ async fn a_taken_goes_out_while_a_verb_runs() {
         admin_con::DRAIN_BOUND,
     )
     .await;
-    rig.admit_show().await;
     rig.send(ToClient::FeedNext {
         instance: None,
         next: 1,
@@ -963,7 +967,6 @@ async fn an_idle_written_before_a_from_sent_again_is_not_relayed() {
         Duration::from_millis(1500),
     )
     .await;
-    rig.admit_show().await;
     rig.send(ToClient::FeedNext {
         instance: None,
         next: 1,
@@ -1051,7 +1054,6 @@ async fn an_idle_naming_line_0_is_not_relayed() {
         Duration::from_millis(1500),
     )
     .await;
-    rig.admit_show().await;
     rig.send(ToClient::FeedNext {
         instance: None,
         next: 1,
@@ -1103,7 +1105,6 @@ async fn a_from_owed_goes_before_a_queued_verb_drains() {
         Duration::from_millis(1500),
     )
     .await;
-    rig.admit_show().await;
     rig.send(ToClient::FeedNext {
         instance: None,
         next: 1,

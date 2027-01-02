@@ -818,7 +818,7 @@ async fn an_appliance_older_than_the_server_takes_is_refused_until_it_is_updated
     let _gate = lab.admit(&karl, Plane::Gate).await;
     assert!(!lab.listener.too_old(&karl.id));
     let mut older = lab.connect(&karl.admin).await;
-    let hello = json!({"kind": "hello", "agent": karl.name, "plane": "admin",
+    let hello = json!({"svc": "hello", "agent": karl.name, "plane": "admin",
         "ceiling": ["show"], "door": true, "capabilities": ["close_show", "loop"],
         "tail": {"generation": "g1", "offset": 100, "digest": "d100"}});
     older.send_line(&hello.to_string()).await;
@@ -1472,6 +1472,9 @@ async fn a_tailless_admin_hello_and_a_line_past_the_bound_are_malformed() {
     tailless.expect_refusal(Refusal::Malformed).await;
     assert!(!lab.agent(&karl.id).await.admin.connected);
 
+    // That hello marked karl's appliance as older than the server takes, so
+    // the gate plane is tried on another agent.
+    let karl = lab.register("rita").await;
     let mut long = lab.admit(&karl, Plane::Gate).await;
     let line = vec![b'a'; super::frames::LINE_BOUND + 64];
     let _ = long.writer.write_all(&line).await;

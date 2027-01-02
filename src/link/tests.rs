@@ -808,7 +808,8 @@ async fn a_hello_says_its_trace_door_closed() {
 /// Perturbations: admit it, and it is asked its `show`; leave the gate-con
 /// that stands, and a message goes to an agent whose trace is not read; take
 /// the next gate-con in, the same; never take the agent out of the too old,
-/// and the updated appliance's gate-con stays out.
+/// and the updated appliance's gate-con stays out; mark it by a second
+/// admin-con's hello beside the one that stands, and its gate-con is closed.
 #[tokio::test]
 async fn an_appliance_older_than_the_server_takes_is_refused_until_it_is_updated() {
     let Some(lab) = Lab::open().await else { return };
@@ -843,6 +844,66 @@ async fn an_appliance_older_than_the_server_takes_is_refused_until_it_is_updated
     let _updated = lab.admit(&karl, Plane::Admin).await;
     assert!(!lab.listener.too_old(&karl.id));
     let _gate = lab.admit(&karl, Plane::Gate).await;
+
+    // An older one beside the one that stands says nothing of the appliance.
+    let mut second = lab.connect(&karl.admin).await;
+    second.send_line(&hello.to_string()).await;
+    second.expect_refusal(Refusal::AlreadyConnected).await;
+    assert!(!lab.listener.too_old(&karl.id));
+    let row = lab.agent(&karl.id).await;
+    assert!(row.admin.connected && row.gate.connected, "{row:?}");
+}
+
+/// **A gate-con that waits for its admission is refused where its appliance
+/// is found too old meanwhile** (Spec 8): the older hello met no gate-con to
+/// close, so the admission reads the mark again.
+///
+/// Perturbation: read the mark at the hello alone, and the gate-con stands.
+#[tokio::test]
+async fn a_gate_con_waiting_for_its_admission_reads_too_old_again() {
+    let Some(lab) = Lab::open().await else { return };
+    let karl = lab.register("karl").await;
+    // The row held, so the gate-con's admission waits for it.
+    let mut held = lab.store.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM agent WHERE agent_id = $1 FOR UPDATE")
+        .bind(karl.id.as_str())
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let mut gate = lab.connect(&karl.gate).await;
+    gate.send(FromClient::Hello {
+        agent: karl.name.clone(),
+        plane: Plane::Gate,
+        ceiling: None,
+        door: None,
+        no_transfer: None,
+        uid: None,
+        capabilities: None,
+    })
+    .await;
+    let until = tokio::time::Instant::now() + SOON;
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
+             AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(&lab.store.pool)
+        .await
+        .unwrap();
+        if waiting > 0 {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < until, "nothing ever waited");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let mut older = lab.connect(&karl.admin).await;
+    let hello = json!({"svc": "hello", "agent": karl.name, "plane": "admin",
+        "ceiling": ["show"], "door": false, "capabilities": ["close_show"]});
+    older.send_line(&hello.to_string()).await;
+    older.expect_refusal(Refusal::Malformed).await;
+    held.rollback().await.unwrap();
+    gate.expect_refusal(Refusal::AdmissionIncomplete).await;
+    assert!(!lab.agent(&karl.id).await.gate.connected);
 }
 
 /// **A door frame the row no longer takes closes the connection**: the

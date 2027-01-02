@@ -1449,32 +1449,28 @@ async fn rotation_closes_both_live_connections_and_admits_the_new_pair() {
     assert!(lab.agent(&karl.id).await.present());
 }
 
-/// An open door's admin hello with no tail fixes no boundary and is refused; a line
-/// past the bound is refused as malformed rather than read whole; a second
-/// hello mid-stream is refused.
+/// An admin hello that says its trace door open is refused, since the feed
+/// opens it; a line past the bound is refused as malformed rather than read
+/// whole; a second hello mid-stream is refused.
 #[tokio::test]
-async fn a_tailless_admin_hello_and_a_line_past_the_bound_are_malformed() {
+async fn an_open_doors_hello_and_a_line_past_the_bound_are_malformed() {
     let Some(lab) = Lab::open().await else { return };
     let karl = lab.register("karl").await;
 
-    let mut tailless = lab.connect(&karl.admin).await;
-    tailless
-        .send(FromClient::Hello {
-            agent: karl.name.clone(),
-            plane: Plane::Admin,
-            ceiling: Some(vec!["show".to_owned()]),
-            door: Some(true),
-            no_transfer: None,
-            uid: None,
-            capabilities: None,
-        })
-        .await;
-    tailless.expect_refusal(Refusal::Malformed).await;
+    let mut open = lab.connect(&karl.admin).await;
+    open.send(FromClient::Hello {
+        agent: karl.name.clone(),
+        plane: Plane::Admin,
+        ceiling: Some(vec!["show".to_owned()]),
+        door: Some(true),
+        no_transfer: None,
+        uid: None,
+        capabilities: Some(super::test_feed::stating(&[])),
+    })
+    .await;
+    open.expect_refusal(Refusal::Malformed).await;
     assert!(!lab.agent(&karl.id).await.admin.connected);
 
-    // That hello marked karl's appliance as older than the server takes, so
-    // the gate plane is tried on another agent.
-    let karl = lab.register("rita").await;
     let mut long = lab.admit(&karl, Plane::Gate).await;
     let line = vec![b'a'; super::frames::LINE_BOUND + 64];
     let _ = long.writer.write_all(&line).await;

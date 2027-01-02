@@ -11,6 +11,7 @@ use axum::http::{HeaderMap, Request, StatusCode, header};
 use tower::ServiceExt;
 
 use crate::admin_tests::{admin, form, send_as, token_in, version};
+use crate::claude_code_tests::policy;
 use crate::config::{ServerConfig, SignInMethod};
 use crate::host;
 use crate::passkeys_tests::{ORIGIN, authenticator, passkeys, send as send_json};
@@ -26,17 +27,6 @@ const PASSKEY: &[SignInMethod] = &[SignInMethod::Passkey];
 
 /// The one answer every token that cannot sign in gets.
 const NO_TOKEN: &str = "no sign-in by token is open for that name and token";
-
-pub(crate) fn policy() -> gate::Policy {
-    gate::Policy {
-        origin: Some(ORIGIN.to_owned()),
-        idle: Duration::from_secs(3600),
-        absolute: Duration::from_secs(12 * 3600),
-        write_bound: Duration::from_secs(60),
-        standing: None,
-        steps: Default::default(),
-    }
-}
 
 /// The surfaces as the server mounts them, under the script policy and the
 /// `Origin` check, with `sign_in` as the config would give it.

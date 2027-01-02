@@ -1999,3 +1999,19 @@ fn each_steps_confirming_button_and_its_next_link_are_primary() {
         "a setting's Save stays plain"
     );
 }
+
+/// A second setup of the same admin, its box paired.
+pub(crate) async fn another_setup(rig: &Rig, ada: &str, name: &str) -> String {
+    let (_, _, setup) = begin(rig.store(), ada, name).await;
+    let setup = setup.unwrap();
+    paired(rig.store(), &setup).await;
+    setup
+}
+
+/// The setup's downloads pane as the page re-fetches it.
+pub(crate) async fn fragment(rig: &Rig, setup: &str, session: &str) -> String {
+    let uri = format!("/setup/{setup}/models/pull");
+    let (status, _, body) = send_as(&rig.app, "GET", &uri, None, session).await;
+    assert!(status.is_success(), "{status}: {body}");
+    body.replace("&#39;", "'")
+}

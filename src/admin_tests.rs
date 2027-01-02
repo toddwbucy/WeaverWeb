@@ -1490,7 +1490,7 @@ pub(crate) async fn pool_settled(s: &Store) {
 }
 
 /// A person's name.
-async fn name_of(s: &Store, person: &str) -> String {
+pub(crate) async fn name_of(s: &Store, person: &str) -> String {
     sqlx::query_scalar("SELECT name FROM person WHERE person_id = $1")
         .bind(person)
         .fetch_one(&s.pool)

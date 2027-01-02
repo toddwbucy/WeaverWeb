@@ -11,7 +11,7 @@ use axum::http::StatusCode;
 use crate::box_report::Kept;
 use crate::enrollment_tests::version_of;
 use crate::setup_models_tests::{ended, pick, post_pick, rig_boxed, setup_of};
-use crate::setup_tests::{Rig, begin, page, paired, walk};
+use crate::setup_tests::{Rig, another_setup, page, walk};
 use crate::store::Store;
 
 /// The commit the fake resolves every revision to.
@@ -22,7 +22,8 @@ const NO_ADAPTER: &str = "No adapter, go on";
 const SCALE: &str = "The scale is a volume knob on the adapter&#39;s change to the model: 1.0 is the adapter as trained, 0 is the base alone. No default: every adapter pick sets it.";
 const CACHED: &str = "<h2>Adapters already on this server for this model</h2>";
 
-async fn pull_of(s: &Store, setup: &str, role: &str) -> String {
+/// The setup's pull for `role`.
+pub(crate) async fn pull_of(s: &Store, setup: &str, role: &str) -> String {
     s.setup_models(setup)
         .await
         .unwrap()
@@ -30,14 +31,6 @@ async fn pull_of(s: &Store, setup: &str, role: &str) -> String {
         .find(|r| r.role == role)
         .unwrap_or_else(|| panic!("no {role} picked"))
         .pull_id
-}
-
-/// A second setup of the same admin, its box paired.
-async fn another_setup(rig: &Rig, ada: &str, name: &str) -> String {
-    let (_, _, setup) = begin(rig.store(), ada, name).await;
-    let setup = setup.unwrap();
-    paired(rig.store(), &setup).await;
-    setup
 }
 
 /// `role` of `setup` picked from `repository` as `choice`, at the setup's

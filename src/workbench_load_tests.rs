@@ -15,7 +15,7 @@ use crate::page_words::decoded;
 use crate::store::AgentId;
 use crate::store::loop_text::digest;
 use crate::store::schema::TEMPLATE_1_V2_VERSION;
-use crate::verbs_tests::{Operated, ask, dial_gate, operated_saying, take_verb};
+use crate::verbs_tests::{Operated, ask, dial_gate, operated_saying, state_is, take_verb};
 use crate::workbench_build_tests::{ASKED_ALREADY, built, lay_picked, parts, read_again, until};
 use crate::workbench_tests::{drawn, open_step};
 
@@ -35,15 +35,6 @@ pub(crate) async fn laid_from(o: &mut Operated, picked: &str) -> (String, AgentI
     state_is(o, "unloaded").await;
     lay_picked(o, &setup, picked).await;
     (setup, o.karl.parse().unwrap())
-}
-
-async fn state_is(o: &Operated, state: &str) {
-    sqlx::query("UPDATE agent SET load_state = $2 WHERE agent_id = $1")
-        .bind(&o.karl)
-        .bind(state)
-        .execute(&o.rig.store().pool)
-        .await
-        .unwrap();
 }
 
 pub(crate) fn said(id: u64, verb: &str, answer: serde_json::Value, exit: i32) -> FromClient {

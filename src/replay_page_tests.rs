@@ -130,7 +130,7 @@ async fn loads(o: &mut Operated, session: &str, outcome: Value) {
 }
 
 /// Nothing is asked of the agent.
-async fn asks_nothing(o: &mut Operated) {
+pub(crate) async fn asks_nothing(o: &mut Operated) {
     let (frames, _) = o.admin_con.frames_within(Duration::from_millis(100)).await;
     assert!(frames.is_empty(), "{frames:?}");
 }

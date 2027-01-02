@@ -8,7 +8,6 @@
 //! conforms: web-the-pair-step-holds-the-steps-at-the-appliance-and-one-form
 //! conforms: web-the-pair-step-gives-weaver-webs-management-address-and-never-the-data-doors
 //! conforms: web-the-pair-step-lists-each-open-setup-not-paired-with-a-link-to-its-own-pair-page
-//! conforms: web-the-retired-screens-answer-not-found
 //!
 //! **The Pair step, and Declare's path** (Spec 6.2, 8.2), an admin's, the
 //! server-wide admin grant. **The Pair step is the first page of stage 1**

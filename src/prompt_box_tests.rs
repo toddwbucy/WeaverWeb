@@ -16,7 +16,7 @@ use axum::http::StatusCode;
 use serde_json::json;
 
 use crate::admin_tests::{send_as, signed_in};
-use crate::agents_tests::Connector;
+use crate::agents_tests::{next_frame as next, nothing_asked};
 use crate::host;
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::{
@@ -131,17 +131,6 @@ fn prompt_frame(id: u64, answer: &Answer) -> FromClient {
     }
 }
 
-/// The next frame admin-con receives, past any acknowledgement.
-async fn next(c: &mut Connector) -> ToClient {
-    loop {
-        match c.recv().await {
-            Some(ToClient::Ack { .. }) => {}
-            Some(frame) => return frame,
-            None => panic!("no frame reached admin-con"),
-        }
-    }
-}
-
 /// **The box's two reads answered**: the prompt's read, then the listing,
 /// each of the person asking.
 async fn answer_reads(o: &mut Operated, answer: Answer, list: serde_json::Value) {
@@ -186,16 +175,6 @@ async fn answer_listing(o: &mut Operated, id: u64, list: serde_json::Value) {
         error: None,
     };
     o.admin_con.send(answer).await;
-}
-
-/// No frame but acknowledgements reaches admin-con within its bound.
-async fn nothing_asked(c: &mut Connector) {
-    while let Some(frame) = c.recv().await {
-        assert!(
-            matches!(frame, ToClient::Ack { .. }),
-            "a frame left the server: {frame:?}"
-        );
-    }
 }
 
 /// An operator's admin-con at version 4, the agent at rest.

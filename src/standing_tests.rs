@@ -8,11 +8,12 @@ use axum::http::{HeaderMap, Request, StatusCode, header};
 use tower::ServiceExt;
 
 use crate::admin_tests::form;
+use crate::claude_code_tests::policy;
 use crate::config::SignInMethod;
 use crate::host;
 use crate::passkeys_tests::{ORIGIN, passkeys};
 use crate::sign_in_tests::rows;
-use crate::sign_in_token_tests::{cfg, person, policy};
+use crate::sign_in_token_tests::{cfg, person};
 use crate::store::Store;
 use crate::surfaces::gate;
 

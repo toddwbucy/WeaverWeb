@@ -470,13 +470,7 @@ pub(super) async fn save(
 mod tests {
     use super::*;
     use crate::box_report::Card;
-
-    fn fields(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
-        pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect()
-    }
+    use crate::surfaces::setup::models::tests::fields;
 
     /// **The devices are kept ascending**, the shard order, whatever order
     /// the form posts them in, and an empty context length is none.

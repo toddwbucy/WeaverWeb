@@ -17,7 +17,7 @@ use axum::http::StatusCode;
 use serde_json::json;
 
 use crate::admin_tests::send_as;
-use crate::agents_tests::Connector;
+use crate::agents_tests::{next_frame as next, nothing_asked};
 use crate::link::admin_service::sha256_hex;
 use crate::link::frames::{FromClient, Principal, ToClient, VerbOutcome, capability};
 use crate::page_words::decoded;
@@ -173,27 +173,6 @@ async fn rigged_with(ceiling: &[&str], capabilities: &[&str]) -> Option<Operated
     Some(o)
 }
 
-/// The next frame admin-con receives, past any acknowledgement.
-async fn next(c: &mut Connector) -> ToClient {
-    loop {
-        match c.recv().await {
-            Some(ToClient::Ack { .. }) => {}
-            Some(frame) => return frame,
-            None => panic!("no frame reached admin-con"),
-        }
-    }
-}
-
-/// No frame but acknowledgements reaches admin-con within its bound.
-async fn nothing_asked(c: &mut Connector) {
-    while let Some(frame) = c.recv().await {
-        assert!(
-            matches!(frame, ToClient::Ack { .. }),
-            "a frame left the server: {frame:?}"
-        );
-    }
-}
-
 /// admin's answer to the ask `id` on `line`, at exit 0 where `kind` is a
 /// success's.
 fn answered(id: u64, line: &str, answer: serde_json::Value) -> FromClient {
@@ -329,7 +308,7 @@ async fn unreadable(o: &Operated) {
 }
 
 /// The button `label` disabled with `why`, its reason's id `id`.
-fn disabled(label: &str, id: &str, why: &str) -> String {
+pub(crate) fn disabled(label: &str, id: &str, why: &str) -> String {
     format!(
         "<button type=\"submit\" class=\"verb\" disabled aria-describedby=\"{id}\">{label}</button><span class=\"why\" id=\"{id}\">{why}</span>"
     )

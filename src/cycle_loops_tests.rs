@@ -10,7 +10,7 @@
 use axum::http::StatusCode;
 
 use crate::admin_tests::{send_as, signed_in};
-use crate::agents_tests::Connector;
+use crate::agents_tests::{next_frame, nothing_asked};
 use crate::cycle::{
     LATEST_LOAD_RAN, LOAD_NAMES_NO_LOOPS, LOOP_LAID_SINCE, LOOP_NO_LOAD, LOOP_NOT_LOADED, LOOP_RUNS,
 };
@@ -37,7 +37,7 @@ use crate::surfaces::cycle_loops::{
     GATE_NOT_ASKED_UNCONFIRMED, NO_SUCH_VERSION, NOT_CONFIRMED, gate_said,
 };
 use crate::traceview::TraceEvent;
-use crate::verbs_tests::{Operated, operated_saying, operated_saying_with};
+use crate::verbs_tests::{Operated, audited, operated_saying, operated_saying_with};
 
 /// The ceiling of a service at version 10, as far as these asks go.
 const CEILING: [&str; 4] = ["show", "install-loop", "read-loop", "remove-loop"];
@@ -47,37 +47,7 @@ async fn rig() -> Option<Operated> {
     operated_saying(&CEILING, &[capability::LOOP, capability::NAMED]).await
 }
 
-/// The next frame admin-con receives, past any acknowledgement.
-async fn next_frame(c: &mut Connector) -> ToClient {
-    loop {
-        match c.recv().await {
-            Some(ToClient::Ack { .. }) => {}
-            Some(frame) => return frame,
-            None => panic!("no frame reached admin-con"),
-        }
-    }
-}
-
-/// No frame but acknowledgements reaches admin-con within its bound.
-async fn nothing_asked(c: &mut Connector) {
-    while let Some(frame) = c.recv().await {
-        assert!(
-            matches!(frame, ToClient::Ack { .. }),
-            "a frame left the server: {frame:?}"
-        );
-    }
-}
-
-/// The audit's rows naming the agent.
-async fn audited(o: &Operated) -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM audit WHERE target_id = $1")
-        .bind(&o.karl)
-        .fetch_one(&o.rig.store().pool)
-        .await
-        .unwrap()
-}
-
-fn answer(verb: &str, exit: i32, answer: serde_json::Value) -> VerbOutcome {
+pub(crate) fn answer(verb: &str, exit: i32, answer: serde_json::Value) -> VerbOutcome {
     VerbOutcome {
         verb: verb.into(),
         agent: "karl".into(),

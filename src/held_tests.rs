@@ -16,6 +16,7 @@ use axum::http::StatusCode;
 use serde_json::json;
 
 use crate::admin_tests::{form, send_as, signed_in};
+use crate::chat_tests::chat_of;
 use crate::host;
 use crate::link::frames::{FromClient, Position, ToClient, VerbOutcome, capability};
 use crate::page_words::decoded;
@@ -110,14 +111,6 @@ async fn chat(o: &Operated, session: &str) -> String {
     .await;
     assert_eq!(status, StatusCode::OK, "{page}");
     page
-}
-
-/// The chat column alone.
-fn chat_of(page: &str) -> &str {
-    page.split("id=\"chat\"")
-        .nth(1)
-        .and_then(|r| r.split("</aside>").next())
-        .expect("the chat")
 }
 
 /// The opening tag of the button whose text is `text`, through its end.

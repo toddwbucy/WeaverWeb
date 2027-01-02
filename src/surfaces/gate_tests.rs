@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Request, StatusCode, header};
 use tower::ServiceExt;
 
 use super::gate::{self, Ended, Policy};
@@ -747,4 +747,11 @@ async fn a_credential_re_enrolled_after_a_reset_revives_no_session() {
         gate::at_use(s, &policy(), &bearer).await.unwrap().is_ok(),
         "a session on the new passkey serves"
     );
+}
+
+/// A request's headers carrying `cookie`.
+pub(crate) fn headers(cookie: &str) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(header::COOKIE, HeaderValue::from_str(cookie).unwrap());
+    headers
 }

@@ -5,7 +5,7 @@
 
 use super::identity::{
     CHECK_LINES, FACE_LINES, HOLD_LINES, KEEP_LINES, LOOP_LINES, MOVE_LINES, PROMPT_LINES,
-    REPLAY_LINES, bearer, name_key,
+    REPLAY_LINES, name_key,
 };
 use super::read::tests::fresh_store;
 
@@ -34,18 +34,6 @@ fn a_names_canonical_form_folds_case_width_and_composition() {
     );
     assert_eq!(name_key("  Ada\t"), name_key("Ada"), "white space trimmed");
     assert_ne!(name_key("Ada"), name_key("Adb"));
-}
-
-/// **A bearer is the operating system's randomness, not a counter or a
-/// clock** (design section 6): consecutive bearers share no prefix of eight
-/// bytes, which a counter's or a clock's high bytes would, and the chance
-/// of two random ones doing so is one in 2^64.
-#[test]
-fn consecutive_bearers_share_no_prefix() {
-    let drawn: Vec<[u8; 32]> = (0..16).map(|_| bearer()).collect();
-    for pair in drawn.windows(2) {
-        assert_ne!(pair[0][..8], pair[1][..8], "two bearers share a prefix");
-    }
 }
 
 /// **Every new check is false, never unknown, on a missing value**

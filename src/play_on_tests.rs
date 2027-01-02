@@ -25,7 +25,7 @@ use crate::page_words::decoded;
 use crate::passkeys_tests::authenticator;
 use crate::replay_ask::Named;
 use crate::replay_ask_tests::{next, says};
-use crate::replay_page_tests::get;
+use crate::replay_page_tests::{asks_nothing, get};
 use crate::store::AgentId;
 use crate::surfaces::holds_talk;
 use crate::traceview::TraceEvent;
@@ -950,11 +950,6 @@ async fn comes_late(o: &mut Operated, id: u64) {
         assert!(tokio::time::Instant::now() < within, "never written");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-}
-
-async fn asks_nothing(o: &mut Operated) {
-    let (frames, _) = o.admin_con.frames_within(Duration::from_millis(100)).await;
-    assert!(frames.is_empty(), "{frames:?}");
 }
 
 /// **Only what proves that the agent never had the message gives it back as

@@ -191,17 +191,12 @@ pub async fn set(headers: HeaderMap, Form(ask): Form<ThemeAsk>) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::surfaces::gate_tests::headers;
 
     const PAGE: &str = r#"<!doctype html>
 <html lang="en">
 <body><select name="other"><option value="auto">elsewhere</option><option value="dark">elsewhere</option></select>
 <select name="theme" hx-post="/theme"><option value="auto">Auto</option><option value="dark">Dark</option><option value="light">Light</option></select></body>"#;
-
-    fn headers(cookie: &str) -> HeaderMap {
-        let mut headers = HeaderMap::new();
-        headers.insert(header::COOKIE, HeaderValue::from_str(cookie).unwrap());
-        headers
-    }
 
     /// **A browser's choice is read from its cookie alone**, among the
     /// others, and anything not one of the two or the six older reads as

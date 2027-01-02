@@ -11,7 +11,7 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use sqlx::{Connection, PgConnection};
 
-use crate::admin_tests::{admin, form, send_as, version};
+use crate::admin_tests::{admin, form, name_of, send_as, version};
 use crate::agents_tests::{Rig, rig};
 use crate::link::frames::FromClient;
 use crate::link::listener::{Act, VerbError};
@@ -101,14 +101,6 @@ async fn rename_of(rig: &Rig, name: &str) -> (String, String) {
     let v = version(s, &bea).await;
     let body = form(&[("person", &bea), ("version", &v), ("name", name)]);
     (bea, body)
-}
-
-async fn name_of(s: &Store, person: &str) -> String {
-    sqlx::query_scalar("SELECT name FROM person WHERE person_id = $1")
-        .bind(person)
-        .fetch_one(&s.pool)
-        .await
-        .unwrap()
 }
 
 /// **An admin's write cut while it waits for the exclusion gives its

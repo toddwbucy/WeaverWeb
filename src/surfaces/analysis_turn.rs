@@ -501,11 +501,11 @@ struct Recorded {
 }
 
 impl Recorded {
-    /// The accounts of three cases can hold no path, by the contract.
+    /// The accounts of two cases can hold no path, by the contract.
     fn of_fault(step: &Value) -> Recorded {
         let account = members(step.get("account"), &[]);
         match text(step, "case") {
-            Some("state_answer_past_bound" | "state_lost" | "state_unanswered") => Recorded {
+            Some("state_answer_past_bound" | "state_lost") => Recorded {
                 open: account,
                 held: Vec::new(),
             },
@@ -947,16 +947,14 @@ mod tests {
         assert_eq!(drawn(&large, false), drawn(&large, true));
         assert_eq!(drawn(&large, false).1, "ask: recall; bound: 8; bytes: 9");
 
-        // Every reader sees what was asked and how long it was waited for.
+        // What was asked and how long it was waited for is an operator's.
         let late = json!({"kind": "fault", "case": "state_unanswered",
             "account": {"organ": "state", "ask": "query", "waited_ms": 2000}});
         let under = "ask: query; organ: state; waited_ms: 2000".to_owned();
-        for operates in [false, true] {
-            assert_eq!(
-                drawn(&late, operates),
-                (UNANSWERED.to_owned(), under.clone())
-            );
-        }
+        assert_eq!(drawn(&late, true), (UNANSWERED.to_owned(), under));
+        let (said, under) = drawn(&late, false);
+        assert_eq!(said, format!("{UNANSWERED}{MORE_IS_RECORDED}"));
+        assert_eq!(under, "");
 
         let consult = json!({"kind": "refusal", "seam": "consult", "name": "b",
             "refusal": {"kind": "overflow", "capacity": 9}});

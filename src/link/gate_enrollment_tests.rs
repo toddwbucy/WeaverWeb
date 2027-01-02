@@ -811,6 +811,42 @@ async fn the_enrollment_asks_nothing_where_the_ceiling_lacks_either_line() {
     assert!(gate_records(&lab, &ada.id).await.is_empty());
 }
 
+/// **With no admin connection admitted, an enrollment asks nothing** (Spec
+/// 8.2): no ceiling is known, so a connection that came between could carry
+/// the request and not the adoption, and leave the gate live with no config.
+///
+/// Perturbation: go on where no ceiling is known, and the request's refusal
+/// stands in the audit.
+#[tokio::test]
+async fn the_enrollment_asks_nothing_where_no_admin_connection_stands() {
+    let Some(lab) = Lab::open().await else { return };
+    let cfg = lab_config(&lab);
+    let console = Console {
+        listener: &lab.listener,
+        store: &lab.store,
+        authority: &lab.authority,
+        cfg: &cfg,
+    };
+    let ada = lab.register("ada").await;
+    gate_none(&lab, &ada.id).await;
+    let person = person_as(&lab.store, &ada.id, Some("operator")).await;
+    let ok = json!({"kind": "loop_installed", "sha256": "s", "bytes": 1});
+    let landed = answered("install-loop", &ada.name, 0, ok);
+    let installed = in_time(console.installed(None, &person, &ada.id, landed)).await;
+    assert!(
+        matches!(
+            installed.gate,
+            Gate::Stopped {
+                step: Step::Request,
+                ..
+            }
+        ),
+        "{installed:?}"
+    );
+    assert_eq!(lab.agent(&ada.id).await.gate.state, CredentialState::None);
+    assert!(gate_records(&lab, &ada.id).await.is_empty());
+}
+
 /// **A pairing that replaced the box before the row's read**, while the
 /// replaced box's admin connection still stands, writes nothing: the
 /// request is answered over the old credential, and the write compares

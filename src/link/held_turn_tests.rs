@@ -695,7 +695,13 @@ async fn the_hold_is_read_from_the_trace_and_cleared_by_its_end() {
         json!({"state": "released", "line": "release-turn", "uid": 0}),
     );
     other.turn = Some("t-8".into());
+    // The event is sent as its `raw`.
+    other.raw["turn"] = json!("t-8");
     fake.trace(&other).await;
+    assert!(
+        lab.listener.hold(&ada.id).is_some(),
+        "another turn's end leaves the hold"
+    );
     fake.trace_unread(&turn_path(
         220,
         RUN,

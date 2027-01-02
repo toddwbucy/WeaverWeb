@@ -401,17 +401,21 @@ impl Console<'_> {
         // **Both lines, before anything is asked**: a ceiling carrying the
         // request and not the adoption would see the gate written `live`
         // and no config laid, and a later install would ask nothing. Each
-        // ask is checked against the live ceiling again as it is asked.
-        if self
+        // ask is checked against the live ceiling again as it is asked. With
+        // no admitted connection no ceiling is known, and nothing is asked.
+        match self
             .listener
             .ceiling_carries(agent, &["gate-request", "gate-adopt"])
-            == Some(false)
         {
-            return stop(
-                Step::Ceiling,
-                "admin-con's ceiling does not carry both gate-request and gate-adopt, so nothing was asked"
-                    .into(),
-            );
+            Some(true) => {}
+            Some(false) => {
+                return stop(
+                    Step::Ceiling,
+                    "admin-con's ceiling does not carry both gate-request and gate-adopt, so nothing was asked"
+                        .into(),
+                );
+            }
+            None => return stop(Step::Request, VerbError::NotConnected.to_string()),
         }
         let Some(admission) = admission.or_else(|| self.listener.admit_ask(&asker.person_id))
         else {
